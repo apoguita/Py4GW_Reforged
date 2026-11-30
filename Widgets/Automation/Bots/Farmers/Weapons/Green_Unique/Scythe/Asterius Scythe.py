@@ -1,6 +1,7 @@
 import os
 
 import Py4GW
+import PySystem
 from Py4GW_widget_manager import get_widget_handler
 from Py4GWCoreLib import GLOBAL_CACHE
 from Py4GWCoreLib import AgentArray
