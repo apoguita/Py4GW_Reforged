@@ -46,7 +46,7 @@ Docstring parsing rules
 from __future__ import annotations
 
 import time
-from collections.abc import Generator, Iterable, Sequence
+from collections.abc import Callable, Generator, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any, Optional, cast
 
@@ -171,15 +171,21 @@ def _salvage_usage_fact(item_id: int, name: str) -> bool:
         return False
 
 
-def _kit_matches_tier(item_id: int, model_id: int, tier_model_ids: tuple[ModelID, ...], native_facts: tuple[str, ...]) -> bool:
-    """Whether a kit belongs to a salvage tier by known model ID or by its native capability flag.
+def kit_matches_tier(
+    item_id: int,
+    model_id: int,
+    tier_model_ids: tuple[ModelID, ...],
+    tier_checks: tuple[Callable[[int], bool], ...] = (),
+) -> bool:
+    """Whether a kit belongs to a salvage tier by known model ID or by a native capability check.
 
-    The native flag keeps newer kits (e.g. the Infinite Superior Salvage Kit) working without a
-    per-model whitelist entry; the model IDs preserve the previous behavior for existing kits.
+    The native checks (e.g. ``Item.Usage.IsExpertSalvageKit``) keep newer kits such as the
+    Infinite Superior Salvage Kit working without a per-model whitelist entry; the model IDs
+    preserve the previous behavior for existing kits.
     """
     if model_id in tier_model_ids:
         return True
-    return any(_salvage_usage_fact(item_id, fact) for fact in native_facts)
+    return any(check(item_id) for check in tier_checks)
 
 
 def scan_salvage_kits(bag_ids: Iterable[int]) -> list[SalvageKitInfo]:
@@ -2173,7 +2179,7 @@ class BTItems:
                 return
             PySystem.Console.Log("BTNodes.Items.SalvageItem", message, msg_type)
 
-        def _resolve_preferred_kit(valid_model_ids: tuple[ModelID, ...], native_facts: tuple[str, ...] = ()) -> int:
+        def _resolve_preferred_kit(valid_model_ids: tuple[ModelID, ...], tier_checks: tuple[Callable[[int], bool], ...] = ()) -> int:
             if preferred_kit_id is None or preferred_kit_id <= 0:
                 return 0
 
@@ -2181,12 +2187,12 @@ class BTItems:
             if preferred is None or not preferred.is_valid or not preferred.is_salvage_kit or preferred.uses <= 0:
                 return 0
 
-            return preferred.id if _kit_matches_tier(preferred.id, preferred.model_id, valid_model_ids, native_facts) else 0
+            return preferred.id if kit_matches_tier(preferred.id, preferred.model_id, valid_model_ids, tier_checks) else 0
 
         def _get_expert_salvage_kit() -> int:
             expert_model_ids = (ModelID.Expert_Salvage_Kit, ModelID.Superior_Salvage_Kit)
-            expert_facts = ("IsExpertSalvageKit",)
-            preferred = _resolve_preferred_kit(expert_model_ids, expert_facts)
+            expert_checks = (Item.Usage.IsExpertSalvageKit,)
+            preferred = _resolve_preferred_kit(expert_model_ids, expert_checks)
             if preferred > 0:
                 return preferred
 
@@ -2198,7 +2204,7 @@ class BTItems:
                 if item is not None
                 and item.is_valid
                 and item.is_salvage_kit
-                and _kit_matches_tier(item.id, item.model_id, expert_model_ids, expert_facts)
+                and kit_matches_tier(item.id, item.model_id, expert_model_ids, expert_checks)
             ]
             if not expert_kits:
                 return 0
@@ -2229,8 +2235,8 @@ class BTItems:
                 ModelID.Expert_Salvage_Kit,
                 ModelID.Superior_Salvage_Kit,
             )
-            upgrade_facts = ("IsPerfectSalvageKit", "IsExpertSalvageKit")
-            preferred = _resolve_preferred_kit(valid_model_ids, upgrade_facts)
+            upgrade_checks = (Item.Usage.IsPerfectSalvageKit, Item.Usage.IsExpertSalvageKit)
+            preferred = _resolve_preferred_kit(valid_model_ids, upgrade_checks)
             if preferred > 0:
                 return preferred
 
@@ -2242,7 +2248,7 @@ class BTItems:
                 if item is not None
                 and item.is_valid
                 and item.is_salvage_kit
-                and _kit_matches_tier(item.id, item.model_id, valid_model_ids, upgrade_facts)
+                and kit_matches_tier(item.id, item.model_id, valid_model_ids, upgrade_checks)
             ]
             if not upgrade_kits:
                 return 0
