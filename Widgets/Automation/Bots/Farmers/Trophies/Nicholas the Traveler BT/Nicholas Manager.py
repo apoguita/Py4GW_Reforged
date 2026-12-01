@@ -192,6 +192,8 @@ _settings = Settings(_SETTINGS_FILE, "global")
 _initialized = False
 _selected_index = 0
 _loaded_selection = False
+_alpine_reminder_selection = None
+_alpine_reminder_pending = False
 
 botting_tree: BottingTree | None = None
 _tree_farm_key = ""
@@ -968,6 +970,45 @@ def _draw_config_tab() -> None:
             PyImGui.text(f"{label}: {count}")
 
 
+def _draw_alpine_seed_reminder() -> None:
+    """Show the quest prerequisite once whenever Alpine Seed is selected.
+
+    This is informational only: do not claim to validate character origin or
+    quest acceptance through an unverified game API.
+    """
+    global _alpine_reminder_selection, _alpine_reminder_pending
+
+    farm_key = selected_farm().key
+    if farm_key != _alpine_reminder_selection:
+        _alpine_reminder_selection = farm_key
+        _alpine_reminder_pending = farm_key == "alpine_seed"
+
+    if farm_key != "alpine_seed":
+        return
+
+    popup_title = "Alpine Seed - Quest prerequisite"
+    if _alpine_reminder_pending:
+        PyImGui.open_popup(popup_title)
+        _alpine_reminder_pending = False
+
+    if PyImGui.begin_popup(popup_title):
+        PyImGui.text("Alpine Seed farm: prerequisite")
+        PyImGui.separator()
+        PyImGui.text_wrapped(
+            "Before starting this farm, take the quest 'Hungry Devourer' "
+            "from Master Saberlin in Beacon's Perch."
+        )
+        PyImGui.spacing()
+        PyImGui.text_wrapped(
+            "Important: this quest is only available to Tyrian "
+            "(Prophecies-origin) characters."
+        )
+        PyImGui.spacing()
+        if PyImGui.button("Understood"):
+            PyImGui.close_current_popup()
+        PyImGui.end_popup()
+
+
 def _draw_about_tab() -> None:
     PyImGui.text("Nicholas Farm Manager - clean architecture")
     PyImGui.separator()
@@ -1140,6 +1181,8 @@ def main() -> None:
             ("About", _draw_about_tab),
         ],
     )
+
+    _draw_alpine_seed_reminder()
 
 
 if __name__ == "__main__":
