@@ -3,6 +3,7 @@ import runpy
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[3]
 ROUTE = ROOT / 'Sources/aC_Scripts/PyQuishAI_maps/Factions_ShingJeaIsland/KinyaProvince.py'
@@ -20,17 +21,22 @@ class KinyaBridgeTests(unittest.TestCase):
         names = {'_register_aggro_path', '_handle_keyword',
                  '_get_first_path_coord', '_build_reversed_path'}
         tree = ast.parse(WIDGET.read_text(encoding='utf-8'))
-        selected = [node for node in tree.body
+        selected: list[ast.stmt] = [node for node in tree.body
                     if isinstance(node, ast.FunctionDef) and node.name in names]
-        namespace = {'_route_state_counter': 0}
-        exec(compile(ast.Module(body=selected, type_ignores=[]), str(WIDGET), 'exec'), namespace)
+        namespace: dict[str, Any] = {'_route_state_counter': 0}
+        selected.insert(0, ast.ImportFrom(module='__future__', names=[ast.alias(name='annotations')], level=0))
+        exec(compile(ast.fix_missing_locations(ast.Module(body=selected, type_ignores=[])), str(WIDGET), 'exec'), namespace)
         route = runpy.run_path(str(ROUTE))['KinyaProvince']
-        forward = []
+        forward: list[tuple[float, float]] = []
         for candidate in (route, namespace['_build_reversed_path'](route)):
-            calls = []
+            calls: list[tuple[str, list[tuple[float, float]]]] = []
+            def record_direct(points: list[tuple[float, float]], **_kw: object) -> None:
+                calls.append(('direct', points))
+            def record_auto(points: list[tuple[float, float]], *_args: object, **_kw: object) -> None:
+                calls.append(('auto', points))
             move = SimpleNamespace(
-                FollowPath=lambda points, **kw: calls.append(('direct', points)),
-                FollowAutoPathAggro=lambda points, *args, **kw: calls.append(('auto', points)),
+                FollowPath=record_direct,
+                FollowAutoPathAggro=record_auto,
             )
             namespace['_register_aggro_path'](SimpleNamespace(Move=move), candidate)
             first = namespace['_get_first_path_coord']([[('literal_path', [START, END])]])
