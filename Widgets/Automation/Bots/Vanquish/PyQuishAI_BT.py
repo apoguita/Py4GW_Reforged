@@ -294,6 +294,7 @@ class VanquishDefinition:
         'vanquish_path',
         'transit_ids',
         'transit_paths',
+        'departure_setup',
     )
 
     def __init__(
@@ -306,6 +307,7 @@ class VanquishDefinition:
         vanquish_path: Sequence[object],
         transit_ids: Sequence[int],
         transit_paths: Sequence[Sequence[object]],
+        departure_setup: Mapping[str, object] | None = None,
     ) -> None:
         self.region = region
         self.map_name = map_name
@@ -315,6 +317,7 @@ class VanquishDefinition:
         self.vanquish_path: list[object] = list(vanquish_path)
         self.transit_ids: tuple[int, ...] = tuple(transit_ids)
         self.transit_paths: tuple[list[object], ...] = tuple(list(path) for path in transit_paths)
+        self.departure_setup = departure_setup
 
     @property
     def display_name(self) -> str:
@@ -654,6 +657,7 @@ def load_selected_definition() -> VanquishDefinition:
         vanquish_path=vanquish_path,
         transit_ids=transit_ids,
         transit_paths=transit_paths,
+        departure_setup=getattr(module, f"{map_name}_departure_setup", None),
     )
 
 
@@ -1025,12 +1029,11 @@ def _build_run_preparation(definition: VanquishDefinition) -> BehaviorTree:
     if _restock_conset or _restock_pcons:
         children.append(_runtime_restock_node())
 
-    children.extend(
-        [
-            _action('RecordRunStart', _mark_run_started),
-            _build_transit_tree(definition),
-        ]
-    )
+    children.append(_action('RecordRunStart', _mark_run_started))
+    if definition.departure_setup:
+        from Sources.aC_Scripts.PyQuishAI_departure import build_departure_tree
+        children.append(build_departure_tree(definition.departure_setup))
+    children.append(_build_transit_tree(definition))
 
     return BT.Sequence(
         name=f'Prepare:{definition.map_name}',

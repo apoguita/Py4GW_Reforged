@@ -1,3 +1,5 @@
+from collections.abc import Mapping
+from typing import Any
 from Py4GWCoreLib import Botting, Routines, GLOBAL_CACHE, ModelID, Map, Agent, ConsoleLog, Player, AgentArray, Map
 from Py4GWCoreLib import *
 import Py4GW
@@ -45,10 +47,11 @@ _RANDOM_DISTRICTS = [
 # =============================================================================
 class QueuedVanquish:
     """Stores all data needed to execute a single vanquish."""
-    def __init__(self, region, map_name, display,
-                 outpost_id, explorable_id,
-                 outpost_path, vanquish_path,
-                 transit_explorables, transit_paths):
+    def __init__(self, region: str, map_name: str, display: str,
+                 outpost_id: int, explorable_id: int,
+                 outpost_path: list[tuple[float, float]], vanquish_path: list[Any],
+                 transit_explorables: list[int], transit_paths: list[list[Any]],
+                 departure_setup: Mapping[str, Any] | None = None):
         self.region = region
         self.map_name = map_name
         self.display = display
@@ -58,6 +61,7 @@ class QueuedVanquish:
         self.vanquish_path = vanquish_path
         self.transit_explorables = transit_explorables
         self.transit_paths = transit_paths
+        self.departure_setup = departure_setup
 
 _queued_vanquishes: list[QueuedVanquish] = []
 _queue_version: int = 0
@@ -248,7 +252,7 @@ def _set_section_header(header_name, first_x, first_y):
     yield
 
 
-def _build_reversed_path(vanquish_path):
+def _build_reversed_path(vanquish_path) -> list[Any]:
     """Build a reversed version of vanquish_path, handling both simple and dict formats."""
     if not vanquish_path:
         return []
@@ -415,6 +419,10 @@ def bot_routine(bot: Botting) -> None:
         if _restock_use_summoning_stones:
             bot.Multibox.RestockSummoningStones(10)
         bot.Multibox.WithdrawGold()
+
+        if vq.departure_setup:
+            from Sources.aC_Scripts.PyQuishAI_departure import register_departure_steps
+            register_departure_steps(bot, vq.departure_setup, on_failure=_request_departure_stop)
 
         # -- Travel to explorable --
         has_outpost_path = bool(vq.outpost_path)
@@ -751,6 +759,7 @@ def _load_vanquish_data(region_dir, map_name):
         vanquish_path=vanquish_path,
         transit_explorables=transit_explorables,
         transit_paths=transit_paths,
+        departure_setup=getattr(mod, f"{map_name}_departure_setup", None),
     )
 # endregion
 # =============================================================================
@@ -941,7 +950,16 @@ TEXTURE = os.path.join(PySystem.Console.get_projects_path(), "Sources", "ApoSour
 bot.UI.override_draw_config(lambda: _draw_settings())
 bot.UI.override_draw_help(lambda: _draw_help())
 
+_pending_departure_stop: str = ""
+
+
+def _request_departure_stop(reason: str) -> None:
+    global _pending_departure_stop
+    _pending_departure_stop = reason
+
+
 def main():
+    global _pending_departure_stop
     if Map.IsMapLoading():
         return
     
@@ -949,6 +967,12 @@ def main():
 
     if _queued_vanquishes:
         bot.Update()
+
+    if _pending_departure_stop:
+        reason = _pending_departure_stop
+        _pending_departure_stop = ""
+        ConsoleLog(BotSettings.BOT_NAME, reason, PySystem.Console.MessageType.Error, True)
+        bot.Stop()
 
 if __name__ == "__main__":
     main()
