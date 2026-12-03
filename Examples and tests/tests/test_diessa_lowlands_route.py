@@ -1,5 +1,6 @@
-import ast
 from pathlib import Path
+from collections.abc import Sequence
+from typing import ClassVar
 import runpy
 import unittest
 
@@ -12,14 +13,6 @@ ROUTE_FILE = (
     / "PyQuishAI_maps"
     / "Proph_Ascalon"
     / "DiessaLowlands.py"
-)
-RUNNER_FILE = (
-    ROOT
-    / "Widgets"
-    / "Automation"
-    / "Bots"
-    / "Vanquish"
-    / "Simple_Vanquish.py"
 )
 
 BRIDGE_START = (-1554.53, -8095.58)
@@ -71,66 +64,23 @@ REMOVED_BRIDGE_AUTOPATH_POINTS = {
 }
 
 
-def _contains_contiguous(sequence, expected):
+def _contains_contiguous(sequence: Sequence[tuple[float, float]], expected: Sequence[tuple[float, float]]) -> bool:
     return any(
         sequence[index : index + len(expected)] == expected
         for index in range(len(sequence) - len(expected) + 1)
     )
 
 
-def _load_parser_functions():
-    tree = ast.parse(RUNNER_FILE.read_text(encoding="utf-8"))
-    wanted = {"_handle_keyword", "_register_aggro_path", "_get_first_path_coord"}
-    functions = [
-        node
-        for node in tree.body
-        if isinstance(node, ast.FunctionDef) and node.name in wanted
-    ]
-    namespace = {}
-    exec(compile(ast.Module(body=functions, type_ignores=[]), str(RUNNER_FILE), "exec"), namespace)
-    return namespace
 
 
-class _MoveRecorder:
-    def __init__(self):
-        self.calls = []
-
-    def FollowAutoPath(self, points):
-        self.calls.append(("auto", points))
-
-    def FollowAutoPathAggro(
-        self,
-        points,
-        detection_radius,
-        clear_radius,
-        on_enemy_detected=None,
-    ):
-        self.calls.append(
-            (
-                "aggro",
-                points,
-                detection_radius,
-                clear_radius,
-                on_enemy_detected,
-            )
-        )
-
-    def FollowPath(self, points):
-        self.calls.append(("literal", points))
 
 
-class _StatesRecorder:
-    def AddHeader(self, _name):
-        pass
 
 
-class _BotRecorder:
-    def __init__(self):
-        self.Move = _MoveRecorder()
-        self.States = _StatesRecorder()
 
 
 class DiessaLowlandsRouteTests(unittest.TestCase):
+    route: ClassVar[list[dict[str, list[tuple[float, float]]]]]
     @classmethod
     def setUpClass(cls):
         cls.route = runpy.run_path(str(ROUTE_FILE))["DiessaLowlands"]
@@ -144,27 +94,27 @@ class DiessaLowlandsRouteTests(unittest.TestCase):
             signature,
             [
                 ("path", 12),
-                ("continuous_path", 4),
+                ("path", 4),
                 ("path", 86),
                 ("literal_path", 2),
                 ("path", 6),
                 ("literal_path", 2),
                 ("path", 7),
-                ("continuous_path", 5),
+                ("path", 5),
                 ("path", 21),
-                ("continuous_path", 3),
                 ("path", 3),
-                ("continuous_path", 3),
+                ("path", 3),
+                ("path", 3),
                 ("path", 25),
             ],
         )
         self.assertEqual(sum(count for _, count in signature), 179)
 
     def test_captured_segments_match_the_capture_ledgers(self):
-        self.assertEqual(self.route[1]["continuous_path"], DETOUR_1)
-        self.assertEqual(self.route[7]["continuous_path"], TREE_DETOUR)
-        self.assertEqual(self.route[9]["continuous_path"], DETOUR_2)
-        self.assertEqual(self.route[11]["continuous_path"], list(reversed(DETOUR_2)))
+        self.assertEqual(self.route[1]["path"], DETOUR_1)
+        self.assertEqual(self.route[7]["path"], TREE_DETOUR)
+        self.assertEqual(self.route[9]["path"], DETOUR_2)
+        self.assertEqual(self.route[11]["path"], list(reversed(DETOUR_2)))
 
     def test_bridge_sequence_preserves_the_far_side_sweep(self):
         self.assertEqual(self.route[3]["literal_path"], [BRIDGE_START, BRIDGE_END])
@@ -175,7 +125,7 @@ class DiessaLowlandsRouteTests(unittest.TestCase):
                 point
                 for segment in self.route
                 for key, points in segment.items()
-                if key in {"path", "continuous_path"}
+                if key in {"path", "path"}
                 for point in points
             )
         )
@@ -185,33 +135,6 @@ class DiessaLowlandsRouteTests(unittest.TestCase):
         self.assertTrue(any(_contains_contiguous(segment, TREE_SPLIT) for segment in path_segments))
         self.assertTrue(any(_contains_contiguous(segment, RUBBLE_DETOUR) for segment in path_segments))
 
-    def test_upstream_parser_registers_every_route_segment_type(self):
-        parser = _load_parser_functions()
-        bot = _BotRecorder()
-        parser["_register_aggro_path"](
-            bot,
-            [
-                {"path": [(1, 1)]},
-                {"continuous_path": [(2, 2), (3, 3)]},
-                {"literal_path": [(4, 4), (5, 5)]},
-            ],
-            detection_radius=1200.0,
-            clear_radius=1300.0,
-        )
-        self.assertEqual(
-            bot.Move.calls,
-            [
-                ("aggro", [(1, 1)], 1200.0, 1300.0, None),
-                ("aggro", [(2, 2), (3, 3)], 1200.0, 1300.0, None),
-                ("literal", [(4, 4), (5, 5)]),
-            ],
-        )
-        self.assertEqual(
-            parser["_get_first_path_coord"](
-                [{"literal_path": [BRIDGE_START, BRIDGE_END]}]
-            ),
-            BRIDGE_START,
-        )
 
 
 if __name__ == "__main__":

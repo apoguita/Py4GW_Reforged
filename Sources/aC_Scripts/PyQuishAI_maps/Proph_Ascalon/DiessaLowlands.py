@@ -18,7 +18,7 @@ DiessaLowlands = [
     {
         # ROUTE-20260928-161040-467 ("DL: Detour 1").
         # Replaces the obstacle-prone direct approach to (-9849, 5349).
-        "continuous_path": [
+        "path": [
             (-8154.76, 5986.55),
             (-8652.32, 5903.67),
             (-9068.21, 5619.17),
@@ -171,7 +171,7 @@ DiessaLowlands = [
         # ROUTE-20261005-170011-879 ("DL New Detour 1"). Inserted between
         # the existing route anchors to move around the tree without replacing
         # the sweep that follows. The duplicated finish sample is omitted.
-        "continuous_path": [
+        "path": [
             (-10895.51, -2635.5),
             (-11111.68, -2177.75),
             (-11613.83, -2156.07),
@@ -209,7 +209,7 @@ DiessaLowlands = [
     },
     {
         # ROUTE-20260928-170830-103 ("DL: Detour 2"), outbound.
-        "continuous_path": [
+        "path": [
             (-16505.6, -11395.24),
             (-16979.5, -11214.91),
             (-16951.06, -11688.12),
@@ -225,7 +225,7 @@ DiessaLowlands = [
     {
         # The same obstacle-prone corridor is traversed in reverse after the
         # western sweep, so preserve the capture in reverse order here.
-        "continuous_path": [
+        "path": [
             (-16951.06, -11688.12),
             (-16979.5, -11214.91),
             (-16505.6, -11395.24),
