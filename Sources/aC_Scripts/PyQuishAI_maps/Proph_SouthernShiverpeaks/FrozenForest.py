@@ -44,7 +44,7 @@ FrozenForest = [
         ]
     },
     {
-        "continuous_path": [
+        "path": [
             (-14947,-2132),
             (-11880,-4907),
             (-9970,-5426),
@@ -52,7 +52,7 @@ FrozenForest = [
         ]
     },
     {
-        "continuous_path": [
+        "path": [
             (-5927,-6540),
             (-9970,-5426),
             (-11880,-4907),
@@ -117,7 +117,7 @@ FrozenForest = [
     {
         # ROUTE-20261019-142133-432 ("FF: Detour 1") was captured
         # south-to-north. Reverse it here for the forward route.
-        "continuous_path": [
+        "path": [
             (-1172,9532),
             (-1068.92,9323.25),
             (-1070.05,9357.71),
@@ -151,7 +151,7 @@ FrozenForest = [
     {
         # Return from the normal forward endpoint to the patrol loop.
         # ROUTE-20261019-143208-669 ("FF: Return to Patrol Loop")
-        "continuous_path": [
+        "path": [
             (-19820,7330),
             (-23613,8479),
             (-21861.71,7899.29),
@@ -239,7 +239,7 @@ FrozenForest = [
     {
         # Begin the final clockwise patrol sweep with the captured missing quarter.
         # ROUTE-20261019-143418-586 ("FF: Complete Patrol Loop"), points 0-44.
-        "continuous_path": [
+        "path": [
             (9563.9,6039.56),
             (9335.5,6487.34),
             (9116.87,6944.93),
@@ -297,7 +297,7 @@ FrozenForest = [
     },
     {
         # ROUTE-20261019-143801-687 ("FF: Missing Circle Part"), outbound.
-        "continuous_path": [
+        "path": [
             (20390.7,-3762.56),
             (20159.32,-4212.56),
             (19904.61,-4644.92),
@@ -318,7 +318,7 @@ FrozenForest = [
     },
     {
         # Return over the yellow branch before finishing the patrol circuit.
-        "continuous_path": [
+        "path": [
             (15545.06,-9184.26),
             (15791.23,-9037.69),
             (16195.88,-8734.4),
@@ -362,7 +362,7 @@ FrozenForest = [
         # corridor. Reuse them in reverse and then forward if the clockwise
         # circuit did not complete the vanquish. The completion watchdog skips
         # this cleanup as soon as the live remaining-foe count reaches zero.
-        "continuous_path": [
+        "path": [
             (12141,3287),
             (9563.9,6039.56),
             (9493.7,5902.5),
@@ -429,7 +429,7 @@ FrozenForest = [
     {
         # Close the short gap between the two ends of the proven clockwise
         # circuit, then traverse that same circuit in the opposite direction.
-        "continuous_path": [
+        "path": [
             (9563.9,6039.56),
             (12141,3287),
         ]
@@ -451,7 +451,7 @@ FrozenForest = [
         ]
     },
     {
-        "continuous_path": [
+        "path": [
             (20390.7,-3762.56),
             (20159.32,-4212.56),
             (19904.61,-4644.92),
@@ -471,7 +471,7 @@ FrozenForest = [
         ]
     },
     {
-        "continuous_path": [
+        "path": [
             (15545.06,-9184.26),
             (15791.23,-9037.69),
             (16195.88,-8734.4),
@@ -498,7 +498,7 @@ FrozenForest = [
         ]
     },
     {
-        "continuous_path": [
+        "path": [
             (17472.22,3105.28),
             (17837.29,3449.51),
             (18188.17,3806.55),
