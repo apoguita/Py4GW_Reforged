@@ -1,4 +1,5 @@
 from __future__ import annotations
+from typing import cast
 
 import importlib
 import os
@@ -294,6 +295,8 @@ class VanquishDefinition:
         'vanquish_path',
         'transit_ids',
         'transit_paths',
+        'reverse_cleanup_passes',
+        'outpost_exit_timeout_ms',
     )
 
     def __init__(
@@ -306,6 +309,8 @@ class VanquishDefinition:
         vanquish_path: Sequence[object],
         transit_ids: Sequence[int],
         transit_paths: Sequence[Sequence[object]],
+        reverse_cleanup_passes: int = 2,
+        outpost_exit_timeout_ms: int | None = None,
     ) -> None:
         self.region = region
         self.map_name = map_name
@@ -315,6 +320,10 @@ class VanquishDefinition:
         self.vanquish_path: list[object] = list(vanquish_path)
         self.transit_ids: tuple[int, ...] = tuple(transit_ids)
         self.transit_paths: tuple[list[object], ...] = tuple(list(path) for path in transit_paths)
+        self.reverse_cleanup_passes = max(0, min(2, int(reverse_cleanup_passes)))
+        if outpost_exit_timeout_ms is not None and outpost_exit_timeout_ms <= 0:
+            raise ValueError("outpost_exit_timeout_ms must be positive")
+        self.outpost_exit_timeout_ms = outpost_exit_timeout_ms
 
     @property
     def display_name(self) -> str:
@@ -654,6 +663,8 @@ def load_selected_definition() -> VanquishDefinition:
         vanquish_path=vanquish_path,
         transit_ids=transit_ids,
         transit_paths=transit_paths,
+        reverse_cleanup_passes=_integer(cast(Mapping[str, object], ids).get('reverse_cleanup_passes', 2), 'reverse_cleanup_passes'),
+        outpost_exit_timeout_ms=_integer(cast(Mapping[str, object], ids)['outpost_exit_timeout_ms'], 'outpost_exit_timeout_ms') if 'outpost_exit_timeout_ms' in ids else None,
     )
 
 
@@ -767,6 +778,12 @@ def _follow_model_parameters(value: object) -> tuple[int | str, float, int]:
     return model_id, float(follow_range), _integer(timeout_ms, 'followmodel timeout')
 
 
+def _route_number(value: object, field_name: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f'{field_name} must be numeric.')
+    return float(value)
+
+
 def _build_keyword_action(
     definition: VanquishDefinition,
     key: str,
@@ -795,7 +812,29 @@ def _build_keyword_action(
             children.append(BT.Move(path, pause_on_combat=True, log=False))
         return children
 
-    if key == 'bless':
+    if key == 'literal_path':
+        path = _coordinate_path(value, 'literal_path')
+        if not path:
+            return children
+        child = BT.MoveDirect(path, pause_on_combat=True, strict_path=True, log=False)
+    elif key in ('face_hold', 'boundary_face_hold'):
+        if not isinstance(value, Mapping):
+            raise ValueError(f'{key} requires a mapping.')
+        data = cast(Mapping[str, object], value)
+        position = _coordinate(data.get('xy'), f'{key}.xy')
+        hold_ms = _integer(data.get('hold_ms', 1000), f'{key}.hold_ms')
+        position_tolerance = _route_number(data.get('position_tolerance', 25.0), f'{key}.position_tolerance')
+        angle_tolerance = _route_number(data.get('angle_tolerance', 0.08), f'{key}.angle_tolerance')
+        child = BT.FaceAndHold(
+            position,
+            facing_angle=_route_number(data.get('facing_angle'), 'face_hold.facing_angle') if key == 'face_hold' else None,
+            facing_move_position=_coordinate(data.get('facing_move_xy'), 'boundary_face_hold.facing_move_xy') if key == 'boundary_face_hold' else None,
+            hold_ms=hold_ms, position_tolerance=position_tolerance,
+            angle_tolerance=angle_tolerance,
+        )
+    elif key == 'vanquish_status':
+        child = _action(f'VanquishStatus:{value}', lambda: _log_vanquish_status(value))
+    elif key == 'bless':
         faction, dialog_id = _blessing_parameters(definition.region)
         child = BT.TakeBlessing(
             pos=_coordinate(value, 'bless'),
@@ -909,6 +948,10 @@ def _build_path_tree(
     return BT.Sequence(name=name, children=children)
 
 
+def _hold_is_forward_only(key: str, value: object) -> bool:
+    return key in ('face_hold', 'boundary_face_hold') and isinstance(value, Mapping) and bool(cast(Mapping[str, object], value).get('forward_only', False))
+
+
 def _reverse_path(path: Sequence[object]) -> list[object]:
     if _is_plain_path(path):
         return list(reversed(path))
@@ -917,8 +960,9 @@ def _reverse_path(path: Sequence[object]) -> list[object]:
     for segment in reversed(path):
         items = list(reversed(_iter_segment_items(segment)))
         reversed_items = [
-            (key, list(reversed(value)) if key == 'path' and isinstance(value, Sequence) else value)
+            (key, list(reversed(value)) if key in ('path', 'literal_path') and isinstance(value, Sequence) else value)
             for key, value in items
+            if not _hold_is_forward_only(key, value)
         ]
         reversed_segments.append(reversed_items)
     return reversed_segments
@@ -937,7 +981,7 @@ def _build_transit_tree(definition: VanquishDefinition) -> BehaviorTree:
             BT.MoveAndExitMap(
                 definition.outpost_path,
                 target_map_id=first_target,
-                timeout_ms=45_000,
+                timeout_ms=definition.outpost_exit_timeout_ms if definition.outpost_exit_timeout_ms is not None else 45_000,
                 log=True,
             )
         )
@@ -1003,7 +1047,7 @@ def _build_completion_fallback() -> BehaviorTree:
         children=[
             BT.LogMessage(
                 message=(
-                    'The vanquish is still incomplete after both cleanup sweeps. '
+                    'The vanquish is still incomplete after the configured cleanup sweeps. '
                     'Restarting the cleanup step from the current map.'
                 ),
                 module_name=MODULE_NAME,
@@ -1077,52 +1121,40 @@ def _build_forward_action(
     )
 
 
-def _build_cleanup_sweeps(definition: VanquishDefinition) -> BehaviorTree:
-    reverse_path = _reverse_path(definition.vanquish_path)
-    reverse_1 = _build_path_tree(
-        definition,
-        reverse_path,
-        name='ReverseVanquishPass1',
-        clear_radius=float(reverse_clear_radius_1),
-        combat_path=True,
-        skip_when_completed=True,
+def _log_vanquish_status(label: object) -> BehaviorTree.NodeState:
+    PySystem.Console.Log(
+        MODULE_NAME,
+        f'VQ_CLEANUP_CHECKPOINT label={str(label)!r}; '
+        f'foes_killed={int(Map.GetFoesKilled() or 0)}; '
+        f'foes_remaining={int(Map.GetFoesToKill() or 0)}',
+        PySystem.Console.MessageType.Info,
     )
-    reverse_2 = _build_path_tree(
-        definition,
-        reverse_path,
-        name='ReverseVanquishPass2',
-        clear_radius=float(reverse_clear_radius_2),
-        combat_path=True,
-        skip_when_completed=True,
-    )
+    return BehaviorTree.NodeState.SUCCESS
 
-    completion = BT.Selector(
-        name='CompleteOrSweepAgain',
-        children=[
-            _completed_condition('CompletedAfterForwardPass'),
-            BT.Sequence(
-                name='FirstReverseSweep',
-                children=[
-                    reverse_1,
-                    _completed_condition('CompletedAfterReversePass1'),
-                ],
-            ),
-            BT.Sequence(
-                name='SecondReverseSweep',
-                children=[
-                    reverse_2,
-                    BT.Selector(
-                        name='ValidateFinalSweep',
-                        children=[
-                            _completed_condition('CompletedAfterReversePass2'),
-                            _build_completion_fallback(),
-                        ],
-                    ),
-                ],
-            ),
-        ],
-    )
-    return completion
+
+def _build_cleanup_sweeps(definition: VanquishDefinition) -> BehaviorTree:
+    children: list[BehaviorTree] = [_completed_condition('CompletedAfterForwardPass')]
+    reverse_path = _reverse_path(definition.vanquish_path)
+    radii = (reverse_clear_radius_1, reverse_clear_radius_2)
+    for index in range(definition.reverse_cleanup_passes):
+        number = index + 1
+        sweep = _build_path_tree(
+            definition, reverse_path, name=f'ReverseVanquishPass{number}',
+            clear_radius=float(radii[index]), combat_path=True,
+            skip_when_completed=True,
+        )
+        result = _completed_condition(f'CompletedAfterReversePass{number}')
+        if number == definition.reverse_cleanup_passes:
+            result = BT.Selector(
+                name='ValidateFinalSweep',
+                children=[result, _build_completion_fallback()],
+            )
+        children.append(BT.Sequence(
+            name=f'ReverseSweep{number}', children=[sweep, result],
+        ))
+    if definition.reverse_cleanup_passes == 0:
+        children.append(_build_completion_fallback())
+    return BT.Selector(name='CompleteOrSweepAgain', children=children)
 
 
 def _build_run_completion(definition: VanquishDefinition) -> BehaviorTree:
