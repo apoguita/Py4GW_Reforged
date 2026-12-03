@@ -42,9 +42,14 @@ IssnurIsles = [
             (-763.0, -11508.0),
             (-3611.0, -12600.0),
             (731.0, -13148.0),
-            # II: Bridge Start / End, LOC-20261027-113714-753 / LOC-20261027-113723-225.
-            (2155.3, -12252.13),
-            (2570.56, -10996.04),
+        ]
+    },
+    {
+        # Named layer-safe bridge endpoints; no generated path inside this span.
+        "literal_path": [(2155.3, -12252.13), (2570.56, -10996.04)],
+    },
+    {
+        "path": [
             (3303.0, -9040.0),
             (6756.0, -10241.0),
             (4691.0, -6035.0),
@@ -81,10 +86,12 @@ IssnurIsles = [
             (27764.23, -6115.2),
             (27844.59, -6115.37),
         ],
-        "cartography_hold": {
+        "boundary_face_hold": {
             "name": "Face south at the boat cartography point for 3 seconds",
             "xy": (27844.59, -6115.37),
-            "direction": "south",
+            "facing_move_xy": (27844.59, -6865.37),
+            "hold_ms": 3000,
+            "forward_only": True,
         },
     },
     {
@@ -168,5 +175,6 @@ IssnurIsles_outpost_path = [
 
 IssnurIsles_ids = {
     "outpost_id": 487,
-    "map_id": 486
+    "map_id": 486,
+    "outpost_exit_timeout_ms": 15000
 }

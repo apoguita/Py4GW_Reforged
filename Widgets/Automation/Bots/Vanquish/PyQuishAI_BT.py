@@ -296,6 +296,7 @@ class VanquishDefinition:
         'transit_ids',
         'transit_paths',
         'reverse_cleanup_passes',
+        'outpost_exit_timeout_ms',
     )
 
     def __init__(
@@ -309,6 +310,7 @@ class VanquishDefinition:
         transit_ids: Sequence[int],
         transit_paths: Sequence[Sequence[object]],
         reverse_cleanup_passes: int = 2,
+        outpost_exit_timeout_ms: int | None = None,
     ) -> None:
         self.region = region
         self.map_name = map_name
@@ -319,6 +321,9 @@ class VanquishDefinition:
         self.transit_ids: tuple[int, ...] = tuple(transit_ids)
         self.transit_paths: tuple[list[object], ...] = tuple(list(path) for path in transit_paths)
         self.reverse_cleanup_passes = max(0, min(2, int(reverse_cleanup_passes)))
+        if outpost_exit_timeout_ms is not None and outpost_exit_timeout_ms <= 0:
+            raise ValueError("outpost_exit_timeout_ms must be positive")
+        self.outpost_exit_timeout_ms = outpost_exit_timeout_ms
 
     @property
     def display_name(self) -> str:
@@ -659,6 +664,7 @@ def load_selected_definition() -> VanquishDefinition:
         transit_ids=transit_ids,
         transit_paths=transit_paths,
         reverse_cleanup_passes=_integer(cast(Mapping[str, object], ids).get('reverse_cleanup_passes', 2), 'reverse_cleanup_passes'),
+        outpost_exit_timeout_ms=_integer(cast(Mapping[str, object], ids)['outpost_exit_timeout_ms'], 'outpost_exit_timeout_ms') if 'outpost_exit_timeout_ms' in ids else None,
     )
 
 
@@ -942,6 +948,10 @@ def _build_path_tree(
     return BT.Sequence(name=name, children=children)
 
 
+def _hold_is_forward_only(key: str, value: object) -> bool:
+    return key in ('face_hold', 'boundary_face_hold') and isinstance(value, Mapping) and bool(cast(Mapping[str, object], value).get('forward_only', False))
+
+
 def _reverse_path(path: Sequence[object]) -> list[object]:
     if _is_plain_path(path):
         return list(reversed(path))
@@ -952,6 +962,7 @@ def _reverse_path(path: Sequence[object]) -> list[object]:
         reversed_items = [
             (key, list(reversed(value)) if key in ('path', 'literal_path') and isinstance(value, Sequence) else value)
             for key, value in items
+            if not _hold_is_forward_only(key, value)
         ]
         reversed_segments.append(reversed_items)
     return reversed_segments
@@ -970,7 +981,7 @@ def _build_transit_tree(definition: VanquishDefinition) -> BehaviorTree:
             BT.MoveAndExitMap(
                 definition.outpost_path,
                 target_map_id=first_target,
-                timeout_ms=45_000,
+                timeout_ms=definition.outpost_exit_timeout_ms if definition.outpost_exit_timeout_ms is not None else 45_000,
                 log=True,
             )
         )

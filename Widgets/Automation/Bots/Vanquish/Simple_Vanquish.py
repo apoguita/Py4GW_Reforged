@@ -1,5 +1,5 @@
 from collections.abc import Generator
-from typing import Any
+from typing import Any, cast
 from Py4GWCoreLib import Botting, Routines, GLOBAL_CACHE, ModelID, Map, Agent, ConsoleLog, Player, AgentArray, Map
 from Py4GWCoreLib import *
 import Py4GW
@@ -51,7 +51,7 @@ class QueuedVanquish:
                  outpost_id: int, explorable_id: int,
                  outpost_path: list[tuple[float, float]], vanquish_path: list[Any],
                  transit_explorables: list[int], transit_paths: list[list[Any]],
-                 reverse_cleanup_passes: int = 2):
+                 reverse_cleanup_passes: int = 2, outpost_exit_timeout_ms: int | None = None):
         self.region = region
         self.map_name = map_name
         self.display = display
@@ -62,6 +62,7 @@ class QueuedVanquish:
         self.transit_explorables = transit_explorables
         self.transit_paths = transit_paths
         self.reverse_cleanup_passes = max(0, min(2, int(reverse_cleanup_passes)))
+        self.outpost_exit_timeout_ms = outpost_exit_timeout_ms
 
 _queued_vanquishes: list[QueuedVanquish] = []
 _queue_version: int = 0
@@ -362,6 +363,8 @@ def _build_reversed_path(vanquish_path) -> list[Any]:
             reversed_entry = {}
             for key in reversed_keys:
                 value = entry[key]
+                if key in {"face_hold", "boundary_face_hold"} and isinstance(value, dict) and cast(dict[str, Any], value).get("forward_only", False):
+                    continue
                 if isinstance(value, list):
                     reversed_entry[key] = value[::-1]
                 else:
@@ -373,6 +376,8 @@ def _build_reversed_path(vanquish_path) -> list[Any]:
         for segment in reversed(vanquish_path):
             reversed_segment = []
             for key, value in reversed(segment):
+                if key in {"face_hold", "boundary_face_hold"} and isinstance(value, dict) and cast(dict[str, Any], value).get("forward_only", False):
+                    continue
                 if isinstance(value, list):
                     reversed_segment.append((key, value[::-1]))
                 else:
@@ -407,6 +412,16 @@ def VanquishWatchdog(bot: "Botting", completed_header_name: str):
             bot.config.FSM.resume()
             return
         yield from Routines.Yield.wait(500)
+
+
+def _register_outpost_exit(bot: Botting, path: list[tuple[float, float]], target_map_id: int, timeout_ms: int | None) -> None:
+    if timeout_ms is None:
+        bot.Move.FollowPathAndExitMap(path, target_map_id=target_map_id)
+    else:
+        if timeout_ms <= 0:
+            raise ValueError("outpost_exit_timeout_ms must be positive")
+        bot.Move.FollowPath(path)
+        bot.Wait.ForMapLoad(target_map_id=target_map_id, timeout_ms=timeout_ms)
 
 
 def bot_routine(bot: Botting) -> None:
@@ -528,7 +543,7 @@ def bot_routine(bot: Botting) -> None:
 
         if has_outpost_path and has_explorable:
             if transit_count > 0:
-                bot.Move.FollowPathAndExitMap(vq.outpost_path, target_map_id=vq.transit_explorables[0])
+                _register_outpost_exit(bot, vq.outpost_path, vq.transit_explorables[0], vq.outpost_exit_timeout_ms)
                 for i in range(transit_count):
                     next_map = vq.transit_explorables[i + 1] if i + 1 < transit_count else vq.explorable_id
                     t_coord = _get_first_path_coord(vq.transit_paths[i])
@@ -544,7 +559,7 @@ def bot_routine(bot: Botting) -> None:
                     bot.Wait.ForMapToChange(next_map)
                     section_idx += 1
             else:
-                bot.Move.FollowPathAndExitMap(vq.outpost_path, target_map_id=vq.explorable_id)
+                _register_outpost_exit(bot, vq.outpost_path, vq.explorable_id, vq.outpost_exit_timeout_ms)
         elif not has_outpost_path and not has_explorable:
             bot.UI.PrintMessageToConsole(BotSettings.BOT_NAME, f"No outpost exit path. Starting Vanquish from outpost.")
             for i in range(transit_count):
@@ -859,6 +874,7 @@ def _load_vanquish_data(region_dir, map_name):
         transit_explorables=transit_explorables,
         transit_paths=transit_paths,
         reverse_cleanup_passes=reverse_cleanup_passes,
+        outpost_exit_timeout_ms=ids.get("outpost_exit_timeout_ms"),
     )
 # endregion
 # =============================================================================
