@@ -20,8 +20,7 @@ may still finish. All jobs start stopped when the module is loaded.
 Capture requires Dash and either Death's Charge or Dark Prison, in any skill
 slots. Optional skills are detected from the bar. Capture and defense continue
 after the independent ten-second instance-clock resign deadline while the
-character remains in the instance. Capture diagnostics persist in
-`Logs/HalloweenSkeleton` under the installation root.
+character remains in the instance. Diagnostic events go to the console; this package does not create or manage log files.
 
 ## Upstream integration requirements
 
@@ -32,10 +31,9 @@ than changing shared runtime behavior in the widget PR. It is not ready to merge
   `LocalPlayerReady` are required. Their shared upkeep integration must refresh
   local-player caches and dispatch actions without waiting for other party
   members to load. These APIs are absent from the current upstream base.
-- `BTMovement.MovePath` must support its optional `resume_key` argument. The
-  recorded approach uses that existing local extension; upstream lacks it.
+- Depends on PR #168 for the optional `BTMovement.MovePath(..., resume_key=...)` argument. Merge its approved implementation before this consumer; #168 is being resolved separately.
 
-Those dependencies need separate shared-owner integration and review. Removing
+PR #168 supplies movement progress only. No readiness/upkeep prerequisite has been submitted yet; that remains an explicit blocker needing separate shared-owner integration and review. Removing
 the readiness boundary or resumable movement would change the working behavior.
 No shared framework changes or local installation scripts are included here.
 

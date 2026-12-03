@@ -1,11 +1,8 @@
 """Named movement/skill pilot with retained capture/resign; initially stopped."""
 import math
 import time
-import json
 import traceback
-from datetime import datetime, timezone
-from pathlib import Path
-from uuid import uuid4
+from typing import Any
 
 import PyImGui
 from Py4GWCoreLib import Agent, AgentArray, GLOBAL_CACHE, ImGui, Item, Map, Party, Player, Routines
@@ -55,109 +52,24 @@ def capturable(agent_id: int) -> bool:
     return Agent.IsDead(agent_id) or 0 < Agent.GetHealth(agent_id) <= 0.25
 
 
-def _log_directory() -> Path:
-    source = Path(__file__).resolve()
-    for parent in source.parents:
-        if parent.name in ("Widgets", "Sources"):
-            return parent.parent / "Logs" / "HalloweenSkeleton"
-    return source.parent / "Logs" / "HalloweenSkeleton"
+class ConsoleDiagnostics:
+    """Forward existing diagnostic events to the console without disk storage."""
 
+    def readiness(self, event: str, **data: Any) -> None:
+        self.emit(event, **data)
 
-class RunJournal:
-    """Durable bounded-event telemetry. Failure files are never pruned."""
-    KEEP_SUCCESSES = 30
-    MAX_VISIT_BYTES = 262144
+    def begin(self, **data: Any) -> None:
+        self.emit("visit_started", **data)
 
-    def __init__(self, root: Path) -> None:
-        self.root = root
-        self.path: Path | None = None
-        self.run_id = ""
-        self.failed = False
-        self.bytes_written = 0
-        self.error = ""
-        self.readiness_path = self.root / f"readiness-{uuid4().hex}.jsonl"
+    def emit(self, event: str, **data: Any) -> None:
+        print(f"[{MODULE_NAME}] {BUILD_ID}: {event}: {data}")
 
-    def readiness(self, event: str, **data) -> None:
-        """Pre-visit evidence: bounded separate stream, copied into visit files."""
-        if self.error:
-            return
-        try:
-            self.root.mkdir(parents=True, exist_ok=True)
-            record = dict(utc=datetime.now(timezone.utc).isoformat(), build=BUILD_ID,
-                          run=self.run_id, event=event, data=data)
-            with self.readiness_path.open('a', encoding='utf-8', newline='\n') as handle:
-                handle.write(json.dumps(record, default=repr) + '\n')
-                handle.flush()
-            if self.readiness_path.stat().st_size >= 262144:
-                self.readiness_path = self.root / f"readiness-{uuid4().hex}.jsonl"
-            traces = sorted(self.root.glob('readiness-*.jsonl'),
-                            key=lambda p:p.stat().st_mtime_ns, reverse=True)
-            for old in traces[3:]:
-                if old.is_file() and not old.is_symlink():
-                    old.unlink()
-        except Exception as exc:
-            self._error(exc)
-
-    def _error(self, exc) -> None:
-        if not self.error:
-            self.error = f"{type(exc).__name__}: {exc}"
-            print(f"[{MODULE_NAME}] Persistent logging unavailable: {self.error}")
-
-    def begin(self, **data) -> None:
-        if self.path is not None:
-            return
-        self.run_id = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S') + '-' + uuid4().hex
-        self.path = self.root / f"active-{self.run_id}.jsonl"
-        self.failed = False
-        self.bytes_written = 0
-        self.emit('visit_started', **data)
-
-    def emit(self, event: str, **data) -> None:
-        if self.path is None or self.error:
-            return
-        try:
-            self.root.mkdir(parents=True, exist_ok=True)
-            record = dict(utc=datetime.now(timezone.utc).isoformat(), build=BUILD_ID,
-                          run=self.run_id, event=event, data=data)
-            payload = json.dumps(record, default=repr, ensure_ascii=True) + '\n'
-            if self.bytes_written + len(payload.encode('utf-8')) > self.MAX_VISIT_BYTES:
-                return
-            self.bytes_written += len(payload.encode('utf-8'))
-            # Close each event so it remains readable after game termination.
-            with self.path.open('a', encoding='utf-8', newline='\n') as handle:
-                handle.write(payload)
-                handle.flush()
-        except Exception as exc:
-            self._error(exc)
-
-    def failure(self, reason: str, **data) -> None:
-        self.failed = True
-        self.emit('failure', reason=reason, **data)
-        if self.path is not None and not self.error and not self.path.name.startswith('failure-'):
-            try:
-                target = self.root / f"failure-{self.run_id}.jsonl"
-                self.path.rename(target)
-                self.path = target
-            except Exception as exc:
-                self.emit('retention_warning', message=f"Could not rename failure log: {exc}")
+    def failure(self, reason: str, **data: Any) -> None:
+        self.emit("failure", reason=reason, **data)
 
     def finish(self, outcome: str) -> None:
-        if self.path is None:
-            return
-        self.emit('visit_finished', outcome=outcome)
-        try:
-            if not self.error and outcome == 'confirmed' and not self.failed:
-                target = self.root / f"success-{self.run_id}.jsonl"
-                self.path.rename(target)
-                # Only our clean-success files are eligible for deletion.
-                successes = sorted((p for p in self.root.glob('success-*.jsonl')
-                                    if p.is_file() and not p.is_symlink()),
-                                   key=lambda p: (p.stat().st_mtime_ns, p.name), reverse=True)
-                for old in successes[self.KEEP_SUCCESSES:]:
-                    old.unlink()
-        except Exception as exc:
-            self.emit('retention_warning', message=f"Could not rotate successful log: {exc}")
-        self.path = None
+        self.emit("visit_finished", outcome=outcome)
+
 
 
 def _walking_route() -> BehaviorTree:
@@ -1013,7 +925,7 @@ class CaptureAssistant:
         self.bar_candidate_profile = ''
         self.skill_lookup = {}
         self.approach = ApproachAndSkills()
-        self.journal = RunJournal(_log_directory())
+        self.journal = ConsoleDiagnostics()
         self.visit_log_started = False
         self.last_action_state = None
         self.readiness_valid: bool | None = None
@@ -1745,11 +1657,8 @@ def draw() -> None:
                 PyImGui.text_wrapped("Capture only: you handle movement and combat. Captures within 322 units.")
             PyImGui.text("After capture: defense and your nearby loot, including after resign.")
             PyImGui.text("Resigns once at 10 seconds; capture work continues until confirmed.")
-            if assistant.journal.error:
-                PyImGui.text_wrapped("Persistent logging unavailable: " + assistant.journal.error)
             if PyImGui.collapsing_header("Diagnostics"):
                 PyImGui.text("Profile: " + (assistant.bar_profile or assistant.bar_candidate_profile or "Waiting"))
-                PyImGui.text("Logs: Logs/HalloweenSkeleton")
                 PyImGui.text(BUILD_ID)
     finally:
         ImGui.End(ini_key)
@@ -1820,9 +1729,6 @@ def draw_contents():
         PyImGui.text_wrapped('Capture only: you handle movement and combat. Captures within 322 units.')
     PyImGui.text('After capture: defense and your nearby loot, including after resign.')
     PyImGui.text('Resigns once at 10 seconds; capture work continues until confirmed.')
-    if assistant.journal.error:
-        PyImGui.text_wrapped('Persistent logging unavailable: ' + assistant.journal.error)
     if PyImGui.collapsing_header('Diagnostics'):
         PyImGui.text('Profile: ' + (assistant.bar_profile or assistant.bar_candidate_profile or 'Waiting'))
-        PyImGui.text('Logs: Logs/HalloweenSkeleton')
         PyImGui.text(BUILD_ID)
