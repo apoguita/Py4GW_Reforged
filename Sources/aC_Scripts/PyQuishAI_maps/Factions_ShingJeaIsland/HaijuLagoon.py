@@ -44,7 +44,7 @@ HaijuLagoon = [
     },
     {
         # HL: Addendum 1, captured forward from the nearest route waypoint.
-        "continuous_path": [
+        "path": [
             (9834.54, 7276.37),
             (10337.59, 7261.72),
             (10844.99, 7251.96),
@@ -63,7 +63,7 @@ HaijuLagoon = [
     },
     {
         # Return over the same captured addendum before resuming the route.
-        "continuous_path": [
+        "path": [
             (16004.6, 7217.55),
             (15879.36, 7218.81),
             (15378.43, 7223.89),
