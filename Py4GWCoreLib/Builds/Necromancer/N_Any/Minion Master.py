@@ -39,7 +39,6 @@ ORDINARY_ANIMATE_SKILLS = [
     (ANIMATE_VAMPIRIC_HORROR_ID, "Animate_Vampiric_Horror"),
 ]
 
-MINION_MASTER_MATCH_PRIORITY = 100
 
 
 def minion_cap_for_death_magic(death_magic_rank: int) -> int:
@@ -82,26 +81,6 @@ class Minion_Master(BuildMgr):
         self.SetSkillCastingFn(self._run_minion_master)
         self.skillbook = SkillsTemplate(self)
 
-    def ScoreMatch(
-        self,
-        current_primary=None,
-        current_secondary=None,
-        current_skills: list[int] | None = None,
-    ) -> int:
-        """Make any guaranteed minion skill authoritative regardless of profession.
-
-        The shared registry otherwise compares only raw skill-hit counts.  A
-        Minion Master bar with one animate skill must not lose ownership merely
-        because several utility skills happen to resemble another build.
-        """
-        score = super().ScoreMatch(
-            current_primary=current_primary,
-            current_secondary=current_secondary,
-            current_skills=current_skills,
-        )
-        if score < 0:
-            return score
-        return MINION_MASTER_MATCH_PRIORITY + score
 
     def GetBlockedSkills(self) -> list[int]:
         blocked_skills = super().GetBlockedSkills()
@@ -130,12 +109,12 @@ class Minion_Master(BuildMgr):
             (
                 attribute
                 for attribute in attributes
-                if int(getattr(attribute, "attribute_id", -1))
+                if int(attribute.attribute_id)
                 == int(Attribute.DeathMagic)
             ),
             None,
         )
-        return int(getattr(death_magic, "level", 0) or 0)
+        return int(death_magic.level) if death_magic is not None else 0
 
     def _has_owned_flesh_golem(self) -> bool:
         player_agent_id = Player.GetAgentID()
