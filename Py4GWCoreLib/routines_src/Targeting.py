@@ -1,4 +1,9 @@
 import importlib
+from collections.abc import Callable, Sequence
+from typing import TYPE_CHECKING, cast
+
+if TYPE_CHECKING:
+    from ..HeroAI.cache_data import CacheData
 
 class _RProxy:
     def __getattr__(self, name: str):
@@ -668,11 +673,11 @@ class Targeting:
 
     @staticmethod
     def CountNearbyEnemies(
-        agent_id,
-        cluster_radius,
+        agent_id: int,
+        cluster_radius: float,
         *,
-        cached_data=None,
-        exclude_center=True,
+        cached_data: "CacheData | None" = None,
+        exclude_center: bool = True,
     ):
         """Count alive enemies within ``cluster_radius`` of ``agent_id``,
         excluding ``agent_id`` itself by default. Set ``exclude_center=False``
@@ -703,15 +708,15 @@ class Targeting:
 
     @staticmethod
     def PickClusteredTarget(
-        cluster_radius,
-        preferred_condition=None,
+        cluster_radius: float,
+        preferred_condition: Callable[[int], bool] | None = None,
         *,
-        filter_radius=None,
-        cached_data=None,
-        candidate_agent_ids=None,
-        min_enemy_targets=0,
-        candidate_is_enemy=True,
-    ):
+        filter_radius: float | None = None,
+        cached_data: "CacheData | None" = None,
+        candidate_agent_ids: Sequence[int] | None = None,
+        min_enemy_targets: int = 0,
+        candidate_is_enemy: bool = True,
+    ) -> int:
         """Pick the candidate with the most enemy targets in range.
 
         The default candidate pool is enemies within ``filter_radius``
@@ -750,15 +755,15 @@ class Targeting:
             if candidate_agent_ids is not None
             else AgentArray.GetEnemyArray()
         )
-        candidates = AgentArray.Filter.ByDistance(
+        candidates = cast(list[int], AgentArray.Filter.ByDistance(
             candidates,
             player_pos,
             effective_filter_radius,
-        )
-        candidates = AgentArray.Filter.ByCondition(
+        ))
+        candidates = cast(list[int], AgentArray.Filter.ByCondition(
             candidates,
             lambda agent_id: Agent.IsValid(agent_id) and Agent.IsAlive(agent_id),
-        )
+        ))
         if not candidates:
             return 0
 

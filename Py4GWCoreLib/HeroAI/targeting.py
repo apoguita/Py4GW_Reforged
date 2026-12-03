@@ -110,10 +110,10 @@ def TargetLowestAlly(other_ally=False, filter_skill_id=0, distance=Range.Spellca
 
 
 def TargetAllyWithMostAdjacentEnemies(
-    distance=Range.Spellcast.value,
-    adjacent_range=Range.Adjacent.value,
-    min_enemies=2,
-):
+    distance: float = Range.Spellcast.value,
+    adjacent_range: float = Range.Adjacent.value,
+    min_enemies: int = 2,
+) -> int:
     """Select any living allied creature surrounded by enough living foes.
 
     Unlike the ordinary ally selectors, this intentionally includes spirits
