@@ -1,3 +1,4 @@
+from Py4GWCoreLib.routines_src.behaviourtrees_src.movement import BTMovement
 from collections.abc import Callable
 from collections.abc import Mapping
 from collections.abc import Sequence as SequenceABC
@@ -1219,7 +1220,7 @@ def Move(
         pause_on_combat=pause_on_combat,
     )
 
-def MoveDirect(pos: PointOrPath, pause_on_combat: bool | None = None, flag_heroes_to_waypoint: bool = False, log: bool = False) -> BehaviorTree:
+def MoveDirect(pos: PointOrPath, pause_on_combat: bool | None = None, flag_heroes_to_waypoint: bool = False, log: bool = False, *, strict_path: bool = False) -> BehaviorTree:
     return _movement_with_runtime_pause(
         "MoveDirect",
         lambda resolved_pause: RoutinesBT.Movement.MoveDirect(
@@ -1227,6 +1228,7 @@ def MoveDirect(pos: PointOrPath, pause_on_combat: bool | None = None, flag_heroe
             pause_on_combat=resolved_pause,
             flag_heroes_to_waypoint=flag_heroes_to_waypoint,
             log=log,
+            strict_path=strict_path,
         ),
         pause_on_combat=pause_on_combat,
     )
@@ -2033,11 +2035,9 @@ def Resign(
             )
         )
 
-    children: list[BehaviorTree | BehaviorTree.Node] = []
-    children.append(LogMessage(message="Resign initiated"))
-    children.append(_set_wipe_recovery_suppressed(True))
+    resign_steps: list[BehaviorTree | BehaviorTree.Node] = []
     if multi_account:
-        children.append(
+        resign_steps.append(
             RoutinesBT.Multibox.ResignAllAccounts(
                 refs_blackboard_key='__resign_message_refs',
                 timeout_ms=timeout_ms,
@@ -2046,7 +2046,7 @@ def Resign(
                 aftercast_ms=aftercast_ms,
             )
         )
-    children.append(
+    resign_steps.append(
         RoutinesBT.Shared.SendAndWait(
             command=SharedCommandType.Resign,
             include_self=True,
@@ -2058,19 +2058,39 @@ def Resign(
         )
     )
     if wait_for_map_load:
-        children.append(
+        resign_steps.append(
             WaitForMapLoad(
                 map_id=0 if target_map_id is None else int(target_map_id),
                 timeout_ms=timeout_ms,
                 map_name='' if target_map_name is None else str(target_map_name),
             )
         )
-    children.append(_set_wipe_recovery_suppressed(False))
-    children.append(LogMessage(message="Resign completed"))
 
+    # The suppression flag must be released on failure too: a failed resign
+    # that left it set would silence PartyWipeRecoveryService for every later
+    # run until the planner restarted, so a real wipe went unhandled.
     return Sequence(
         name="Resign",
-        children=children,
+        children=[
+            LogMessage(message="Resign initiated"),
+            _set_wipe_recovery_suppressed(True),
+            Selector(
+                name="ResignOrReleaseSuppression",
+                children=[
+                    Sequence(name="ResignSteps", children=resign_steps),
+                    Sequence(
+                        name="ResignFailed",
+                        children=[
+                            _set_wipe_recovery_suppressed(False),
+                            LogMessage(message="Resign failed; party wipe recovery re-enabled"),
+                            Failer(name="ResignFailed"),
+                        ],
+                    ),
+                ],
+            ),
+            _set_wipe_recovery_suppressed(False),
+            LogMessage(message="Resign completed"),
+        ],
     )
 
 def _flag_heroai_accounts_by_party_position(
@@ -3010,4 +3030,28 @@ def IsQuestState(
         quest_id=quest_id,
         state=state,
         log=log,
+    )
+
+def FaceAndHold(
+    pos: PointOrPath,
+    *,
+    facing_angle: float | None = None,
+    facing_move_position: PointOrPath | None = None,
+    hold_ms: int = 1000,
+    position_tolerance: float = 25.0,
+    angle_tolerance: float = 0.08,
+) -> BehaviorTree:
+    position = PointPath.as_path(pos)
+    facing = PointPath.as_path(facing_move_position) if facing_move_position is not None else []
+    if len(position) != 1 or (facing_move_position is not None and len(facing) != 1):
+        raise ValueError("Facing hold requires exactly one position per coordinate role.")
+    return _pause_heroai_for_action(
+        BTMovement.FaceAndHold(
+            position[0], facing_angle=facing_angle,
+            facing_move_position=facing[0] if facing else None,
+            hold_ms=hold_ms, position_tolerance=position_tolerance,
+            angle_tolerance=angle_tolerance,
+        ),
+        suspend_shared_options=True,
+        restore_on_reset=True,
     )

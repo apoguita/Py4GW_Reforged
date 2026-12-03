@@ -234,7 +234,7 @@ def _restore_shared_heroai_state(guard_key: str) -> BehaviorTree:
     )
 
 
-def _pause_heroai_for_action(action_tree: BehaviorTree, suspend_shared_options: bool = False) -> BehaviorTree:
+def _pause_heroai_for_action(action_tree: BehaviorTree, suspend_shared_options: bool = False, *, restore_on_reset: bool = False) -> BehaviorTree:
     global _heroai_pause_counter
     _heroai_pause_counter += 1
     name = f'HeroAIPausedAction_{_heroai_pause_counter}'
@@ -272,8 +272,22 @@ def _pause_heroai_for_action(action_tree: BehaviorTree, suspend_shared_options: 
         BehaviorTree(BehaviorTree.FailerNode(name=f'{name}Failed')),
         name=f'{name}RestoreAfterFailure',
     )
+    class _PausedActionSelector(BehaviorTree.SelectorNode):
+        blackboard: dict[str, object]
+        def reset(self) -> None:
+            super().reset()
+            if restore_on_reset:
+                if shared_guard_key in self.blackboard:
+                    restore_shared = _restore_shared_heroai_state(shared_guard_key)
+                    restore_shared.blackboard = self.blackboard
+                    restore_shared.tick()
+                if _HEROAI_GUARD_KEY in self.blackboard:
+                    restore_headless = _restore_headless_heroai_state()
+                    restore_headless.blackboard = self.blackboard
+                    restore_headless.tick()
+
     return BehaviorTree(
-        BehaviorTree.SelectorNode(
+        _PausedActionSelector(
             name=name,
             children=[
                 BehaviorTree.SubtreeNode(

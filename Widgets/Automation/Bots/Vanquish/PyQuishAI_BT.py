@@ -1,4 +1,5 @@
 from __future__ import annotations
+from typing import cast
 
 import importlib
 import os
@@ -767,6 +768,12 @@ def _follow_model_parameters(value: object) -> tuple[int | str, float, int]:
     return model_id, float(follow_range), _integer(timeout_ms, 'followmodel timeout')
 
 
+def _route_number(value: object, field_name: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f'{field_name} must be numeric.')
+    return float(value)
+
+
 def _build_keyword_action(
     definition: VanquishDefinition,
     key: str,
@@ -795,7 +802,27 @@ def _build_keyword_action(
             children.append(BT.Move(path, pause_on_combat=True, log=False))
         return children
 
-    if key == 'bless':
+    if key == 'literal_path':
+        path = _coordinate_path(value, 'literal_path')
+        if not path:
+            return children
+        child = BT.MoveDirect(path, pause_on_combat=True, strict_path=True, log=False)
+    elif key in ('face_hold', 'boundary_face_hold'):
+        if not isinstance(value, Mapping):
+            raise ValueError(f'{key} requires a mapping.')
+        data = cast(Mapping[str, object], value)
+        position = _coordinate(data.get('xy'), f'{key}.xy')
+        hold_ms = _integer(data.get('hold_ms', 1000), f'{key}.hold_ms')
+        position_tolerance = _route_number(data.get('position_tolerance', 25.0), f'{key}.position_tolerance')
+        angle_tolerance = _route_number(data.get('angle_tolerance', 0.08), f'{key}.angle_tolerance')
+        child = BT.FaceAndHold(
+            position,
+            facing_angle=_route_number(data.get('facing_angle'), 'face_hold.facing_angle') if key == 'face_hold' else None,
+            facing_move_position=_coordinate(data.get('facing_move_xy'), 'boundary_face_hold.facing_move_xy') if key == 'boundary_face_hold' else None,
+            hold_ms=hold_ms, position_tolerance=position_tolerance,
+            angle_tolerance=angle_tolerance,
+        )
+    elif key == 'bless':
         faction, dialog_id = _blessing_parameters(definition.region)
         child = BT.TakeBlessing(
             pos=_coordinate(value, 'bless'),
@@ -917,7 +944,7 @@ def _reverse_path(path: Sequence[object]) -> list[object]:
     for segment in reversed(path):
         items = list(reversed(_iter_segment_items(segment)))
         reversed_items = [
-            (key, list(reversed(value)) if key == 'path' and isinstance(value, Sequence) else value)
+            (key, list(reversed(value)) if key in ('path', 'literal_path') and isinstance(value, Sequence) else value)
             for key, value in items
         ]
         reversed_segments.append(reversed_items)

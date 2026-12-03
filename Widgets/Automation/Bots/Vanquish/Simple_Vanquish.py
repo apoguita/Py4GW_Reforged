@@ -1,10 +1,11 @@
+from collections.abc import Generator
+from typing import Any
 from Py4GWCoreLib import Botting, Routines, GLOBAL_CACHE, ModelID, Map, Agent, ConsoleLog, Player, AgentArray, Map
 from Py4GWCoreLib import *
 import Py4GW
 import os
 import PyImGui
 import importlib.util
-import math
 import time
 import random
 from Py4GWCoreLib.enums_src.Region_enums import District
@@ -46,11 +47,11 @@ _RANDOM_DISTRICTS = [
 # =============================================================================
 class QueuedVanquish:
     """Stores all data needed to execute a single vanquish."""
-    def __init__(self, region, map_name, display,
-                 outpost_id, explorable_id,
-                 outpost_path, vanquish_path,
-                 transit_explorables, transit_paths,
-                 reverse_cleanup_passes=2):
+    def __init__(self, region: str, map_name: str, display: str,
+                 outpost_id: int, explorable_id: int,
+                 outpost_path: list[tuple[float, float]], vanquish_path: list[Any],
+                 transit_explorables: list[int], transit_paths: list[list[Any]],
+                 reverse_cleanup_passes: int = 2):
         self.region = region
         self.map_name = map_name
         self.display = display
@@ -139,7 +140,7 @@ def _take_blessing(bot: Botting, x: float, y: float):
     yield from Routines.Yield.wait(500)
 
 
-def _log_vanquish_status(label):
+def _log_vanquish_status(label: Any) -> None:
     """Record live vanquish counters at a named route boundary."""
     foes_killed = int(Map.GetFoesKilled() or 0)
     foes_remaining = int(Map.GetFoesToKill() or 0)
@@ -152,124 +153,73 @@ def _log_vanquish_status(label):
     )
 
 
-def _face_boundary_and_hold_location(bot: Botting, location_data):
-    """Reach a captured edge point, press into its boundary, and hold."""
-    point_name = str(location_data.get("name", "Captured boundary location"))
-    spot_xy = tuple(float(value) for value in location_data["xy"])
-    facing_move_xy = tuple(
-        float(value) for value in location_data["facing_move_xy"]
+def _face_boundary_and_hold_location(bot: Botting, location_data: dict[str, Any]) -> Generator[None, None, bool]:
+    from Py4GWCoreLib.native_src.internals.types import PointPath
+    from Py4GWCoreLib.routines_src.behaviourtrees_src.movement import BTMovement
+
+    point_name = str(location_data.get("name", "Cartography hold"))
+    if int(Player.GetAgentID() or 0) <= 0:
+        _defer_bot_stop(f"{point_name}: player agent unavailable")
+        return False
+    tree = BTMovement.FaceAndHold(
+        PointPath.as_path(location_data["xy"])[0],
+        facing_move_position=PointPath.as_path(location_data["facing_move_xy"])[0],
+        hold_ms=int(location_data.get("hold_ms", 1000)),
+        position_tolerance=float(location_data.get("position_tolerance", 25.0)),
+        angle_tolerance=float(location_data.get("angle_tolerance", 0.08)),
     )
-    hold_ms = max(1000, int(location_data.get("hold_ms", 1000)))
-    position_tolerance = float(location_data.get("position_tolerance", 25.0))
-    player_id = int(Player.GetAgentID() or 0)
-    if player_id <= 0:
-        bot.Stop()
-        raise RuntimeError(f"{point_name}: player agent unavailable")
-
+    hero_ai_status = bot.config.upkeep.hero_ai.is_active()
+    hero_ai_pause_status = bool(hasattr(bot.config.upkeep, "hero_ai_paused") and bot.config.upkeep.hero_ai_paused.is_active())
+    if hasattr(bot.config.upkeep, "hero_ai_paused"):
+        bot.config.upkeep.hero_ai_paused.set_now("active", True)
+    else:
+        bot.config.upkeep.hero_ai.set_now("active", False)
     try:
-        saved_pause = bool(bot.Properties.Get("hero_ai_paused", "active"))
-        try:
-            bot.Properties.ApplyNow("hero_ai_paused", "active", True)
-            try:
-                deadline = time.monotonic() + 10.0
-                while Utils.Distance(Player.GetXY(), spot_xy) > position_tolerance:
-                    if time.monotonic() >= deadline:
-                        raise RuntimeError(f"{point_name}: exact position was not reached")
-                    Player.Move(spot_xy[0], spot_xy[1])
-                    yield from Routines.Yield.wait(100)
-
-                # Collision at the captured boundary keeps the player at the exact
-                # cartography point while this movement command establishes facing.
-                Player.Move(facing_move_xy[0], facing_move_xy[1])
-                yield from Routines.Yield.wait(hold_ms)
-            finally:
-                current_xy = Player.GetXY()
-                Player.Move(current_xy[0], current_xy[1])
-        finally:
-            bot.Properties.ApplyNow("hero_ai_paused", "active", saved_pause)
-    except Exception:
-        bot.Stop()
-        raise
-
+        if not (yield from Routines.Yield.RunBehaviorTree(tree)):
+            _defer_bot_stop(f"{point_name}: facing hold failed")
+            return False
+    finally:
+        if hasattr(bot.config.upkeep, "hero_ai_paused"):
+            bot.config.upkeep.hero_ai_paused.set_now("active", hero_ai_pause_status)
+        bot.config.upkeep.hero_ai.set_now("active", hero_ai_status)
+    ConsoleLog(BotSettings.BOT_NAME, f"[{point_name}] cartography hold completed", PySystem.Console.MessageType.Success, True)
     return True
 
 
-def _face_and_hold_location(bot: Botting, location_data):
-    """Settle at a captured cartography point, face its direction, and hold."""
-    point_name = str(location_data.get("name", "Captured location"))
-    spot_xy = tuple(float(value) for value in location_data["xy"])
-    facing_angle = float(location_data["facing_angle"])
-    hold_ms = max(1000, int(location_data.get("hold_ms", 1000)))
-    position_tolerance = float(location_data.get("position_tolerance", 25.0))
-    angle_tolerance = float(location_data.get("angle_tolerance", 0.08))
-    player_id = int(Player.GetAgentID() or 0)
-    if player_id <= 0:
-        bot.Stop()
-        raise RuntimeError(f"{point_name}: player agent unavailable")
+def _face_and_hold_location(bot: Botting, location_data: dict[str, Any]) -> Generator[None, None, bool]:
+    from Py4GWCoreLib.native_src.internals.types import PointPath
+    from Py4GWCoreLib.routines_src.behaviourtrees_src.movement import BTMovement
 
-    saved_pause = bool(bot.Properties.Get("hero_ai_paused", "active"))
-
-    def _angle_delta() -> float:
-        current = float(Agent.GetRotationAngle(player_id))
-        return (facing_angle - current + math.pi) % (2.0 * math.pi) - math.pi
-
+    point_name = str(location_data.get("name", "Cartography hold"))
+    if int(Player.GetAgentID() or 0) <= 0:
+        _defer_bot_stop(f"{point_name}: player agent unavailable")
+        return False
+    tree = BTMovement.FaceAndHold(
+        PointPath.as_path(location_data["xy"])[0],
+        facing_angle=float(location_data["facing_angle"]),
+        hold_ms=int(location_data.get("hold_ms", 1000)),
+        position_tolerance=float(location_data.get("position_tolerance", 25.0)),
+        angle_tolerance=float(location_data.get("angle_tolerance", 0.08)),
+    )
+    hero_ai_status = bot.config.upkeep.hero_ai.is_active()
+    hero_ai_pause_status = bool(hasattr(bot.config.upkeep, "hero_ai_paused") and bot.config.upkeep.hero_ai_paused.is_active())
+    if hasattr(bot.config.upkeep, "hero_ai_paused"):
+        bot.config.upkeep.hero_ai_paused.set_now("active", True)
+    else:
+        bot.config.upkeep.hero_ai.set_now("active", False)
     try:
-        bot.Properties.ApplyNow("hero_ai_paused", "active", True)
-        deadline = time.monotonic() + 10.0
-        while Utils.Distance(Player.GetXY(), spot_xy) > position_tolerance:
-            if time.monotonic() >= deadline:
-                bot.Stop()
-                raise RuntimeError(f"{point_name}: exact position was not reached")
-            Player.Move(spot_xy[0], spot_xy[1])
-            yield from Routines.Yield.wait(100)
-
-        Player.Move(*Player.GetXY())
-        turn_deadline = time.monotonic() + 6.0
-        while abs(_angle_delta()) > angle_tolerance:
-            if time.monotonic() >= turn_deadline:
-                bot.Stop()
-                raise RuntimeError(f"{point_name}: captured facing was not reached")
-            if _angle_delta() > 0.0:
-                yield from Routines.Yield.Movement.TurnLeft(40)
-            else:
-                yield from Routines.Yield.Movement.TurnRight(40)
-            yield from Routines.Yield.wait(20)
-
-        stable_hold_ms = 0.0
-        hold_deadline = time.monotonic() + 10.0
-        last_sample = time.monotonic()
-        while stable_hold_ms < hold_ms:
-            if time.monotonic() >= hold_deadline:
-                bot.Stop()
-                raise RuntimeError(
-                    f"{point_name}: position and facing did not remain stable"
-                )
-            if Utils.Distance(Player.GetXY(), spot_xy) > position_tolerance:
-                Player.Move(spot_xy[0], spot_xy[1])
-                stable_hold_ms = 0.0
-                yield from Routines.Yield.wait(100)
-                last_sample = time.monotonic()
-                continue
-            angle_delta = _angle_delta()
-            if abs(angle_delta) > angle_tolerance:
-                if angle_delta > 0.0:
-                    yield from Routines.Yield.Movement.TurnLeft(40)
-                else:
-                    yield from Routines.Yield.Movement.TurnRight(40)
-                stable_hold_ms = 0.0
-                yield from Routines.Yield.wait(20)
-                last_sample = time.monotonic()
-                continue
-            yield from Routines.Yield.wait(50)
-            now = time.monotonic()
-            stable_hold_ms += (now - last_sample) * 1000.0
-            last_sample = now
-        return True
+        if not (yield from Routines.Yield.RunBehaviorTree(tree)):
+            _defer_bot_stop(f"{point_name}: facing hold failed")
+            return False
     finally:
-        bot.Properties.ApplyNow("hero_ai_paused", "active", saved_pause)
+        if hasattr(bot.config.upkeep, "hero_ai_paused"):
+            bot.config.upkeep.hero_ai_paused.set_now("active", hero_ai_pause_status)
+        bot.config.upkeep.hero_ai.set_now("active", hero_ai_status)
+    ConsoleLog(BotSettings.BOT_NAME, f"[{point_name}] cartography hold completed", PySystem.Console.MessageType.Success, True)
+    return True
 
 
-def _handle_keyword(bot, key, value):
+def _handle_keyword(bot: Botting, key: str, value: Any) -> None:
     """Process a single keyword action from a complex path segment."""
     if key == "bless":
         bot.UI.PrintMessageToConsole(BotSettings.BOT_NAME, f"Interacting with Blessing.")
@@ -400,7 +350,7 @@ def _set_section_header(header_name, first_x, first_y):
     yield
 
 
-def _build_reversed_path(vanquish_path):
+def _build_reversed_path(vanquish_path) -> list[Any]:
     """Build a reversed version of vanquish_path, handling both simple and dict formats."""
     if not vanquish_path:
         return []
@@ -1099,7 +1049,17 @@ TEXTURE = os.path.join(PySystem.Console.get_projects_path(), "Sources", "ApoSour
 bot.UI.override_draw_config(lambda: _draw_settings())
 bot.UI.override_draw_help(lambda: _draw_help())
 
+_pending_bot_stop_reason: str = ""
+
+def _defer_bot_stop(reason: str) -> None:
+    """Stop after the current FSM update releases its managed coroutine."""
+    global _pending_bot_stop_reason
+    if not _pending_bot_stop_reason:
+        _pending_bot_stop_reason = str(reason)
+
+
 def main():
+    global _pending_bot_stop_reason
     if Map.IsMapLoading():
         return
     
@@ -1107,6 +1067,12 @@ def main():
 
     if _queued_vanquishes:
         bot.Update()
+
+    if _pending_bot_stop_reason:
+        reason = _pending_bot_stop_reason
+        _pending_bot_stop_reason = ""
+        ConsoleLog(BotSettings.BOT_NAME, reason, PySystem.Console.MessageType.Error, True)
+        bot.Stop()
 
 if __name__ == "__main__":
     main()
