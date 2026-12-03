@@ -1,7 +1,16 @@
 from Py4GWCoreLib import *
-from Py4GWCoreLib.enums_src.Item_enums import ItemType
+from collections.abc import Sequence
+from typing import Any, TypedDict
 from Py4GWCoreLib.py4gwcorelib_src.Settings import Settings
 import PyPing
+
+
+class HeroSkillRecord(TypedDict):
+    hero_index: int
+    hero_agent_id: int
+    skill_slot: int
+    skill_id: int
+    skill_name: str
 
 from collections import namedtuple
 import os
@@ -353,9 +362,9 @@ class Helper:
             Helper.console_logs = Helper.console_logs[-5:]
             PySystem.Console.Log(MODULE_NAME, message, PySystem.Console.MessageType.Notice)
 
-    hero_skill_cache = []
+    hero_skill_cache: list[HeroSkillRecord] = []
     @staticmethod
-    def cache_hero_skills():
+    def cache_hero_skills() -> list[HeroSkillRecord]:
         if not Helper.should_update_cache():
             return Helper.hero_skill_cache
 
@@ -378,7 +387,7 @@ class Helper:
         return Map.GetMapID() != Helper.last_map_id
 
     @staticmethod
-    def _cache_skills_for_hero(hero_index, hero_agent_id):
+    def _cache_skills_for_hero(hero_index: int, hero_agent_id: int):
         skillbar = SkillBar.GetHeroSkillbar(hero_index)
         if not skillbar:
             return
@@ -436,7 +445,7 @@ class Helper:
         return any(Helper.check_for_effects(aid, [effect_id]) for aid in agents)
 
     @staticmethod
-    def get_heroes_with_skill(skill_id):
+    def get_heroes_with_skill(skill_id: int) -> list[HeroSkillRecord]:
         return [
             h for h in Helper.cache_hero_skills()
             if h["skill_id"] == skill_id and Helper.can_hero_cast_skill(h["hero_index"], skill_id)
@@ -686,12 +695,12 @@ class Helper:
         return max(activation * 1000 + aftercast * 750 + ping + 50, 500)
     
     @staticmethod
-    def smartcast_hero_skill(skill_id, min_enemies=0, enemy_range_check=None,
-                              effect_check=False, cast_target_id=None, hero_target=False,
-                              distance_check_range=None, allow_out_of_combat=False,
-                              min_health_perc=None, min_energy_perc=None,
-                              target_distance_check_range=None,
-                              exclude_caster_target=False):
+    def smartcast_hero_skill(skill_id: int, min_enemies: int = 0, enemy_range_check: float | None = None,
+                              effect_check: bool = False, cast_target_id: int | None = None, hero_target: bool = False,
+                              distance_check_range: float | None = None, allow_out_of_combat: bool = False,
+                              min_health_perc: float | None = None, min_energy_perc: float | None = None,
+                              target_distance_check_range: float | None = None,
+                              exclude_caster_target: bool = False) -> tuple[int, int, int, int] | None:
 
         heroes_ready = Helper.get_heroes_with_skill(skill_id)
         if not heroes_ready:
@@ -805,13 +814,21 @@ class Helper:
         return profession in {"Assassin", "Dervish", "Warrior", "Paragon", "Ranger"}
     
     @staticmethod
-    def holds_melee_weapon(agent_id=None):
-        agent_id = agent_id or Player.GetAgentID()
-        return bool(agent_id and Agent.GetWeaponItemType(agent_id) in {ItemType.Axe, ItemType.Hammer, ItemType.Sword, ItemType.Daggers, ItemType.Scythe})
+    def holds_melee_weapon():
+        items = ItemArray.GetItemArray(ItemArray.CreateBagList(Bag.Equipped_Items))
+        if not items:
+            return False
+
+        main_hand = items[0] if items else None
+        if not main_hand:
+            return False
+
+        item_type, _ = Item.GetItemType(main_hand)
+        return item_type in {2, 15, 27, 32, 35, 36}  # axe, hammer, sword, daggers, scythe, spear
 
     @staticmethod
-    def holds_physical_weapon(agent_id=None):
-        player_id = agent_id or Player.GetAgentID()
+    def holds_physical_weapon():
+        player_id = Player.GetAgentID()
         if not player_id:
             return False
 
@@ -833,11 +850,11 @@ class Helper:
 
     @staticmethod
     def find_maintenance_cast(
-        skill_id,
-        target_ids,
-        exclude_caster_target=False,
-        **smartcast_options,
-    ):
+        skill_id: int,
+        target_ids: Sequence[int],
+        exclude_caster_target: bool = False,
+        **smartcast_options: Any,
+    ) -> tuple[Any, int] | None:
         if not target_ids:
             return None
 
@@ -863,8 +880,8 @@ class Helper:
         return None
 
     @staticmethod
-    def get_party_member_ids():
-        targets = []
+    def get_party_member_ids() -> list[int]:
+        targets: list[int] = []
         player_id = Player.GetAgentID()
         if player_id:
             targets.append(player_id)
@@ -882,29 +899,15 @@ class Helper:
         return targets
 
     @staticmethod
-    def get_physical_party_targets(melee_only=False):
-        classifier = Helper.holds_melee_weapon if melee_only else Helper.holds_physical_weapon
+    def get_melee_party_targets() -> list[int]:
         return [
             agent_id for agent_id in Helper.get_party_member_ids()
-            if Helper.is_agent_alive(agent_id) and classifier(agent_id)
+            if Helper.is_agent_alive(agent_id) and Routines.Checks.Agents.IsMelee(agent_id)
         ]
 
 
-
 hero_aftercast_timers = {}
-def execute_maintenance_skill(selection):
-    if not selection:
-        return
 
-    result, target_id = selection
-    hero_index, skill_slot, skill_id, _ = result
-    now = time.time()
-    if not Helper.can_hero_cast_skill(hero_index, skill_id):
-        return
-    if hero_index in hero_aftercast_timers and now < hero_aftercast_timers[hero_index]:
-        return
-
-    execute_hero_skill(*result)
 
 
 def execute_hero_skill(hero_index, skill_slot, skill_id, target_id):
@@ -1162,14 +1165,15 @@ def smart_honor():
     honor_id = Skill.GetID("Strength_of_Honor")
     selection = Helper.find_maintenance_cast(
         skill_id=honor_id,
-        target_ids=Helper.get_physical_party_targets(melee_only=True),
+        target_ids=Helper.get_melee_party_targets(),
         min_enemies=0,
         enemy_range_check=Helper.get_spell_cast_range(),
         distance_check_range=Helper.get_spell_cast_range(),
         allow_out_of_combat=True,
         min_energy_perc=0.25
     )
-    execute_maintenance_skill(selection)
+    if selection:
+        execute_hero_skill(*selection[0])
 
 
 def smart_life_bond():
@@ -1185,7 +1189,7 @@ def smart_life_bond():
     life_bond_id = Skill.GetID("Life_Bond")
     selection = Helper.find_maintenance_cast(
         skill_id=life_bond_id,
-        target_ids=Helper.get_physical_party_targets(melee_only=True),
+        target_ids=Helper.get_melee_party_targets(),
         exclude_caster_target=True,
         min_enemies=0,
         enemy_range_check=Helper.get_spell_cast_range(),
@@ -1193,7 +1197,8 @@ def smart_life_bond():
         allow_out_of_combat=True,
         min_energy_perc=0.25
     )
-    execute_maintenance_skill(selection)
+    if selection:
+        execute_hero_skill(*selection[0])
 
 
 def smart_dark_aura():

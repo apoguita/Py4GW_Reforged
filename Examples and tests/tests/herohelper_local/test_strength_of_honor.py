@@ -4,6 +4,7 @@ import ast
 import os
 from pathlib import Path
 import unittest
+from typing import Any
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -27,7 +28,7 @@ def _function_node(name: str, *, class_name: str | None = None) -> ast.FunctionD
     )
 
 
-def _load_function(name: str, namespace: dict, *, class_name: str | None = None):
+def _load_function(name: str, namespace: dict[str, Any], *, class_name: str | None = None) -> Any:
     node = _function_node(name, class_name=class_name)
     node.decorator_list = []
     module = ast.Module(body=[node], type_ignores=[])
@@ -84,7 +85,7 @@ class FakeHelper:
     delay_ready = True
     alive = True
     smartcast_result: tuple[int, int, int, int] | None = (2, 4, 243, 1)
-    smartcast_calls = []
+    smartcast_calls: list[dict[str, Any]] = []
 
     @classmethod
     def reset(cls):
@@ -106,11 +107,11 @@ class FakeHelper:
         return holds_physical_weapon()
 
     @staticmethod
-    def get_physical_party_targets(melee_only=False):
+    def get_melee_party_targets():
         return [1] if FakeAgent.weapon_item_type in {2,15,27,32,35} else []
 
     @staticmethod
-    def check_for_effects(target, skills):
+    def check_for_effects(target: int, skills: list[int]) -> bool:
         return False
 
     @staticmethod
@@ -118,7 +119,7 @@ class FakeHelper:
         return 1248.0
 
     @classmethod
-    def smartcast_hero_skill(cls, **kwargs):
+    def smartcast_hero_skill(cls, **kwargs: Any):
         cls.smartcast_calls.append(kwargs)
         return cls.smartcast_result
 
@@ -141,7 +142,6 @@ smart_honor = _load_function(
         "Skill": FakeSkill,
         "Helper": FakeHelper,
         "execute_hero_skill": fake_execute_hero_skill,
-        "execute_maintenance_skill": lambda selection: fake_execute_hero_skill(*selection[0]) if selection else None,
     },
 )
 
@@ -341,11 +341,13 @@ class SmartSkillPersistenceTests(unittest.TestCase):
 
 class PartyMaintenanceTests(unittest.TestCase):
     def test_covered_target_is_skipped_and_caster_exclusion_is_forwarded(self):
-        calls=[]
+        calls: list[dict[str, Any]]=[]
         helper=__import__('types').SimpleNamespace()
-        helper.check_for_effects=staticmethod(lambda target,skills:target==1)
+        def covered(target: int, skills: list[int]) -> bool:
+            return target==1
+        helper.check_for_effects=covered
         helper.get_spell_cast_range=staticmethod(lambda:1248.0)
-        def cast(**kwargs):
+        def cast(**kwargs: Any) -> tuple[int, int, int, int]:
             calls.append(kwargs)
             return (2,4,241,kwargs['cast_target_id'])
         helper.smartcast_hero_skill=staticmethod(cast)
