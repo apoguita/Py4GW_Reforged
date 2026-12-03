@@ -23,6 +23,8 @@ Ebon_Battle_Standard_of_Wisdom_ID = Skill.GetID("Ebon_Battle_Standard_of_Wisdom"
 Ebon_Battle_Standard_of_Honor_ID = Skill.GetID("Ebon_Battle_Standard_of_Honor")
 Protectors_Defense_ID = Skill.GetID("Protectors_Defense")
 Cant_Touch_This_ID = Skill.GetID("Cant_Touch_This")
+Aria_of_Zeal_ID = Skill.GetID("Aria_of_Zeal")
+Aria_of_Restoration_ID = Skill.GetID("Aria_of_Restoration")
 Make_Your_Time_ID = Skill.GetID("Make_Your_Time")
 Angelic_Protection_ID = Skill.GetID("Angelic_Protection")
 
@@ -47,22 +49,17 @@ Blind_ID = Skill.GetID("Blind")
 
 
 class Paragon_Refrain(BuildMgr):
-    """P/W Heroic Refrain support Paragon.
+    """P/any Heroic Refrain support Paragon.
 
-    Ports PvX "Build:P/any Heroic Refrain Spear" and its two P/W variants
-    (Mighty Throw and Motivation Support) on top of the original Defensive
-    Refrain bar. The engine is Heroic Refrain: it is stacked on ourselves first
-    so every copy we hand out is cast at the highest Leadership we can reach,
-    then spread across the party, and from then on "They're on Fire!" alone
-    renews it on everyone - a refrain is reapplied whenever a chant or shout
-    *ends* on its holder.
+    Ports PvX "Build:P/any Heroic Refrain Spear" and its variants on top of the
+    original Defensive Refrain bar. The engine is Heroic Refrain: it is stacked
+    on ourselves first so every copy we hand out is cast at the highest
+    Leadership we can reach, then spread across the party. The echoes are
+    renewed either when "They're on Fire!" expires normally or through the
+    documented special case where reapplying "Can't Touch This!" ends its
+    existing copy on affected allies.
 
-    That mechanic is why almost every shout helper on this bar refuses to
-    recast while its own copy is still running: replacing a shout is inferred
-    not to end it, so an early recast would silently skip a party-wide refrain
-    renewal. That inference is unconfirmed in an injected client and is written
-    up on Command.Cant_Touch_This. It is
-    also why the spear attacks are clamped to spear range - which is the same
+    The spear attacks are clamped to spear range - which is the same
     1012 units as earshot, so staying in range to attack is the same thing as
     staying in range to renew.
     """
@@ -71,15 +68,16 @@ class Paragon_Refrain(BuildMgr):
         super().__init__(
             name="Defensive Refrain",
             required_primary=Profession.Paragon,
-            required_secondary=Profession.Warrior,
+            # BuildMgr uses enum value zero as the wildcard profession.
+            # Warrior-only helpers below remain guarded by IsSkillEquipped.
+            required_secondary=Profession(0),
             template_code="OQGkUNlnpiy0ZNQYPWNm72G4VhoH",
-            # The three skills every PvX variant of this build carries. Keeping
-            # the gate at three is what lets one class match the original bar,
-            # the Mighty Throw variant and the Motivation Support variant.
+            # Heroic Refrain is the archetype fingerprint. The other seven
+            # slots only determine which upkeep and support helpers are
+            # available; they must not decide whether this controller owns the
+            # bar.
             required_skills=[
                 Heroic_Refrain_ID,
-                Theyre_on_Fire_ID,
-                Theres_Nothing_to_Fear_ID,
             ],
             # Everything here is driven below. That is not optional: declaring a
             # skill masks it out of the HeroAI fallback, so a declared skill the
@@ -87,6 +85,8 @@ class Paragon_Refrain(BuildMgr):
             optional_skills=[
                 Save_Yourselves_luxon_ID,
                 Save_Yourselves_kurzick_ID,
+                Theres_Nothing_to_Fear_ID,
+                Theyre_on_Fire_ID,
                 Anthem_of_Flame_ID,
                 Hasty_Refrain_ID,
                 Never_Surrender_ID,
@@ -99,6 +99,8 @@ class Paragon_Refrain(BuildMgr):
                 Ebon_Battle_Standard_of_Honor_ID,
                 Protectors_Defense_ID,
                 Cant_Touch_This_ID,
+                Aria_of_Zeal_ID,
+                Aria_of_Restoration_ID,
                 Make_Your_Time_ID,
                 Angelic_Protection_ID,
                 Mighty_Throw_ID,
@@ -139,15 +141,44 @@ class Paragon_Refrain(BuildMgr):
         Everything here has to be reachable while travelling: the refrains are
         maintained continuously, not re-established at every pull.
         """
-        # The elite, and the reason for the bar, must be first. Its helper casts
-        # on self until the Leadership bootstrap reaches 20, then walks the
-        # party. Refrains cast before that bootstrap would use the lower rank.
-        if self.IsSkillEquipped(Heroic_Refrain_ID) and (yield from self.skillbook.Paragon.Leadership.Heroic_Refrain()):
+        # The two self casts must precede every other skill: the first raises
+        # Leadership to 19 and the second produces the rank-20 copy. If the
+        # self copy is later lost, the same check naturally bootstraps it again.
+        if self.IsSkillEquipped(Heroic_Refrain_ID) and (
+            yield from self.skillbook.Paragon.Leadership.Heroic_Refrain_Self()
+        ):
             return True
 
-        # Spread every equipped party refrain immediately after Heroic Refrain,
-        # in or out of combat. Entering combat must not postpone an incomplete
-        # distribution behind the rest of the combat rotation.
+        # "No self cast" can mean either bootstrap is complete or HR is still
+        # recharging between its +3 and +4 self copies.  Do not let the latter
+        # leak into lower-rank party refrains or combat skills.  The live rank
+        # 20 attribute is the postcondition, not the helper's cast result.
+        if self.IsSkillEquipped(Heroic_Refrain_ID):
+            if not self.skillbook.Paragon.Leadership.IsHeroicRefrainSelfReady():
+                return True
+
+        # Maintenance deadlines outrank distribution and refill work. CTT is
+        # deliberately reapplied while active; ToF waits for its 10-second copy
+        # to end. This order also keeps the first party copies alive while HR's
+        # own recharge makes full-party distribution progress over many ticks.
+        if self.IsSkillEquipped(Cant_Touch_This_ID) and (
+            yield from self.skillbook.Paragon.Command.Cant_Touch_This(maintain_refrains=True)
+        ):
+            return True
+
+        if self.IsSkillEquipped(Theyre_on_Fire_ID) and (
+            yield from self.skillbook.Paragon.Leadership.Theyre_on_Fire()
+        ):
+            return True
+
+        # Repair party HR only after the heartbeat has had its chance.
+        if self.IsSkillEquipped(Heroic_Refrain_ID) and (
+            yield from self.skillbook.Paragon.Leadership.Heroic_Refrain_Party()
+        ):
+            return True
+
+        # Then repair or initially distribute the remaining party echoes. All
+        # maintainable refrains are restricted to heartbeat (earshot) range.
         if (yield from self._run_refrain_spreading()):
             return True
 
@@ -159,12 +190,6 @@ class Paragon_Refrain(BuildMgr):
         if self.IsSkillEquipped(Anthem_of_Flame_ID) and (yield from self.skillbook.Paragon.Leadership.Anthem_of_Flame()):
             return True
 
-        # The renewal engine. PvX: this shout alone is enough to keep Heroic
-        # Refrain up on the whole party, and it is also what keeps Aggressive
-        # Refrain alive above.
-        if self.IsSkillEquipped(Theyre_on_Fire_ID) and (yield from self.skillbook.Paragon.Leadership.Theyre_on_Fire()):
-            return True
-
         if self.IsInAggro():
             return False
 
@@ -174,6 +199,7 @@ class Paragon_Refrain(BuildMgr):
             return True
 
         return False
+
 
     def _run_refrain_spreading(self):
         """Spread the maintainable echoes over the party.
@@ -215,6 +241,12 @@ class Paragon_Refrain(BuildMgr):
         if self.IsSkillEquipped(Theres_Nothing_to_Fear_ID) and (yield from self.skillbook.Any.NoAttribute.Theres_Nothing_to_Fear()):
             return True
 
+        if self.IsSkillEquipped(Aria_of_Zeal_ID) and (yield from self.skillbook.Paragon.Motivation.Aria_of_Zeal()):
+            return True
+
+        if self.IsSkillEquipped(Aria_of_Restoration_ID) and (yield from self.skillbook.Paragon.Motivation.Aria_of_Restoration()):
+            return True
+
         # Save Yourselves outranks the skills that charge it: when it is already
         # charged, spending the tick on an enabler instead delays the single
         # biggest mitigation on the bar. When it is not charged its adrenaline
@@ -230,12 +262,6 @@ class Paragon_Refrain(BuildMgr):
             return True
 
         if self.IsSkillEquipped(Never_Surrender_ID) and (yield from self.skillbook.Paragon.Motivation.Never_Surrender()):
-            return True
-
-        # min_remaining_ms=0: the helper's default lets it recast with 1.5s
-        # still on the clock, which on this bar would throw away a refrain
-        # renewal every single time.
-        if self.IsSkillEquipped(Cant_Touch_This_ID) and (yield from self.skillbook.Paragon.Command.Cant_Touch_This(min_remaining_ms=0)):
             return True
 
         if self.IsSkillEquipped(Protectors_Defense_ID) and (yield from self.skillbook.Warrior.NoAttribute.Protectors_Defense()):

@@ -24,6 +24,8 @@ class _BottingTreeTicksHost(Protocol):
     def SetIsolationEnabled(self, enabled: bool) -> bool: ...
     def SetHeadlessHeroAIEnabled(self, enabled: bool, *, reset_runtime: bool = True) -> None: ...
     def IsHeadlessHeroAIEnabled(self) -> bool: ...
+    def SetCombatEnabled(self, enabled: bool) -> bool: ...
+    def IsCombatEnabled(self) -> bool: ...
     def _disable_heroai_widget_for_headless(self) -> None: ...
     def SetLootingEnabled(self, enabled: bool) -> None: ...
     def IsLootingEnabled(self) -> bool: ...
@@ -37,6 +39,7 @@ class _BottingTreeTicksHost(Protocol):
     def EnsureHeroAIOptionsEnabled(self) -> None: ...
     def _should_log_heroai_state(self, state: str) -> bool: ...
     def RestoreAccountIsolation(self) -> bool: ...
+    def _release_runtime_state(self) -> None: ...
     def GetNamedPlannerStepNames(self) -> list[str]: ...
 
 
@@ -65,6 +68,11 @@ class BottingTreeTicksMixin:
         if isinstance(requested_looting_enabled, bool):
             self.SetLootingEnabled(requested_looting_enabled)
         bb['looting_enabled'] = self.IsLootingEnabled()
+
+        requested_combat_enabled = bb.pop('combat_enabled_request', None)
+        if isinstance(requested_combat_enabled, bool):
+            self.SetCombatEnabled(requested_combat_enabled)
+        bb['combat_enabled'] = self.IsCombatEnabled()
 
         requested_resurrection_scroll_enabled = bb.pop('resurrection_scroll_enabled_request', None)
         if isinstance(requested_resurrection_scroll_enabled, bool):
@@ -219,6 +227,7 @@ class BottingTreeTicksMixin:
             self.started = False
             self.paused = False
             self.RestoreAccountIsolation()
+            self._release_runtime_state()
         elif planner_result == BehaviorTree.NodeState.FAILURE:
             bb['PLANNER_OWNER'] = PlannerStatus.OWNER_PLANNER.value
             current_step_name = str(bb.get('current_step_name', '') or '')
@@ -237,6 +246,7 @@ class BottingTreeTicksMixin:
                 self.started = False
                 self.paused = False
                 self.RestoreAccountIsolation()
+                self._release_runtime_state()
         return BehaviorTree.NodeState.RUNNING
 
     def _tick_service_tree(

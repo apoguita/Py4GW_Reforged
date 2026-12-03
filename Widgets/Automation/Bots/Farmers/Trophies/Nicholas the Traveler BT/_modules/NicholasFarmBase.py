@@ -11,7 +11,10 @@ from Py4GWCoreLib.enums_src.GameData_enums import Range
 from Py4GWCoreLib.py4gwcorelib_src.BehaviorTree import BehaviorTree
 from Py4GWCoreLib.routines_src.behaviourtrees_src.shared import BTShared
 from Sources.ApoSource.ApoBottingLib import wrappers as BT
-from Widgets.System.Messaging import get_inventory_count, reset_inventory_count
+from Widgets.System.Messaging import (
+    get_inventory_count,
+    reset_inventory_count,
+)
 
 from .NicholasFarms import (
     FLOW_CHALLENGE,
@@ -28,10 +31,359 @@ from .NicholasFarms import (
 MODULE_NAME = "Nicholas Farm Base"
 
 _PREPARED_ATTR = "_nicholas_manager_prepared_farm_key"
+_PREPARED_EXCHANGE_ATTR = "_nicholas_manager_prepared_exchange_key"
 _PORTAL_READY_KEY = "__nicholas_manager_portal_ready"
+_TARGET_REACHED_FARM_KEY = ""
 
 _INVENTORY_QUERY_TIMEOUT_MS = 10_000
 _INVENTORY_QUERY_POLL_MS = 100
+
+# Nicholas loot is orchestrated directly from NicoBase while a farm waypoint
+# is running. The leader interacts with wanted loot directly; followers receive
+# SharedCommandType.PickUpLoot.
+_NICHOLAS_LOOT_ORCHESTRATOR_STATE: dict[str, dict[str, object]] = {}
+
+
+def _selected_nicholas_drop_agents(farm: FarmDefinition) -> list[int]:
+    """Return raw ground agents matching the selected Nicholas model."""
+    try:
+        from Py4GWCoreLib.Item import Item
+    except Exception:
+        return []
+
+    wanted_model_id = int(farm.model_id)
+    matches: list[int] = []
+
+    try:
+        item_agents = AgentArray.GetItemArray()
+    except Exception:
+        return matches
+
+    for raw_agent_id in item_agents:
+        try:
+            agent_id = int(raw_agent_id)
+            item_agent = Agent.GetItemAgentByID(agent_id)
+            if item_agent is None:
+                continue
+            item_id = int(item_agent.item_id)
+            if item_id <= 0:
+                continue
+            if int(Item.GetModelID(item_id)) == wanted_model_id:
+                matches.append(agent_id)
+        except Exception:
+            continue
+
+    return matches
+
+
+def _dispatch_nicholas_pickup_to_followers(
+    farm: FarmDefinition,
+    drop_agent_id: int,
+    *,
+    retry_after_ms: int = 5000,
+) -> bool:
+    """
+    Dispatch follower pickup once per ground drop.
+
+    The same ``drop_agent_id`` is not re-dispatched on every tree tick. If the
+    item is still present after ``retry_after_ms``, one retry is allowed.
+    """
+    key = str(farm.key)
+    state = _NICHOLAS_LOOT_ORCHESTRATOR_STATE.setdefault(
+        key,
+        {
+            "local_agent_id": 0,
+            "remote_drops": {},
+        },
+    )
+
+    remote_drops = state.setdefault("remote_drops", {})
+    if not isinstance(remote_drops, dict):
+        remote_drops = {}
+        state["remote_drops"] = remote_drops
+
+    agent_id = int(drop_agent_id)
+    now_ms = int(time.monotonic() * 1000.0)
+
+    drop_state = remote_drops.setdefault(
+        agent_id,
+        {
+            "last_dispatch_ms": 0,
+            "dispatch_count": 0,
+        },
+    )
+
+    last_dispatch_ms = int(drop_state.get("last_dispatch_ms", 0) or 0)
+    dispatch_count = int(drop_state.get("dispatch_count", 0) or 0)
+
+    should_dispatch = (
+        dispatch_count == 0
+        or (
+            dispatch_count == 1
+            and now_ms - last_dispatch_ms >= int(retry_after_ms)
+        )
+    )
+    if not should_dispatch:
+        return False
+
+    sender_email = str(Player.GetAccountEmail() or "").strip()
+    if not sender_email:
+        return False
+
+    recipients: list[str] = []
+
+    try:
+        accounts = GLOBAL_CACHE.ShMem.GetAllAccountData() or []
+    except Exception:
+        accounts = []
+
+    for account in accounts:
+        try:
+            receiver_email = str(getattr(account, "AccountEmail", "") or "").strip()
+            if not receiver_email or receiver_email == sender_email:
+                continue
+            if not bool(getattr(account, "IsAccount", False)):
+                continue
+
+            account_map = int(
+                getattr(
+                    getattr(getattr(account, "AgentData", None), "Map", None),
+                    "MapID",
+                    0,
+                )
+                or 0
+            )
+            if account_map != int(farm.farm_map_id):
+                continue
+
+            message_index = int(
+                GLOBAL_CACHE.ShMem.SendMessage(
+                    sender_email,
+                    receiver_email,
+                    SharedCommandType.PickUpLoot,
+                    (0, 0, 0, 0),
+                )
+            )
+            if message_index >= 0:
+                recipients.append(receiver_email)
+        except Exception:
+            continue
+
+    if not recipients:
+        return False
+
+    drop_state["last_dispatch_ms"] = now_ms
+    drop_state["dispatch_count"] = dispatch_count + 1
+
+    if dispatch_count == 0:
+        PySystem.Console.Log(
+            MODULE_NAME,
+            (
+                f"Nicholas loot: {farm.name} pickup dispatched to "
+                f"{len(recipients)} follower(s)."
+            ),
+            PySystem.Console.MessageType.Info,
+        )
+    else:
+        PySystem.Console.Log(
+            MODULE_NAME,
+            (
+                f"Nicholas loot: {farm.name} pickup retry dispatched to "
+                f"{len(recipients)} follower(s) after {int(retry_after_ms / 1000)}s."
+            ),
+            PySystem.Console.MessageType.Info,
+        )
+
+    return True
+
+
+def _cleanup_nicholas_remote_drop_state(
+    farm: FarmDefinition,
+    visible_agent_ids: set[int],
+) -> None:
+    """Forget follower-dispatch state for drops no longer visible."""
+    state = _NICHOLAS_LOOT_ORCHESTRATOR_STATE.setdefault(
+        str(farm.key),
+        {
+            "local_agent_id": 0,
+            "remote_drops": {},
+        },
+    )
+
+    remote_drops = state.setdefault("remote_drops", {})
+    if not isinstance(remote_drops, dict):
+        state["remote_drops"] = {}
+        return
+
+    for agent_id in list(remote_drops):
+        if int(agent_id) not in visible_agent_ids:
+            remote_drops.pop(agent_id, None)
+
+
+
+def _priority_local_nicholas_loot_tick(
+    farm: FarmDefinition,
+    _node: BehaviorTree.Node,
+) -> BehaviorTree.NodeState:
+    """
+    Directly pick the selected Nicholas trophy on the BottingTree leader.
+
+    This uses the same local LootFilters authority proven by the diagnostics,
+    but does NOT go through HeroAI or a self-addressed PickUpLoot message.
+    Returning RUNNING gives the local pickup priority over the farm waypoint.
+    """
+    try:
+        if int(Map.GetMapID()) != int(farm.farm_map_id):
+            return BehaviorTree.NodeState.FAILURE
+
+        from Py4GWCoreLib.Item import Item
+        from Py4GWCoreLib.py4gwcorelib_src.system_settings.loot_filters.controller import LootFilters
+
+        wanted_model_id = int(farm.model_id)
+        loot_array = LootFilters().GetLootArray(Range.Earshot.value)
+
+        selected_agent_id = 0
+        for raw_agent_id in loot_array:
+            try:
+                agent_id = int(raw_agent_id)
+                item_agent = Agent.GetItemAgentByID(agent_id)
+                if item_agent is None:
+                    continue
+                item_id = int(item_agent.item_id)
+                if item_id <= 0:
+                    continue
+                if int(Item.GetModelID(item_id)) != wanted_model_id:
+                    continue
+                selected_agent_id = agent_id
+                break
+            except Exception:
+                continue
+
+        if selected_agent_id <= 0:
+            state = _NICHOLAS_LOOT_ORCHESTRATOR_STATE.setdefault(
+                str(farm.key),
+                {"local_agent_id": 0, "remote_drops": {}},
+            )
+            state["local_agent_id"] = 0
+            return BehaviorTree.NodeState.FAILURE
+
+        state = _NICHOLAS_LOOT_ORCHESTRATOR_STATE.setdefault(
+            str(farm.key),
+            {"local_agent_id": 0, "remote_drops": {}},
+        )
+
+        if int(state.get("local_agent_id", 0) or 0) != selected_agent_id:
+            state["local_agent_id"] = selected_agent_id
+            PySystem.Console.Log(
+                MODULE_NAME,
+                f"Nicholas loot: {farm.name} pickup started on leader.",
+                PySystem.Console.MessageType.Info,
+            )
+
+        # This is the same native interaction used by RoutinesBT.Items.LootItems.
+        # Guild Wars handles the approach to an interactable item.
+        Player.ChangeTarget(selected_agent_id)
+        Player.Interact(selected_agent_id, False)
+
+        return BehaviorTree.NodeState.RUNNING
+
+    except Exception as exc:
+        PySystem.Console.Log(
+            MODULE_NAME,
+            f"Nicholas direct local loot failed for {farm.name}: {exc}",
+            PySystem.Console.MessageType.Warning,
+        )
+        return BehaviorTree.NodeState.FAILURE
+
+
+def _nicholas_remote_loot_monitor_tick(
+    farm: FarmDefinition,
+    _node: BehaviorTree.Node,
+) -> BehaviorTree.NodeState:
+    """
+    Dispatch follower pickup once per visible selected trophy.
+
+    A still-visible drop gets at most one retry after five seconds. Removed
+    drops are forgotten so a future drop dispatches immediately.
+    """
+    try:
+        if int(Map.GetMapID()) != int(farm.farm_map_id):
+            _cleanup_nicholas_remote_drop_state(farm, set())
+            return BehaviorTree.NodeState.SUCCESS
+
+        visible_agent_ids = {
+            int(agent_id)
+            for agent_id in _selected_nicholas_drop_agents(farm)
+        }
+
+        _cleanup_nicholas_remote_drop_state(farm, visible_agent_ids)
+
+        for agent_id in visible_agent_ids:
+            _dispatch_nicholas_pickup_to_followers(
+                farm,
+                agent_id,
+                retry_after_ms=5000,
+            )
+
+    except Exception as exc:
+        PySystem.Console.Log(
+            MODULE_NAME,
+            f"Nicholas follower loot dispatch failed for {farm.name}: {exc}",
+            PySystem.Console.MessageType.Warning,
+        )
+
+    return BehaviorTree.NodeState.SUCCESS
+
+
+
+def _with_nicholas_loot_orchestrator(
+    farm: FarmDefinition,
+    child: BehaviorTree,
+    *,
+    name: str,
+) -> BehaviorTree:
+    """
+    Give the selected Nicholas trophy priority while a farm waypoint is active.
+
+    Leader:
+      LootFilters candidate -> direct Player.Interact -> resume farm.
+
+    Followers:
+      selected-model ground detection -> SharedCommandType.PickUpLoot.
+    """
+    local_priority = BehaviorTree(
+        BehaviorTree.ActionNode(
+            name=f"{name} - Direct Nicholas Loot",
+            action_fn=lambda node: _priority_local_nicholas_loot_tick(farm, node),
+            aftercast_ms=0,
+        )
+    )
+
+    priority_child = BT.Selector(
+        name=f"{name} - Nicholas Loot Priority",
+        children=[
+            local_priority,
+            child,
+        ],
+    )
+
+    remote_monitor = BehaviorTree(
+        BehaviorTree.ActionNode(
+            name=f"{name} - Follower Nicholas Loot Dispatch",
+            action_fn=lambda node: _nicholas_remote_loot_monitor_tick(farm, node),
+            aftercast_ms=0,
+        )
+    )
+
+    return BehaviorTree(
+        BehaviorTree.ParallelNode(
+            name=f"{name} - With Nicholas Loot",
+            children=[
+                priority_child,
+                remote_monitor,
+            ],
+        )
+    )
 
 
 def configure_tree(tree: BottingTree) -> BottingTree:
@@ -73,28 +425,326 @@ def disable_merchant_rules_all_accounts() -> BehaviorTree:
 
 
 
-def whitelist_farm_item_all_accounts(farm: FarmDefinition) -> BehaviorTree:
+def _add_farm_item_loot_local(farm: FarmDefinition) -> BehaviorTree:
     """
-    Add the selected farm trophy model to the LIVE loot whitelist on every
-    active shared-memory account, including the leader.
+    Add the selected Nicholas model DIRECTLY to the new LIVE LootFilters system.
 
-    This runs inside Initial Farm Setup, so it executes once per MANUAL Start
-    for the selected farm and is not repeated after resign/reset loops or
-    named-step recovery.
+    Do not use BT.AddModelToLootWhitelist here. Some Py4GW installations still
+    expose an older implementation backed by legacy LootConfig, while the
+    current HeroAI loot filter reads LootFilters(). This direct mutation makes
+    Nicholas use the exact same authority that _verify_farm_item_loot_live()
+    inspects immediately afterwards.
     """
-    return BTShared.SendAndWait(
-        command=SharedCommandType.AddModelToLootWhitelist,
-        params=(float(farm.model_id), 0.0, 0.0, 0.0),
-        extra_data=(farm.name, "", "", ""),
-        include_self=True,
-        refs_blackboard_key="__nicholas_add_farm_model_whitelist_refs",
-        timeout_ms=10_000,
-        poll_interval_ms=100,
-        log=True,
-        aftercast_ms=100,
+    def _add(_node: BehaviorTree.Node) -> BehaviorTree.NodeState:
+        try:
+            from Py4GWCoreLib.py4gwcorelib_src.system_settings.loot_filters.controller import LootFilters
+
+            model_id = int(farm.model_id)
+            loot = LootFilters()
+            loot.add_model(model_id)
+
+            added = model_id in loot.live.added_model_ids
+
+            return (
+                BehaviorTree.NodeState.SUCCESS
+                if added
+                else BehaviorTree.NodeState.FAILURE
+            )
+
+        except Exception as exc:
+            PySystem.Console.Log(
+                MODULE_NAME,
+                f"Direct LIVE loot add failed for {farm.name}: {exc}",
+                PySystem.Console.MessageType.Error,
+            )
+            return BehaviorTree.NodeState.FAILURE
+
+    return BehaviorTree(
+        BehaviorTree.ActionNode(
+            name=f"Direct Live Loot Add - {farm.name}",
+            action_fn=_add,
+            aftercast_ms=50,
+        )
     )
 
 
+def _verify_farm_item_loot_live(farm: FarmDefinition) -> BehaviorTree:
+    """
+    Verify the leader's LIVE LootFilters state for the selected Nicholas item.
+
+    Stable model additions normally survive map changes.  This check exists so
+    Nicholas does not silently continue farming when another LIVE loot rule
+    prevents the requested trophy from ever being offered to HeroAI.
+
+    We deliberately DO NOT override the user's blacklist/veto policy here.
+    Instead we fail with an explicit console message.
+    """
+    def _check(_node: BehaviorTree.Node) -> BehaviorTree.NodeState:
+        try:
+            from Py4GWCoreLib.py4gwcorelib_src.system_settings.loot_filters.controller import LootFilters
+            from Py4GWCoreLib.py4gwcorelib_src.system_settings.loot_filters.expected_types import expected_type
+
+            loot = LootFilters()
+            model_id = int(farm.model_id)
+            item_type = expected_type(model_id)
+
+            enabled = bool(loot.live.enabled)
+            added = model_id in loot.live.added_model_ids
+            model_blacklisted = model_id in loot.live.blacklist_model_ids
+            type_vetoed = (
+                item_type is not None
+                and int(item_type) in loot.live.blacklist_item_types
+            )
+
+            if not enabled:
+                PySystem.Console.Log(
+                    MODULE_NAME,
+                    (
+                        "Loot Filters master switch is OFF. "
+                        f"{farm.name} cannot be auto-looted."
+                    ),
+                    PySystem.Console.MessageType.Error,
+                )
+                return BehaviorTree.NodeState.FAILURE
+
+            if model_blacklisted:
+                PySystem.Console.Log(
+                    MODULE_NAME,
+                    (
+                        f"{farm.name} [{model_id}] is model-blacklisted. "
+                        "The blacklist vetoes the Nicholas script whitelist."
+                    ),
+                    PySystem.Console.MessageType.Error,
+                )
+                return BehaviorTree.NodeState.FAILURE
+
+            if type_vetoed:
+                PySystem.Console.Log(
+                    MODULE_NAME,
+                    (
+                        f"The item type for {farm.name} is vetoed in Loot Filters. "
+                        "Item-type vetoes beat script-added models."
+                    ),
+                    PySystem.Console.MessageType.Error,
+                )
+                return BehaviorTree.NodeState.FAILURE
+
+            if not added:
+                PySystem.Console.Log(
+                    MODULE_NAME,
+                    (
+                        f"{farm.name} [{model_id}] is missing from the LIVE "
+                        "script-added model whitelist."
+                    ),
+                    PySystem.Console.MessageType.Error,
+                )
+                return BehaviorTree.NodeState.FAILURE
+
+            PySystem.Console.Log(
+                MODULE_NAME,
+                f"Nicholas loot enabled: {farm.name} [{model_id}].",
+                PySystem.Console.MessageType.Info,
+            )
+            return BehaviorTree.NodeState.SUCCESS
+
+        except Exception as exc:
+            PySystem.Console.Log(
+                MODULE_NAME,
+                f"Could not verify live loot state for {farm.name}: {exc}",
+                PySystem.Console.MessageType.Error,
+            )
+            return BehaviorTree.NodeState.FAILURE
+
+    return BehaviorTree(
+        BehaviorTree.ActionNode(
+            name=f"Verify Live Loot - {farm.name}",
+            action_fn=_check,
+            aftercast_ms=0,
+        )
+    )
+
+
+def whitelist_farm_item_all_accounts(farm: FarmDefinition) -> BehaviorTree:
+    """
+    Add the selected Nicholas trophy model to the LIVE loot whitelist.
+
+    Leader:
+      - mutate LootFilters().live directly and verify it locally.
+
+    Followers:
+      - use the stock SharedCommandType.AddModelToLootWhitelist command (71).
+
+    This version deliberately does NOT depend on custom InventoryQuery extensions
+    in Messaging.py, so it is compatible with the original Messaging widget.
+    """
+    model_id = int(farm.model_id)
+
+    return BT.Sequence(
+        name=f"Whitelist Farm Item - {farm.name}",
+        children=[
+            _add_farm_item_loot_local(farm),
+
+            BTShared.SendAndWait(
+                command=SharedCommandType.AddModelToLootWhitelist,
+                params=(float(model_id), 0.0, 0.0, 0.0),
+                extra_data=(farm.name, "", "", ""),
+                include_self=False,
+                refs_blackboard_key="__nicholas_add_farm_model_whitelist_refs",
+                timeout_ms=10_000,
+                poll_interval_ms=100,
+                log=False,
+                aftercast_ms=100,
+            ),
+
+            _verify_farm_item_loot_live(farm),
+        ],
+    )
+
+
+def _wait_for_farm_party_on_map(
+    farm: FarmDefinition,
+    *,
+    stable_ms: int = 1250,
+    timeout_ms: int = 20_000,
+) -> BehaviorTree:
+    """
+    Wait until every account in the current Nicholas farming party is reported
+    on the actual farm map, then keep that state stable briefly.
+
+    This is intentionally done BEFORE broadcasting the loot whitelist refresh.
+    Live testing showed followers could receive/acknowledge the whitelist command
+    while still zoning. Their subsequent map load then rebuilt/reset their local
+    LootFilters state, leaving the Nicholas model absent on that follower.
+    """
+    state = {
+        "started_at": 0.0,
+        "ready_since": 0.0,
+        "last_waiting": None,
+    }
+
+    def _wait(_node: BehaviorTree.Node) -> BehaviorTree.NodeState:
+        now = time.monotonic()
+
+        if float(state["started_at"] or 0.0) <= 0.0:
+            state["started_at"] = now
+
+        target_map_id = int(farm.farm_map_id)
+        party_accounts = farm_party_accounts()
+
+        if not party_accounts:
+            state["ready_since"] = 0.0
+            return BehaviorTree.NodeState.RUNNING
+
+        waiting: list[str] = []
+
+        for email, label in party_accounts:
+            try:
+                account = GLOBAL_CACHE.ShMem.GetAccountDataFromEmail(email)
+            except Exception:
+                account = None
+
+            if account is None:
+                waiting.append(f"{label}:no-shmem")
+                continue
+
+            account_map_id = int(_account_map_tuple(account)[0])
+
+            if account_map_id != target_map_id:
+                waiting.append(f"{label}:map={account_map_id}")
+
+        if waiting:
+            state["ready_since"] = 0.0
+
+            waiting_text = ", ".join(waiting)
+            if waiting_text != state["last_waiting"]:
+                state["last_waiting"] = waiting_text
+                PySystem.Console.Log(
+                    MODULE_NAME,
+                    (
+                        f"Waiting before loot refresh for all accounts to load "
+                        f"{farm.name} farm map {target_map_id}: {waiting_text}"
+                    ),
+                    PySystem.Console.MessageType.Info,
+                )
+
+            elapsed_ms = int((now - float(state["started_at"])) * 1000.0)
+            if elapsed_ms >= int(timeout_ms):
+                PySystem.Console.Log(
+                    MODULE_NAME,
+                    (
+                        f"Timed out after {elapsed_ms} ms waiting for all Nicholas "
+                        f"accounts on farm map {target_map_id}. Loot refresh aborted "
+                        "instead of broadcasting during an account map transition."
+                    ),
+                    PySystem.Console.MessageType.Error,
+                )
+                return BehaviorTree.NodeState.FAILURE
+
+            return BehaviorTree.NodeState.RUNNING
+
+        # Everyone is now reported on the requested map. Require that state to
+        # remain true briefly so a follower that is still finalizing its zoning
+        # cannot immediately lose the refreshed LootFilters state afterwards.
+        if float(state["ready_since"] or 0.0) <= 0.0:
+            state["ready_since"] = now
+            state["last_waiting"] = None
+
+            labels = ", ".join(label for _email, label in party_accounts)
+            PySystem.Console.Log(
+                MODULE_NAME,
+                (
+                    f"All Nicholas accounts reported on farm map {target_map_id}: "
+                    f"{labels}. Waiting {int(stable_ms)} ms for map state to settle "
+                    "before refreshing loot."
+                ),
+                PySystem.Console.MessageType.Info,
+            )
+            return BehaviorTree.NodeState.RUNNING
+
+        stable_elapsed_ms = int(
+            (now - float(state["ready_since"])) * 1000.0
+        )
+        if stable_elapsed_ms < int(stable_ms):
+            return BehaviorTree.NodeState.RUNNING
+
+        PySystem.Console.Log(
+            MODULE_NAME,
+            (
+                f"All Nicholas accounts stable on farm map {target_map_id} for "
+                f"{stable_elapsed_ms} ms. Refreshing {farm.name} loot whitelist now."
+            ),
+            PySystem.Console.MessageType.Info,
+        )
+        return BehaviorTree.NodeState.SUCCESS
+
+    return BehaviorTree(
+        BehaviorTree.ActionNode(
+            name=f"Wait All Accounts On Farm Map - {farm.name}",
+            action_fn=_wait,
+            aftercast_ms=0,
+        )
+    )
+
+def _refresh_farm_runtime_after_entry(
+    farm: FarmDefinition,
+) -> BehaviorTree:
+    """
+    Prepare Nicholas loot after entering the farm map.
+
+    Wait until every farming account has finished zoning, then push the selected
+    trophy model once. Pickup is handled by the Nicholas loot orchestrator.
+    """
+    return _map_guarded_node(
+        name=f"Prepare Farm Loot - {farm.name}",
+        map_id=int(farm.farm_map_id),
+        child=BT.Sequence(
+            name=f"Prepare Farm Loot - {farm.name} - All Accounts",
+            children=[
+                _wait_for_farm_party_on_map(farm),
+                whitelist_farm_item_all_accounts(farm),
+            ],
+        ),
+    )
 
 
 def _challenge_instance_already_loaded(
@@ -185,58 +835,6 @@ def _enter_challenge_and_wait_for_explorable(
     )
 
 
-def refresh_follower_heroai_after_instance_entry(
-    farm: FarmDefinition,
-) -> BehaviorTree:
-    """
-    Reinitialize the standard HeroAI widget on follower accounts after a
-    mission/challenge/special-instance map load.
-
-    BottingTree's headless HeroAI runs locally on the leader. In multibox mode,
-    followers are driven by the regular HeroAI widget. BottingTree normally
-    synchronizes that widget once when Headless HeroAI is enabled and caches
-    the requested state.
-
-    Some mission/challenge instance transitions can leave the follower widget
-    inactive after the new instance loads while the leader still considers the
-    previous "enabled" synchronization current. Toggling Headless HeroAI OFF
-    then ON fixes it because that sends DisableWidget -> EnableWidget again.
-
-    Reproduce that refresh only on FOLLOWERS:
-      Disable HeroAI -> short wait -> Enable HeroAI
-
-    The leader is excluded so its local regular HeroAI widget stays disabled
-    while BottingTree's headless HeroAI owns combat/movement control.
-    """
-    return BT.Sequence(
-        name=f"Refresh Follower HeroAI - {farm.name}",
-        children=[
-            BTShared.SendAndWait(
-                command=SharedCommandType.DisableWidget,
-                extra_data=("HeroAI", "", "", ""),
-                include_self=False,
-                refs_blackboard_key="__nicholas_refresh_follower_heroai_disable_refs",
-                timeout_ms=10_000,
-                poll_interval_ms=100,
-                log=True,
-                aftercast_ms=100,
-            ),
-            BT.Wait(250),
-            BTShared.SendAndWait(
-                command=SharedCommandType.EnableWidget,
-                extra_data=("HeroAI", "", "", ""),
-                include_self=False,
-                refs_blackboard_key="__nicholas_refresh_follower_heroai_enable_refs",
-                timeout_ms=10_000,
-                poll_interval_ms=100,
-                log=True,
-                aftercast_ms=100,
-            ),
-            BT.Wait(250),
-        ],
-    )
-
-
 def _range_for_farm(farm: FarmDefinition) -> float:
     if farm.clear_radius == "Spirit":
         return Range.Spirit.value
@@ -255,28 +853,83 @@ def reset_prepare_session(tree: BottingTree) -> None:
     The tree instance itself survives planner restarts, so this attribute
     remains valid until the user actually stops the bot.
     """
+    global _TARGET_REACHED_FARM_KEY
+
     setattr(tree, _PREPARED_ATTR, "")
+    _TARGET_REACHED_FARM_KEY = ""
+
+
+def reset_exchange_prepare_session(tree: BottingTree) -> None:
+    """
+    Forget the one-time exchange party preparation.
+
+    Kept separate from reset_prepare_session on purpose: that one also clears the
+    farm's target-reached marker, which has to survive an exchange stop while the
+    farm routine is still running.
+    """
+    setattr(tree, _PREPARED_EXCHANGE_ATTR, "")
+
+
+def party_setup_steps(
+    tree: BottingTree,
+    target_map_id: int,
+) -> list[BehaviorTree]:
+    """
+    Party setup shared by the farm and the exchange.
+
+    Leave the current party, travel to the outpost the routine starts from, then
+    summon and invite the multibox accounts through CreateParty. The aggressive
+    HeroAI profile goes first so the followers fight along the route; Hard Mode
+    is turned off because Nicholas routes assume Normal Mode.
+    """
+    return [
+        tree.Config.Aggressive(
+            multi_account=True,
+            account_isolation=False,
+            auto_loot=True,
+            resurrection_scroll=False,
+            reset_hero_ai=True,
+        ),
+        BT.LeaveParty(),
+        BT.Travel(
+            target_map_id=int(target_map_id),
+            random_travel=True,
+            log=True,
+        ),
+        BT.CreateParty(
+            multibox_invite=True,
+            timeout_ms=20_000,
+            log=True,
+        ),
+        BT.SetHardMode(
+            hard_mode=False,
+            log=False,
+        ),
+    ]
 
 
 def _is_prepare_session_ready(
     tree: BottingTree,
     farm: FarmDefinition,
+    attr: str = _PREPARED_ATTR,
 ) -> bool:
-    return str(getattr(tree, _PREPARED_ATTR, "") or "") == str(farm.key)
+    return str(getattr(tree, attr, "") or "") == str(farm.key)
 
 
 def _prepared_session_check(
     tree: BottingTree,
     farm: FarmDefinition,
+    attr: str = _PREPARED_ATTR,
+    name: str = "Farm Party Already Prepared",
 ) -> BehaviorTree:
     def _check(_node: BehaviorTree.Node) -> BehaviorTree.NodeState:
-        if _is_prepare_session_ready(tree, farm):
+        if _is_prepare_session_ready(tree, farm, attr):
             return BehaviorTree.NodeState.SUCCESS
         return BehaviorTree.NodeState.FAILURE
 
     return BehaviorTree(
         BehaviorTree.ActionNode(
-            name="Farm Party Already Prepared",
+            name=name,
             action_fn=_check,
             aftercast_ms=0,
         )
@@ -286,14 +939,16 @@ def _prepared_session_check(
 def _mark_prepare_session_ready(
     tree: BottingTree,
     farm: FarmDefinition,
+    attr: str = _PREPARED_ATTR,
+    name: str = "Remember Farm Party Preparation",
 ) -> BehaviorTree:
     def _mark(_node: BehaviorTree.Node) -> BehaviorTree.NodeState:
-        setattr(tree, _PREPARED_ATTR, str(farm.key))
+        setattr(tree, attr, str(farm.key))
         return BehaviorTree.NodeState.SUCCESS
 
     return BehaviorTree(
         BehaviorTree.ActionNode(
-            name="Remember Farm Party Preparation",
+            name=name,
             action_fn=_mark,
             aftercast_ms=0,
         )
@@ -308,12 +963,12 @@ def prepare_farm(
     One-time setup per MANUAL Start:
 
       MerchantRules OFF on all accounts
-      -> selected trophy model whitelisted on all accounts
       -> aggressive multibox HeroAI
       -> leave current party
       -> RANDOM travel to farm outpost
       -> create multibox party
       -> Normal Mode
+      -> selected trophy model whitelisted + verified on all accounts
 
     IMPORTANT:
     The prepared state is stored on the BottingTree instance, not in the
@@ -335,30 +990,50 @@ def prepare_farm(
                 name="Initial Farm Setup",
                 children=[
                     disable_merchant_rules_all_accounts(),
+                    *party_setup_steps(tree, farm.outpost_map_id),
+
+                    # Party first: farm_party_accounts() can now identify every
+                    # farming client before we push/verify the LIVE loot model.
                     whitelist_farm_item_all_accounts(farm),
-                    tree.Config.Aggressive(
-                        multi_account=True,
-                        account_isolation=False,
-                        auto_loot=True,
-                        resurrection_scroll=False,
-                        reset_hero_ai=True,
-                    ),
-                    BT.LeaveParty(),
-                    BT.Travel(
-                        target_map_id=farm.outpost_map_id,
-                        random_travel=True,
-                        log=True,
-                    ),
-                    BT.CreateParty(
-                        multibox_invite=True,
-                        timeout_ms=20_000,
-                        log=True,
-                    ),
-                    BT.SetHardMode(
-                        hard_mode=False,
-                        log=False,
-                    ),
+
                     _mark_prepare_session_ready(tree, farm),
+                ],
+            ),
+        ],
+    )
+
+
+def prepare_exchange_party(tree: BottingTree, farm: FarmDefinition) -> BehaviorTree:
+    """
+    One-time setup per manual exchange Start.
+
+    The exchange walks into an explorable map, and only accounts already in the
+    leader's party follow it through the portal. Without this step the leader
+    would exchange alone while the rest of the multibox kept their trophies.
+
+    Same party steps as the farm, aimed at the exchange outpost instead of the
+    farm outpost. The prepared marker lives on the tree under its own attribute,
+    so a named-step recovery does not disband and rebuild the party mid-route.
+    """
+    return BT.Selector(
+        name="Prepare Exchange Party",
+        children=[
+            _prepared_session_check(
+                tree,
+                farm,
+                attr=_PREPARED_EXCHANGE_ATTR,
+                name="Exchange Party Already Prepared",
+            ),
+            BT.Sequence(
+                name="Initial Exchange Setup",
+                children=[
+                    *party_setup_steps(tree, farm.exchange_town_map_id),
+                    _mark_prepare_session_ready(
+                        tree,
+                        farm,
+                        attr=_PREPARED_EXCHANGE_ATTR,
+                        name="Remember Exchange Party Preparation",
+                    ),
                 ],
             ),
         ],
@@ -513,12 +1188,17 @@ def check_target_item_count(
         )
 
         if total >= target:
+            global _TARGET_REACHED_FARM_KEY
+
+            _TARGET_REACHED_FARM_KEY = str(farm.key)
             PySystem.Console.Log(
                 MODULE_NAME,
-                f"Target reached for {farm.name}: {total}/{target}. Stopping.",
+                (
+                    f"Target reached for {farm.name}: {total}/{target}. "
+                    "Returning the multibox party to the starting outpost before stopping."
+                ),
                 PySystem.Console.MessageType.Success,
             )
-            stop_callback()
 
         _reset_state()
         return BehaviorTree.NodeState.SUCCESS
@@ -616,6 +1296,80 @@ def check_target_item_count(
             action_fn=_tick,
             aftercast_ms=_INVENTORY_QUERY_POLL_MS,
         )
+    )
+
+
+def handle_target_reached(
+    *,
+    tree_getter: Callable[[], BottingTree],
+    farm: FarmDefinition,
+) -> BehaviorTree:
+    """
+    Finish the Nicholas session cleanly after the collective item target is met.
+
+    The count step only marks the target as reached. This step then:
+      - does nothing when the target is not pending;
+      - if already in the configured outpost, skips the resign and stops;
+      - otherwise waits for combat to settle, resigns the multibox party and
+        waits for the starting outpost to load;
+      - then stops the BottingTree.
+
+    Stopping only after the resign/map-load sequence prevents BottingTree.Stop()
+    from cancelling the cleanup before /resign can be dispatched.
+    """
+
+    def _target_is_pending(_node: BehaviorTree.Node) -> BehaviorTree.NodeState:
+        if str(_TARGET_REACHED_FARM_KEY or "") == str(farm.key):
+            return BehaviorTree.NodeState.SUCCESS
+        return BehaviorTree.NodeState.FAILURE
+
+    def _stop_tree(_node: BehaviorTree.Node) -> BehaviorTree.NodeState:
+        global _TARGET_REACHED_FARM_KEY
+
+        _TARGET_REACHED_FARM_KEY = ""
+        try:
+            tree = tree_getter()
+        except Exception as exc:
+            PySystem.Console.Log(
+                MODULE_NAME,
+                f"Could not resolve BottingTree after target cleanup: {exc}",
+                PySystem.Console.MessageType.Error,
+            )
+            return BehaviorTree.NodeState.FAILURE
+
+        PySystem.Console.Log(
+            MODULE_NAME,
+            f"{farm.name} target cleanup complete. Stopping Nicholas Manager.",
+            PySystem.Console.MessageType.Success,
+        )
+        tree.Stop()
+        return BehaviorTree.NodeState.SUCCESS
+
+    return BT.Selector(
+        name=f"Handle Target Reached - {farm.name}",
+        children=[
+            BT.Sequence(
+                name=f"Target Reached Cleanup - {farm.name}",
+                children=[
+                    BehaviorTree(
+                        BehaviorTree.ActionNode(
+                            name=f"Target Reached Check - {farm.name}",
+                            action_fn=_target_is_pending,
+                            aftercast_ms=0,
+                        )
+                    ),
+                    return_to_outpost_if_needed(farm),
+                    BehaviorTree(
+                        BehaviorTree.ActionNode(
+                            name=f"Stop After Target Cleanup - {farm.name}",
+                            action_fn=_stop_tree,
+                            aftercast_ms=0,
+                        )
+                    ),
+                ],
+            ),
+            BT.Succeeder(f"Target Not Reached - {farm.name}"),
+        ],
     )
 
 
@@ -1036,7 +1790,7 @@ def build_collector_conversion(
         return BT.LogMessage(
             message=(
                 f"{farm.name} requires {farm.collector_item_name}, but the "
-                "BubbleTea AutoIt source does not provide a reliable automated "
+                "legacy source does not provide a reliable automated "
                 "route to this collector. Convert the items manually first."
             ),
             module_name=MODULE_NAME,
@@ -1229,6 +1983,7 @@ def _vanquish_point_steps(
     move_tolerance: float = 175.0,
     skip_if_in_maps: tuple[int, ...] = (),
     blackboard_skip_key: str = "",
+    loot_farm: FarmDefinition | None = None,
 ) -> list[tuple[str, Callable[[], BehaviorTree]]]:
     """Create one planner step per combat/farm waypoint."""
     steps: list[tuple[str, Callable[[], BehaviorTree]]] = []
@@ -1240,18 +1995,27 @@ def _vanquish_point_steps(
             point=point,
             name=name,
         ) -> BehaviorTree:
+            farm_node = BT.VanquishNode(
+                [point],
+                name=name,
+                clear_area_radius=clear_area_radius,
+                pause_on_combat=pause_on_combat,
+                flag_heroes_to_waypoint=flag_heroes_to_waypoint,
+                move_tolerance=move_tolerance,
+                log=False,
+            )
+
+            if loot_farm is not None:
+                farm_node = _with_nicholas_loot_orchestrator(
+                    loot_farm,
+                    farm_node,
+                    name=name,
+                )
+
             node = _map_guarded_node(
                 name=name,
                 map_id=int(map_id),
-                child=BT.VanquishNode(
-                    [point],
-                    name=name,
-                    clear_area_radius=clear_area_radius,
-                    pause_on_combat=pause_on_combat,
-                    flag_heroes_to_waypoint=flag_heroes_to_waypoint,
-                    move_tolerance=move_tolerance,
-                    log=False,
-                ),
+                child=farm_node,
                 skip_if_in_maps=tuple(skip_if_in_maps),
             )
 
@@ -1455,7 +2219,7 @@ def _route_loop_action_steps(
     """
     Expand a complex source route into one planner step per action.
 
-    Supports old AutoIt farms that cross several maps, revisit maps through
+    Supports legacy farm routes that cross several maps, revisit maps through
     portals, or require an NPC dialog during setup.
     """
     steps: list[tuple[str, Callable[[], BehaviorTree]]] = []
@@ -1506,18 +2270,27 @@ def _route_loop_action_steps(
                 )
 
             elif kind == "aggro":
+                aggro_node: BehaviorTree = BT.VanquishNode(
+                    [point],
+                    name=name,
+                    clear_area_radius=Range.Earshot.value,
+                    pause_on_combat=True,
+                    flag_heroes_to_waypoint=False,
+                    move_tolerance=175.0,
+                    log=False,
+                )
+
+                if expected_map_id == int(farm.farm_map_id):
+                    aggro_node = _with_nicholas_loot_orchestrator(
+                        farm,
+                        aggro_node,
+                        name=name,
+                    )
+
                 node = _map_guarded_node(
                     name=name,
                     map_id=expected_map_id,
-                    child=BT.VanquishNode(
-                        [point],
-                        name=name,
-                        clear_area_radius=Range.Earshot.value,
-                        pause_on_combat=True,
-                        flag_heroes_to_waypoint=False,
-                        move_tolerance=175.0,
-                        log=False,
-                    ),
+                    child=aggro_node,
                     skip_if_in_maps=accepted_later_maps,
                 )
 
@@ -1582,6 +2355,20 @@ def _route_loop_action_steps(
 
         steps.append((name, _build))
 
+        # Route-loop farms can leave and re-enter the farm map multiple times.
+        # Every EXIT landing on the farm map gets the same lifecycle as every
+        # other flow:
+        #
+        #   stable map -> add model -> reload follower HeroAI -> add model again
+        if kind == "exit" and target_map_id == int(farm.farm_map_id):
+            refresh_name = f"{prefix} - {index:02d} Refresh Runtime"
+            steps.append(
+                (
+                    refresh_name,
+                    lambda: _refresh_farm_runtime_after_entry(farm),
+                )
+            )
+
     return steps
 
 
@@ -1589,7 +2376,7 @@ def build_nicholas_exchange(farm: FarmDefinition) -> BehaviorTree:
     """
     Travel to Nicholas and exchange the selected weekly item on all accounts.
 
-    The route is migrated from the legacy AutoIt Exchange script. Movement is
+    The route is migrated from the legacy Exchange route. Movement is
     kept data-driven in NicholasFarms.py; this function is shared by every farm.
 
     Collector conversions are not silently invented here. For farms whose
@@ -1732,9 +2519,11 @@ def build_nicholas_exchange(farm: FarmDefinition) -> BehaviorTree:
                 log=True,
                 multi_account=True,
             ),
-            BT.Wait(1_000),
-            BT.SendDialog(
+            BT.Wait(1_500),
+            BT.TargetNearestAndSendDialog(
+                farm.nicholas_position,
                 dialog_id=0x86,
+                target_distance=Range.Nearby.value,
                 log=True,
                 multi_account=True,
             ),
@@ -1750,6 +2539,7 @@ def build_nicholas_exchange(farm: FarmDefinition) -> BehaviorTree:
 
 def build_exchange_steps(
     farm: FarmDefinition,
+    tree_getter: Callable[[], BottingTree],
 ) -> list[tuple[str, Callable[[], BehaviorTree]]]:
     """
     Build the Nicholas exchange as granular planner steps.
@@ -1757,6 +2547,9 @@ def build_exchange_steps(
     Every route waypoint is a separate step. Zone changes remain explicit
     MoveAndExitMap steps and every route point is guarded by the map on which it
     belongs.
+
+    The party is assembled first: the exchange leaves the outpost through a
+    portal, so the accounts have to be grouped before the route starts.
     """
     if not farm.exchange_available:
         return [
@@ -1773,6 +2566,10 @@ def build_exchange_steps(
         (
             "Disable MerchantRules",
             disable_merchant_rules_all_accounts,
+        ),
+        (
+            "Prepare Exchange Party",
+            lambda: prepare_exchange_party(tree_getter(), farm),
         ),
     ]
 
@@ -1950,9 +2747,11 @@ def build_exchange_steps(
                             log=True,
                             multi_account=True,
                         ),
-                        BT.Wait(1_000),
-                        BT.SendDialog(
+                        BT.Wait(1_500),
+                        BT.TargetNearestAndSendDialog(
+                            farm.nicholas_position,
                             dialog_id=0x86,
+                            target_distance=Range.Nearby.value,
                             log=True,
                             multi_account=True,
                         ),
@@ -1985,6 +2784,13 @@ def build_execution_steps(
     steps: list[tuple[str, Callable[[], BehaviorTree]]] = [
         ("Prepare Farm", lambda: prepare_farm(tree_getter, farm)),
         ("Check Target Count", count_node_factory),
+        (
+            "Handle Target Reached",
+            lambda: handle_target_reached(
+                tree_getter=tree_getter,
+                farm=farm,
+            ),
+        ),
     ]
 
     clear_radius = _range_for_farm(farm)
@@ -2014,6 +2820,12 @@ def build_execution_steps(
                 ),
             )
         )
+        steps.append(
+            (
+                "Prepare Farm Loot",
+                lambda: _refresh_farm_runtime_after_entry(farm),
+            )
+        )
 
         steps.extend(
             _vanquish_point_steps(
@@ -2024,6 +2836,7 @@ def build_execution_steps(
                 pause_on_combat=True,
                 flag_heroes_to_waypoint=False,
                 move_tolerance=175.0,
+                loot_farm=farm,
             )
         )
 
@@ -2083,6 +2896,12 @@ def build_execution_steps(
                 ),
             )
         )
+        steps.append(
+            (
+                "Prepare Farm Loot",
+                lambda: _refresh_farm_runtime_after_entry(farm),
+            )
+        )
 
         steps.extend(
             _vanquish_point_steps(
@@ -2093,6 +2912,7 @@ def build_execution_steps(
                 pause_on_combat=True,
                 flag_heroes_to_waypoint=False,
                 move_tolerance=175.0,
+                loot_farm=farm,
             )
         )
 
@@ -2172,6 +2992,12 @@ def build_execution_steps(
                 ),
             )
         )
+        steps.append(
+            (
+                "Prepare Farm Loot",
+                lambda: _refresh_farm_runtime_after_entry(farm),
+            )
+        )
 
         # If the final farm waypoint itself zones back through the reset portal,
         # accept those waypoint steps as already passed.
@@ -2184,6 +3010,7 @@ def build_execution_steps(
                 pause_on_combat=True,
                 flag_heroes_to_waypoint=False,
                 move_tolerance=175.0,
+                loot_farm=farm,
                 skip_if_in_maps=(farm.reset_map_id,),
             )
         )
@@ -2230,15 +3057,27 @@ def build_execution_steps(
                 pause_on_combat=True,
                 flag_heroes_to_waypoint=False,
                 move_tolerance=175.0,
+                loot_farm=farm,
             )
         )
+
+
+        # Sandblasted Lodestone is a portal-reset loop:
+        #
+        #   439 -> 443 -> 439 -> farm again
+        #
+        # A failed reset transition must NOT /resign the party back to Mouth of
+        # Torment (440). Let the planner fail/retry the current transition step
+        # instead. Other route-loop farms keep the generic resign fallback until
+        # their reset semantics are reviewed individually.
+        use_reset_resign_fallback = str(farm.key) != "sandblasted_lodestone"
 
         steps.extend(
             _route_loop_action_steps(
                 farm,
                 prefix="Reset Farm Route",
                 actions=farm.reset_actions,
-                reset_fallback=True,
+                reset_fallback=use_reset_resign_fallback,
             )
         )
 
@@ -2258,8 +3097,8 @@ def build_execution_steps(
 
         steps.append(
             (
-                "Refresh HeroAI After Challenge Entry",
-                lambda: refresh_follower_heroai_after_instance_entry(farm),
+                "Prepare Farm Loot",
+                lambda: _refresh_farm_runtime_after_entry(farm),
             )
         )
 
@@ -2272,6 +3111,7 @@ def build_execution_steps(
                 pause_on_combat=True,
                 flag_heroes_to_waypoint=False,
                 move_tolerance=175.0,
+                loot_farm=farm,
             )
         )
 
@@ -2323,8 +3163,8 @@ def build_execution_steps(
 
         steps.append(
             (
-                "Refresh HeroAI After Dialog Entry",
-                lambda: refresh_follower_heroai_after_instance_entry(farm),
+                "Prepare Farm Loot",
+                lambda: _refresh_farm_runtime_after_entry(farm),
             )
         )
 
@@ -2337,6 +3177,7 @@ def build_execution_steps(
                 pause_on_combat=True,
                 flag_heroes_to_waypoint=False,
                 move_tolerance=175.0,
+                loot_farm=farm,
             )
         )
 
@@ -2410,8 +3251,8 @@ def build_execution_steps(
 
         steps.append(
             (
-                "Refresh HeroAI After FoW Entry",
-                lambda: refresh_follower_heroai_after_instance_entry(farm),
+                "Prepare Farm Loot",
+                lambda: _refresh_farm_runtime_after_entry(farm),
             )
         )
 
@@ -2424,6 +3265,7 @@ def build_execution_steps(
                 pause_on_combat=True,
                 flag_heroes_to_waypoint=False,
                 move_tolerance=175.0,
+                loot_farm=farm,
             )
         )
 

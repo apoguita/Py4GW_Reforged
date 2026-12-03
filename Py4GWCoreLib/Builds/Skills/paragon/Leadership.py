@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from Py4GWCoreLib.BuildMgr import BuildCoroutine
-from Py4GWCoreLib import GLOBAL_CACHE, Player, Routines
+from Py4GWCoreLib import Player, Routines
 from Py4GWCoreLib.Skill import Skill
 
 if TYPE_CHECKING:
@@ -24,56 +24,52 @@ class Leadership:
         leadership = next((attribute for attribute in attributes if attribute.GetName() == "Leadership"), None)
         return int(getattr(leadership, "level", 0) or 0)
 
-    @staticmethod
-    def _get_effect_attribute_level(skill_id: int) -> int:
+    def IsHeroicRefrainSelfReady(self) -> bool:
+        """True only after the self copy has produced the rank-20 state.
+
+        At the build's normal 16 Leadership, the first self cast gives +3 and
+        raises Leadership to 19.  Recasting at rank 19 gives +4 and raises the
+        live attribute to 20.  Checking that observable end state keeps a
+        recharge tick from being mistaken for completed bootstrap.
+        """
+        heroic_refrain_id = Skill.GetID("Heroic_Refrain")
         player_agent_id = Player.GetAgentID()
-        effect = next(
-            (
-                item
-                for item in GLOBAL_CACHE.Effects.GetEffects(player_agent_id)
-                if item.skill_id == skill_id
-            ),
-            None,
+        return (
+            Routines.Checks.Agents.HasEffect(player_agent_id, heroic_refrain_id)
+            and self._get_leadership_level() >= 20
         )
-        return int(getattr(effect, "attribute_level", 0) or 0)
 
     def _heroic_refrain_needs_self_bootstrap(self, heroic_refrain_id: int) -> bool:
-        player_agent_id = Player.GetAgentID()
-        if not Routines.Checks.Agents.HasEffect(player_agent_id, heroic_refrain_id):
-            return True
-
-        leadership_level = self._get_leadership_level()
-        if leadership_level >= 20:
-            return False
-
-        cast_level = self._get_effect_attribute_level(heroic_refrain_id)
-        return cast_level > 0 and leadership_level > cast_level
+        return not self.IsHeroicRefrainSelfReady()
 
     #region H
-    def Heroic_Refrain(self) -> BuildCoroutine:
+    def Heroic_Refrain_Self(self) -> BuildCoroutine:
         heroic_refrain_id: int = Skill.GetID("Heroic_Refrain")
-        heroic_refrain = self.build.GetCustomSkill(heroic_refrain_id)
 
         if not self.build.IsSkillEquipped(heroic_refrain_id):
             return False
 
         player_agent_id = Player.GetAgentID()
-        if self._heroic_refrain_needs_self_bootstrap(heroic_refrain_id):
-            return (yield from self.build.CastSkillIDAndRestoreTarget(
-                skill_id=heroic_refrain_id,
-                target_agent_id=player_agent_id,
-                log=False,
-                aftercast_delay=250,
-            ))
-        if not Routines.Checks.Agents.HasEffect(player_agent_id, heroic_refrain_id):
-            return (yield from self.build.CastSkillIDAndRestoreTarget(
-                skill_id=heroic_refrain_id,
-                target_agent_id=player_agent_id,
-                log=False,
-                aftercast_delay=250,
-            ))
+        if not self._heroic_refrain_needs_self_bootstrap(heroic_refrain_id):
+            return False
 
-        target_agent_id = self.build.ResolveAllyTarget(
+        return (yield from self.build.CastSkillIDAndRestoreTarget(
+            skill_id=heroic_refrain_id,
+            target_agent_id=player_agent_id,
+            log=False,
+            aftercast_delay=250,
+        ))
+
+    def Heroic_Refrain_Party(self) -> BuildCoroutine:
+        heroic_refrain_id: int = Skill.GetID("Heroic_Refrain")
+        heroic_refrain = self.build.GetCustomSkill(heroic_refrain_id)
+
+        if not self.build.IsSkillEquipped(heroic_refrain_id):
+            return False
+        if not self.IsHeroicRefrainSelfReady():
+            return False
+
+        target_agent_id = self.build.ResolveAllyTargetInRange(
             heroic_refrain_id,
             heroic_refrain,
         )
@@ -86,6 +82,11 @@ class Leadership:
             log=False,
             aftercast_delay=250,
         ))
+
+    def Heroic_Refrain(self) -> BuildCoroutine:
+        if (yield from self.Heroic_Refrain_Self()):
+            return True
+        return (yield from self.Heroic_Refrain_Party())
     #endregion
 
     #region A
