@@ -2,6 +2,7 @@
 from Py4GWCoreLib import GLOBAL_CACHE, Range
 from ..types import SkillNature, Skilltarget, SkillType
 from ..custom_skill import CustomSkill
+from ..constants import SOUL_IGNITION
 
 class ElementalistSkills:
     def __init__(self, skill_data):
@@ -90,7 +91,7 @@ class ElementalistSkills:
         skill_data[skill.SkillID] = skill
 
         skill = CustomSkill()
-        skill.SkillID = GLOBAL_CACHE.Skill.GetID("Soul_Ignition") or 3446
+        skill.SkillID = SOUL_IGNITION
         skill.SkillType = SkillType.Enchantment.value
         skill.TargetAllegiance = Skilltarget.Self.value
         skill.Nature = SkillNature.CustomA.value
