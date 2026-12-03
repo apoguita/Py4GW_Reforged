@@ -8,7 +8,7 @@ UI:
 - Main window (Start/Stop, Settings, Consumables)
   - Compact width forced
   - Enabled consumables list is a dropdown (collapsible)
-- Settings window (Debug Logging, HeroAI)
+- Settings window (Debug Logging)
 - Consumables window:
   - Search/filter box
   - Select All Visible / Clear All Visible
@@ -16,7 +16,7 @@ UI:
   - Restock disabled (consume only)
 
 Notes:
-- HeroAI applied live.
+- HeroAI is managed automatically by the bot framework.
 - Consumables upkeep applied live (no restart), using Multibox._use_consumable_message when possible.
 """
 
@@ -135,7 +135,6 @@ sync_timer.Start()
 class Config:
     def __init__(self):
         self.debug_logging = ini_handler.get_bool(BOT_NAME, "debug_logging", False)
-        self.hero_ai_enabled = ini_handler.get_bool(BOT_NAME, "hero_ai_enabled", False)
         self.show_consumables_list = ini_handler.get_bool(BOT_NAME, "show_consumables_list", False)
         self.consumables_enabled = {}
 
@@ -145,7 +144,6 @@ class Config:
         sync_timer.Start()
 
         ini_handler.set(BOT_NAME, "debug_logging", str(bool(self.debug_logging)))
-        ini_handler.set(BOT_NAME, "hero_ai_enabled", str(bool(self.hero_ai_enabled)))
         ini_handler.set(BOT_NAME, "show_consumables_list", str(bool(self.show_consumables_list)))
 
         for k, v in self.consumables_enabled.items():
@@ -248,32 +246,6 @@ properties.Disable("auto_inventory_management")
 properties.Disable("halt_on_death")
 properties.Set("movement_timeout", value=-1)
 
-
-def _apply_hero_ai_live():
-    enabled = bool(bot_config.hero_ai_enabled)
-
-    try:
-        if hasattr(properties, "ApplyNow"):
-            try:
-                properties.ApplyNow("hero_ai", "active", enabled)
-            except Exception:
-                try:
-                    properties.ApplyNow("hero_ai", enabled)
-                except Exception:
-                    pass
-    except Exception:
-        pass
-
-    try:
-        if enabled:
-            properties.Enable("hero_ai")
-        else:
-            properties.Disable("hero_ai")
-    except Exception:
-        pass
-
-
-_apply_hero_ai_live()
 
 bot.Events.OnPartyMemberBehindCallback(lambda: bot.Templates.Routines.OnPartyMemberBehind())
 bot.Events.OnPartyMemberDeadBehindCallback(lambda: bot.Templates.Routines.OnPartyMemberDeathBehind())
@@ -629,10 +601,6 @@ def _draw_main_window():
 
     PyImGui.separator()
 
-    PyImGui.text("HeroAI:")
-    _same_line(10)
-    _draw_badge("ON" if bot_config.hero_ai_enabled else "OFF", enabled=bot_config.hero_ai_enabled)
-
     enabled = _enabled_keys()
     PyImGui.text("Consumables:")
     _same_line(10)
@@ -677,11 +645,6 @@ def _draw_settings_window():
         bot_config.debug_logging = PyImGui.checkbox("##debug_logging", bool(bot_config.debug_logging))
 
         PyImGui.separator()
-
-        before = bool(bot_config.hero_ai_enabled)
-        bot_config.hero_ai_enabled = PyImGui.checkbox("Enable HeroAI##hero_ai", before)
-        if bool(bot_config.hero_ai_enabled) != before:
-            _apply_hero_ai_live()
 
         bot_config.save_throttled()
     PyImGui.end()
