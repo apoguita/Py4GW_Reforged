@@ -20,7 +20,7 @@ FlameTempleCorridor = [
     },
     {
         # FTC: Detour 1 replaces the obstructed corner on this route pass.
-        "continuous_path": [
+        "path": [
             (-14295.65, -8410.88),
             (-14181.11, -8900.01),
             (-13952.31, -9348.19),
@@ -42,7 +42,7 @@ FlameTempleCorridor = [
     },
     {
         # FTC: Detour 2, forward through the combat-prone corner.
-        "continuous_path": [
+        "path": [
             (-7696.08, -4152.72),
             (-8095.0, -4456.32),
             (-7772.1, -4838.78),
@@ -54,7 +54,7 @@ FlameTempleCorridor = [
     {"path": [(-6407, -2886)]},
     {
         # The route crosses the same corner in reverse after the inner spur.
-        "continuous_path": [
+        "path": [
             (-6809.45, -4932.24),
             (-6935.71, -4983.44),
             (-7401.71, -5175.03),
@@ -75,7 +75,7 @@ FlameTempleCorridor = [
     },
     {
         # FTC: Detour 3 replaces the tree/rubble corner on this route pass.
-        "continuous_path": [
+        "path": [
             (-6838.03, -8339.95),
             (-6975.36, -8292.1),
             (-7421.69, -8062.57),
