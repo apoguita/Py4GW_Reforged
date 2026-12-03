@@ -12,13 +12,19 @@ def load(relative: str, names: list[str], scope: dict[str, Any]) -> dict[str, An
     exec(compile(ast.fix_missing_locations(ast.Module(body=nodes, type_ignores=[])), relative, "exec"), namespace)
     return namespace
 class LootOwnershipTests(unittest.TestCase):
-    def test_expired_throttle_does_not_release_active_pickup(self) -> None:
+    def test_active_pickup_retains_ownership_until_message_finishes(self) -> None:
+        def no_recovery(*args: Any) -> bool:
+            return False
+
+        def no_loot(distance: float) -> list[int]:
+            return []
+
         state = SimpleNamespace(active=True, combat=False, slots=5, valid=True)
         cached = SimpleNamespace(in_looting_routine=False, IsHeadlessCombatPauseActive=lambda: state.combat)
-        owner: Any = SimpleNamespace(_headless_looting_enabled=True, cached_data=cached, _has_active_pick_up_loot_message=lambda: state.active, _loot_throttle_check=SimpleNamespace(IsExpired=lambda: True), _follow_state={})
-        scope = {"BehaviorTree": SimpleNamespace(NodeState=SimpleNamespace(RUNNING="running", FAILURE="failure")), "is_follow_recovery_active": lambda *args: False, "Routines": SimpleNamespace(Checks=SimpleNamespace(Map=SimpleNamespace(MapValid=lambda: state.valid))), "Map": SimpleNamespace(IsExplorable=lambda: True), "GLOBAL_CACHE": SimpleNamespace(Inventory=SimpleNamespace(GetFreeSlotCount=lambda: state.slots)), "LootFilters": lambda: SimpleNamespace(GetLootArray=lambda distance: []), "Range": SimpleNamespace(Earshot=SimpleNamespace(value=1000))}
+        owner: Any = SimpleNamespace(_headless_looting_enabled=True, cached_data=cached, _has_active_pick_up_loot_message=lambda: state.active, _follow_state={})
+        scope: dict[str, Any] = {"BehaviorTree": SimpleNamespace(NodeState=SimpleNamespace(RUNNING="running", FAILURE="failure")), "is_follow_recovery_active": no_recovery, "Routines": SimpleNamespace(Checks=SimpleNamespace(Map=SimpleNamespace(MapValid=lambda: state.valid))), "Map": SimpleNamespace(IsExplorable=lambda: True), "GLOBAL_CACHE": SimpleNamespace(Inventory=SimpleNamespace(GetFreeSlotCount=lambda: state.slots)), "LootFilters": lambda: SimpleNamespace(GetLootArray=no_loot), "Range": SimpleNamespace(Earshot=SimpleNamespace(value=1000))}
         methods = load("Py4GWCoreLib/HeroAI/headless_tree.py", ["_is_looting_routine_active", "_handle_looting"], scope)
-        self.assertTrue(methods["_is_looting_routine_active"](owner), "active worker must retain ownership after throttle expiry")
+        self.assertTrue(methods["_is_looting_routine_active"](owner), "active worker must retain ownership until its message finishes")
         self.assertEqual(methods["_handle_looting"](owner), "running")
         self.assertTrue(cached.in_looting_routine)
         state.active = False
