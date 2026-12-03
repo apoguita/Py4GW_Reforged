@@ -92,9 +92,9 @@ ZenDaijun_transit_path = [
             "model_id": 3282,
             "player_approach_xy": (20296.69, 9140.37),
             "target_xy": (20350.0, 9087.0),
-            # DialogSpec visible-button positions are one-based. Each captured
-            # page advances through its first visible choice.
-            "visible_buttons": (1, 1, 1),
+            # The canonical map-entry owner uses zero-based button positions.
+            # Each captured page advances through its first visible choice.
+            "button_positions": (0, 0, 0),
             "capture_ids": (
                 "NPC-20260819-134046-181",
                 "NPC-20260819-134107-207",
