@@ -42,7 +42,7 @@ def _load(path: Path, name: str):
 def test_arbor_bay_occurrences_match_all_eight_captures():
     module = _load(ROUTE, "arbor_occurrences")
     observed = {}
-    kinds = []
+    kinds: list[str] = []
     for key, value in module.ArborBay[0]:
         kinds.append(key)
         if key != "asuran_blessing":
