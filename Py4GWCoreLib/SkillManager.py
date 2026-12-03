@@ -1,7 +1,7 @@
 from Py4GWCoreLib.HeroAI.custom_skill import CustomSkillClass
 from Py4GWCoreLib.HeroAI.types import SkillType,SkillNature, Skilltarget
 
-from Py4GWCoreLib.HeroAI.targeting import TargetLowestAlly, TargetLowestAllyEnergy, TargetClusteredEnemy, TargetLowestAllyCaster, TargetLowestAllyMartial, TargetLowestAllyMelee, TargetLowestAllyRanged, TargetSplinterWeapon, GetAllAlliesArray
+from Py4GWCoreLib.HeroAI.targeting import TargetLowestAlly, TargetLowestAllyEnergy, TargetClusteredEnemy, TargetLowestAllyCaster, TargetLowestAllyMartial, TargetLowestAllyMelee, TargetLowestAllyRanged, TargetSplinterWeapon, TargetAllyWithMostAdjacentEnemies, GetAllAlliesArray
 from Py4GWCoreLib.HeroAI.targeting import TargetMinionOrAllyNonEnchanted, TargetMinionNonEnchanted, TargetAllyNonEnchanted, TargetAllyNonWeaponSpelled
 from Py4GWCoreLib.HeroAI.targeting import GetEnemyAttacking, GetEnemyCasting, GetEnemyCastingSpell, GetEnemyInjured, GetEnemyConditioned, GetEnemyHealthy
 from Py4GWCoreLib.HeroAI.targeting import GetEnemyHexed, GetEnemyDegenHexed, GetEnemyEnchanted, GetEnemyMoving, GetEnemyKnockedDown
@@ -457,6 +457,8 @@ def _GetAppropiateTarget(
             v_target = _TargetLowestAllyRanged(filter_skill_id=skills[slot].skill_id)
             if v_target == 0 and not targeting_strict:
                 v_target = lowest_ally
+        elif target_allegiance == Skilltarget.AllyWithAdjacentEnemies:
+            v_target = TargetAllyWithMostAdjacentEnemies()
         elif target_allegiance == Skilltarget.SplinterWeapon:
             v_target = TargetSplinterWeapon()
         elif target_allegiance == Skilltarget.OtherAlly:
@@ -1565,6 +1567,8 @@ class SkillManager:
                 v_target = Routines.Targeting.TargetLowestAllyRanged(filter_skill_id=self.skills[slot].skill_id)
                 if v_target == 0 and not targeting_strict:
                     v_target = get_lowest_ally()
+            elif target_allegiance == Skilltarget.AllyWithAdjacentEnemies:
+                v_target = TargetAllyWithMostAdjacentEnemies()
             elif target_allegiance == Skilltarget.SplinterWeapon:
                 v_target = TargetSplinterWeapon()
             elif target_allegiance == Skilltarget.OtherAlly:
