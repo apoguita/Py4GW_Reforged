@@ -403,7 +403,7 @@ def StandUpService() -> BehaviorTree:
                 "FAST", _stand_up_skillbar.UseSkillTargetless, STAND_UP_SLOT
             )
         except Exception as exc:
-            ConsoleLog(MODULE_NAME, f"Stand-up service failed: {exc}", PySystem.Console.MessageType.Error)
+            PySystem.Console.Log(MODULE_NAME, f"Stand-up service failed: {exc}", PySystem.Console.MessageType.Error)
             return BehaviorTree.NodeState.FAILURE
         return BehaviorTree.NodeState.RUNNING
 
