@@ -577,7 +577,6 @@ def tooltip() -> None:
     PyImGui.bullet_text("Loots between fights and resigns when the run ends.")
 
 
-
 def main() -> None:
     global initialized, ini_key
 
