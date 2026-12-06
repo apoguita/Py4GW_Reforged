@@ -39,7 +39,7 @@ folders. This file owns only the rotation.
 from __future__ import annotations
 
 import time
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol, cast
 
 from Py4GWCoreLib import Agent, GLOBAL_CACHE, Profession, Range, Routines, Utils
 from Py4GWCoreLib.Player import Player
@@ -50,6 +50,17 @@ if TYPE_CHECKING:
     # is imported by BuildRegistry at scan time. Importing it eagerly is
     # unnecessary and risks a cycle through Py4GWCoreLib.BuildMgr.
     from Py4GWCoreLib.BuildMgr import BuildCoroutine
+
+
+class _AgentQueries(Protocol):
+    @staticmethod
+    def GetFilteredEnemyArray(x: float, y: float, max_distance: float) -> list[int]: ...
+
+
+class _Geometry(Protocol):
+    @staticmethod
+    def Distance(pos1: tuple[float, float], pos2: tuple[float, float]) -> float: ...
+
 
 MODULE_NAME = "330RIT"
 
@@ -295,7 +306,7 @@ class Ritualist330(BuildMgr):
         try:
             if not GLOBAL_CACHE.Effects.HasEffect(agent_id, skill_id):
                 return 0.0
-            remaining_ms = GLOBAL_CACHE.Effects.GetEffectTimeRemaining(agent_id, skill_id)
+            remaining_ms = cast(float, GLOBAL_CACHE.Effects.GetEffectTimeRemaining(agent_id, skill_id))
             if not remaining_ms:
                 return 0.0
             return float(remaining_ms) / 1000.0
@@ -357,7 +368,7 @@ class Ritualist330(BuildMgr):
             px, py = Player.GetXY()
             return [
                 agent_id
-                for agent_id in (Routines.Agents.GetFilteredEnemyArray(px, py, radius) or [])
+                for agent_id in (cast(_AgentQueries, Routines.Agents).GetFilteredEnemyArray(px, py, radius) or [])
                 if Agent.IsAlive(agent_id)
             ]
         except Exception:
@@ -373,7 +384,7 @@ class Ritualist330(BuildMgr):
             if not foes:
                 return 0
             px, py = Player.GetXY()
-            return min(foes, key=lambda agent_id: Utils.Distance((px, py), Agent.GetXY(agent_id)))
+            return min(foes, key=lambda agent_id: cast(_Geometry, Utils).Distance((px, py), Agent.GetXY(agent_id)))
         except Exception:
             return 0
 
