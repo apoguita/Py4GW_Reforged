@@ -149,34 +149,35 @@ _scythe_counter_tick = create_item_counter(
 
 def _asterius_wait_tick(node: BehaviorTree.Node) -> BehaviorTree.NodeState:
     board = cast(BlackboardOwner, node).blackboard
+    now_ms = int(time.monotonic() * 1000.0)
+    started_ms = int(board.get("asterius_wait_started_ms", 0) or 0)
+    if not started_ms:
+        started_ms = now_ms
+        board["asterius_wait_started_ms"] = started_ms
+    if now_ms - started_ms >= ASTERIUS_WAIT_TIMEOUT_MS:
+        PySystem.Console.Log(
+            MODULE_NAME, "Asterius wait timed out; continuing to resign.", PySystem.Console.MessageType.Warning
+        )
+        board.pop("asterius_agent_id", None)
+        board.pop("asterius_wait_started_ms", None)
+        return BehaviorTree.NodeState.SUCCESS
+
     seen_agent = int(board.get("asterius_agent_id", 0) or 0)
     if not seen_agent:
-        started_ms = int(board.get("asterius_wait_started_ms", 0) or 0)
-        now_ms = int(time.monotonic() * 1000.0)
-        if not started_ms:
-            board["asterius_wait_started_ms"] = now_ms
-            started_ms = now_ms
-        if now_ms - started_ms >= ASTERIUS_WAIT_TIMEOUT_MS:
-            PySystem.Console.Log(
-                MODULE_NAME, "Asterius wait timed out; continuing to resign.", PySystem.Console.MessageType.Warning
-            )
-            return BehaviorTree.NodeState.SUCCESS
-
         found = _find_asterius()
         if found:
             board["asterius_agent_id"] = found
             PySystem.Console.Log(MODULE_NAME, f"Asterius spotted (agent {found}).", PySystem.Console.MessageType.Info)
         return BehaviorTree.NodeState.RUNNING
 
-    try:
-        if Agent.IsDead(seen_agent):
-            PySystem.Console.Log(MODULE_NAME, "Asterius killed.", PySystem.Console.MessageType.Info)
-            board["asterius_agent_id"] = 0
-            return BehaviorTree.NodeState.SUCCESS
-    except Exception:
-        board["asterius_agent_id"] = 0
+    if not Agent.IsValid(seen_agent):
+        board.pop("asterius_agent_id", None)
+        return BehaviorTree.NodeState.RUNNING
+    if Agent.IsDead(seen_agent):
+        PySystem.Console.Log(MODULE_NAME, "Asterius killed.", PySystem.Console.MessageType.Info)
+        board.pop("asterius_agent_id", None)
+        board.pop("asterius_wait_started_ms", None)
         return BehaviorTree.NodeState.SUCCESS
-
     return BehaviorTree.NodeState.RUNNING
 
 
