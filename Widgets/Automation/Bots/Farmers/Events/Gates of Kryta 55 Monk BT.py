@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 import time
-from typing import Callable, Iterator, Sequence
+from typing import Callable, Iterator, Sequence, cast
 
 import PySystem
 
@@ -444,7 +444,7 @@ def _weapon_swap_guard() -> BehaviorTree:
             elif now_ms - few_since_ms >= STRAY_CONFIRM_MS:
                 ConsoleLog(MODULE_NAME, f"Swarm cleared, {foes} stray(s) left - swapping to Weapon Set 4 (staff).", 1)
                 swapped = True
-                swap_coroutine = Routines.Yield.Keybinds.ActivateWeaponSet(4, log=True)
+                swap_coroutine = cast(Iterator[None], Routines.Yield.Keybinds.ActivateWeaponSet(4, log=True))
                 return BehaviorTree.NodeState.RUNNING
         else:
             few_since_ms = 0.0
@@ -526,10 +526,9 @@ def get_execution_steps() -> list[tuple[str, Callable[[], BehaviorTree]]]:
 def _draw_skill_template_tab() -> None:
     """Draw the recommended skill template in a dedicated tab."""
     import PyImGui
-    from Py4GWCoreLib import Color, ImGui
 
-    title_color = Color(255, 200, 100, 255)
-    PyImGui.text_colored("Recommended Skill Template", title_color.to_tuple_normalized())
+    title_color = (1.0, 200 / 255, 100 / 255, 1.0)
+    PyImGui.text_colored("Recommended Skill Template", title_color)
     PyImGui.spacing()
     PyImGui.separator()
     PyImGui.spacing()
@@ -540,12 +539,12 @@ def _draw_skill_template_tab() -> None:
     template_code = "Owok4wPI0tiT9g9eXXJUfDCAReA"
     PyImGui.input_text("##skill_template", template_code)
     PyImGui.spacing()
-    PyImGui.text_colored("Skills", title_color.to_tuple_normalized())
+    PyImGui.text_colored("Skills", title_color)
     PyImGui.bullet_text("HeroAI manages every cast - bring your own bar.")
     PyImGui.bullet_text("This bot does not load a skillbar, so whatever")
     PyImGui.bullet_text("you have equipped is what gets used in the run.")
     PyImGui.spacing()
-    PyImGui.text_colored("What this bot handles", title_color.to_tuple_normalized())
+    PyImGui.text_colored("What this bot handles", title_color)
     PyImGui.bullet_text("Travels to the Gates of Kryta and farms the route.")
     PyImGui.bullet_text("Waits for aggro, then holds until the area is clear.")
     PyImGui.bullet_text("Loots between fights and resigns when the run ends.")
@@ -553,26 +552,26 @@ def _draw_skill_template_tab() -> None:
 
 def tooltip() -> None:
     import PyImGui
-    from Py4GWCoreLib import Color, ImGui
+    from Py4GWCoreLib import ImGui
 
-    title_color = Color(255, 200, 100, 255)
+    title_color = (1.0, 200 / 255, 100 / 255, 1.0)
     ImGui.push_font("Regular", 20)
-    PyImGui.text_colored(MODULE_NAME, title_color.to_tuple_normalized())
+    PyImGui.text_colored(MODULE_NAME, title_color)
     ImGui.pop_font()
     PyImGui.spacing()
     PyImGui.separator()
     PyImGui.spacing()
     PyImGui.text("Solo event-item tank farmer (Gates of Kryta).")
     PyImGui.spacing()
-    PyImGui.text_colored("Skills", title_color.to_tuple_normalized())
+    PyImGui.text_colored("Skills", title_color)
     PyImGui.bullet_text("HeroAI manages every cast - bring your own bar.")
     PyImGui.bullet_text("This bot does not load a skillbar, so whatever")
     PyImGui.bullet_text("you have equipped is what gets used in the run.")
     PyImGui.spacing()
-    PyImGui.text_colored("Recommended Skill Template:", title_color.to_tuple_normalized())
+    PyImGui.text_colored("Recommended Skill Template:", title_color)
     PyImGui.bullet_text("Owok4wPI0tiT9g9eXXJUfDCAReA")
     PyImGui.spacing()
-    PyImGui.text_colored("What this bot handles", title_color.to_tuple_normalized())
+    PyImGui.text_colored("What this bot handles", title_color)
     PyImGui.bullet_text("Travels to the Gates of Kryta and farms the route.")
     PyImGui.bullet_text("Waits for aggro, then holds until the area is clear.")
     PyImGui.bullet_text("Loots between fights and resigns when the run ends.")

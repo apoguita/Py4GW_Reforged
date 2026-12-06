@@ -499,11 +499,7 @@ class Monk55Farmer(BuildMgr):
         else is ~0.25s. TIMING_SCALE compresses both, which is the dial to turn
         when the stack is arriving late in a pull.
         """
-        base = (
-            self.AFTERCAST_ABSORPTION_MS
-            if skill_id == SHIELD_OF_ABSORPTION_ID
-            else self.AFTERCAST_FAST_MS
-        )
+        base = self.AFTERCAST_ABSORPTION_MS if skill_id == SHIELD_OF_ABSORPTION_ID else self.AFTERCAST_FAST_MS
         return max(1, int(base * self.TIMING_SCALE))
 
     def _cooldown_ok(self, skill_id: int, now_ms: float) -> bool:
@@ -623,10 +619,9 @@ class Monk55Farmer(BuildMgr):
 
     def _can_afford_damage(self, player_id: int, skill_id: int) -> bool:
         """True when a damage cast will not starve the survivability kit."""
-        return (
-            self._energy_points(player_id) - self._skill_cost_points(player_id, skill_id)
-            >= self._core_reserve_points(player_id)
-        )
+        return self._energy_points(player_id) - self._skill_cost_points(
+            player_id, skill_id
+        ) >= self._core_reserve_points(player_id)
 
     def _ooc_can_afford_cleanse(self, player_id: int, skill_id: int) -> bool:
         """True when a cleanse can be paid for out of combat.
@@ -748,12 +743,8 @@ class Monk55Farmer(BuildMgr):
         """
         soa_up = self._cover_remaining_ms(player_id, SHIELD_OF_ABSORPTION_ID, now_ms) > 0.0
         sh_up = self._cover_remaining_ms(player_id, SHIELDING_HANDS_ID, now_ms) > 0.0
-        soa_ready = self.IsSkillEquipped(SHIELD_OF_ABSORPTION_ID) and self._cooldown_ok(
-            SHIELD_OF_ABSORPTION_ID, now_ms
-        )
-        sh_ready = self.IsSkillEquipped(SHIELDING_HANDS_ID) and self._cooldown_ok(
-            SHIELDING_HANDS_ID, now_ms
-        )
+        soa_ready = self.IsSkillEquipped(SHIELD_OF_ABSORPTION_ID) and self._cooldown_ok(SHIELD_OF_ABSORPTION_ID, now_ms)
+        sh_ready = self.IsSkillEquipped(SHIELDING_HANDS_ID) and self._cooldown_ok(SHIELDING_HANDS_ID, now_ms)
 
         # Exactly one is up: hand off to the one that is missing, so the monk
         # transitions rather than stacking.
@@ -960,11 +951,13 @@ class Monk55Farmer(BuildMgr):
         if not self._cooldown_ok(skill_id, now_ms):
             return False
 
-        if (yield from self.CastSkillID(
-            skill_id,
-            target_agent_id=0,
-            aftercast_delay=self._aftercast(skill_id),
-        )):
+        if (
+            yield from self.CastSkillID(
+                skill_id,
+                target_agent_id=0,
+                aftercast_delay=self._aftercast(skill_id),
+            )
+        ):
             self._mark_cast(skill_id, now_ms)
             return True
         return False
@@ -1181,10 +1174,7 @@ class Monk55Farmer(BuildMgr):
         # every single hit at 10% of max health, so the recast outranks topping
         # up an energy engine, and this is what made the recast look like it
         # "only happened once it had run out".
-        ps_due = (
-            self.IsSkillEquipped(PROT_SPIRIT_ID)
-            and self._needs_recast(player_id, PROT_SPIRIT_ID, now_ms)
-        )
+        ps_due = self.IsSkillEquipped(PROT_SPIRIT_ID) and self._needs_recast(player_id, PROT_SPIRIT_ID, now_ms)
         if not ps_due:
             for engine_skill_id in self._self_engines():
                 if (yield from self._cast_engine(engine_skill_id, now_ms)):
@@ -1273,8 +1263,7 @@ class Monk55Farmer(BuildMgr):
         # _has_effect, not _effect_remaining: a buff (SH) has no readable
         # duration, so testing remaining would call "SH is up" an opening.
         opening = not any(
-            self._has_effect(player_id, skill_id)
-            for skill_id in (SHIELDING_HANDS_ID, SHIELD_OF_ABSORPTION_ID)
+            self._has_effect(player_id, skill_id) for skill_id in (SHIELDING_HANDS_ID, SHIELD_OF_ABSORPTION_ID)
         )
         cover_skill_id = self._opening_cover(now_ms) if opening else self._preferred_cover(player_id, now_ms)
         if not self._shield_handoff_due(player_id, now_ms):
@@ -1563,9 +1552,11 @@ class Monk55Farmer(BuildMgr):
                 #
                 # Symbol of Wrath. A ground AoE, so the effect sits on the foes
                 # in it, not the caster - test the target, or it re-casts every tick.
-                if self.IsSkillEquipped(SYMBOL_OF_WRATH_ID) and not self._symbol_of_wrath_active(
-                    self.ENGAGE_RADIUS
-                ) and self._cooldown_ok(SYMBOL_OF_WRATH_ID, now_ms):
+                if (
+                    self.IsSkillEquipped(SYMBOL_OF_WRATH_ID)
+                    and not self._symbol_of_wrath_active(self.ENGAGE_RADIUS)
+                    and self._cooldown_ok(SYMBOL_OF_WRATH_ID, now_ms)
+                ):
                     sow_target = self._nearest_foe_in_range(self.ENGAGE_RADIUS)
                     if sow_target:
                         if (
