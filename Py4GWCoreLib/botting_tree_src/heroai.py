@@ -32,7 +32,7 @@ class _BottingTreeHeroAIHost(Protocol):
     def _get_heroai_widget(self): ...
     def _get_heroai_widget_toggle_name(self) -> str: ...
     def _sync_multibox_heroai_widget(self, enabled: bool) -> bool: ...
-    def SetHeadlessHeroAIEnabled(self, enabled: bool, reset_runtime: bool = True): ...
+    def SetHeadlessHeroAIEnabled(self, enabled: bool, reset_runtime: bool = True, *, sync_followers: bool = True) -> None: ...
     def SetCombatEnabled(self, enabled: bool) -> bool: ...
     def IsCombatEnabled(self) -> bool: ...
     def SetLootingEnabled(self, enabled: bool) -> bool: ...
@@ -198,11 +198,26 @@ class BottingTreeHeroAIMixin:
     def IsCombatEnabled(self: _BottingTreeHeroAIHost) -> bool:
         return self.headless_heroai.IsCombatEnabled()
 
-    def SetHeadlessHeroAIEnabled(self: _BottingTreeHeroAIHost, enabled: bool, reset_runtime: bool = True):
+    def SetHeadlessHeroAIEnabled(
+        self: _BottingTreeHeroAIHost,
+        enabled: bool,
+        reset_runtime: bool = True,
+        *,
+        sync_followers: bool = True,
+    ) -> None:
+        """Set local headless HeroAI state.
+
+        Use sync_followers=False for temporary local actions that must not
+        broadcast a follower widget state change. BT nodes can request the
+        same operation through headless_heroai_enabled_request, with optional
+        headless_heroai_reset_runtime_request and
+        headless_heroai_sync_followers_request (both default to True).
+        """
         self.headless_heroai_enabled = enabled
         self._last_heroai_state = None
         self.ApplyAccountIsolation()
-        self._sync_multibox_heroai_widget(bool(enabled and self.started and not self.paused))
+        if sync_followers:
+            self._sync_multibox_heroai_widget(bool(enabled and self.started and not self.paused))
         if reset_runtime:
             self.headless_heroai.reset()
             bb = self.blackboard

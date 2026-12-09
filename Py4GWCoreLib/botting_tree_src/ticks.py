@@ -5,6 +5,7 @@ import PySystem
 
 from ..GlobalCache import GLOBAL_CACHE
 from ..Routines import Routines
+from ..UIManager import UIManager
 from ..py4gwcorelib_src.BehaviorTree import BehaviorTree
 from .account_config import BottingTreeAccountConfig
 from .enums import HeroAIStatus, PlannerStatus
@@ -22,7 +23,7 @@ class _BottingTreeTicksHost(Protocol):
 
     def SetMultiAccount(self, multi_account: bool, *, apply_runtime: bool = True) -> bool: ...
     def SetIsolationEnabled(self, enabled: bool) -> bool: ...
-    def SetHeadlessHeroAIEnabled(self, enabled: bool, *, reset_runtime: bool = True) -> None: ...
+    def SetHeadlessHeroAIEnabled(self, enabled: bool, *, reset_runtime: bool = True, sync_followers: bool = True) -> None: ...
     def IsHeadlessHeroAIEnabled(self) -> bool: ...
     def SetCombatEnabled(self, enabled: bool) -> bool: ...
     def IsCombatEnabled(self) -> bool: ...
@@ -58,8 +59,13 @@ class BottingTreeTicksMixin:
 
         requested_enabled = bb.pop('headless_heroai_enabled_request', None)
         requested_reset_runtime = bool(bb.pop('headless_heroai_reset_runtime_request', True))
+        requested_sync_followers = bool(bb.pop('headless_heroai_sync_followers_request', True))
         if isinstance(requested_enabled, bool):
-            self.SetHeadlessHeroAIEnabled(requested_enabled, reset_runtime=requested_reset_runtime)
+            self.SetHeadlessHeroAIEnabled(
+                requested_enabled,
+                reset_runtime=requested_reset_runtime,
+                sync_followers=requested_sync_followers,
+            )
         bb['headless_heroai_enabled'] = self.IsHeadlessHeroAIEnabled()
         if self.started and not self.paused and self.IsHeadlessHeroAIEnabled():
             self._disable_heroai_widget_for_headless()
@@ -118,6 +124,26 @@ class BottingTreeTicksMixin:
             bb['HEROAI_STATUS'] = HeroAIStatus.DISABLED.value
             bb['HEROAI_SUCCESS'] = False
             bb['HEROAI_BUILD_CONTRACT'] = ''
+            self.headless_heroai.reset()
+            return BehaviorTree.NodeState.RUNNING
+
+        # Never let HeroAI resume combat while an NPC dialog is still open.
+        # Planner/dialog steps must remain free to continue, so this guard lives
+        # in the HeroAI tick instead of blocking MoveAndDialog/SendDialog.
+        if UIManager.IsNPCDialogVisible():
+            if self._should_log_heroai_state('npc_dialog'):
+                PySystem.Console.Log(
+                    'BottingTree',
+                    'HeroAI paused because an NPC dialog is open.',
+                    PySystem.Console.MessageType.Info,
+                )
+            self._last_heroai_state = 'npc_dialog'
+            bb['COMBAT_ACTIVE'] = False
+            bb['LOOTING_ACTIVE'] = False
+            bb['PAUSE_MOVEMENT'] = False
+            bb['HEROAI_STATUS'] = HeroAIStatus.NPC_DIALOG.value
+            bb['HEROAI_SUCCESS'] = False
+            bb['HEROAI_BUILD_CONTRACT'] = self.headless_heroai.GetBuildContractName()
             self.headless_heroai.reset()
             return BehaviorTree.NodeState.RUNNING
 

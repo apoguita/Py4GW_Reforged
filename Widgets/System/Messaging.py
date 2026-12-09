@@ -719,13 +719,92 @@ def DrawWindow():
 
 # endregion
 # region HeroAI Snapshot
-def SnapshotHeroAIOptions(account_email: str):
+# A scoped local pause owns the bottom entry of Messaging's existing snapshot
+# stack. A heartbeat lets the normal stale-snapshot healer recover options
+# even if the caller stops ticking or its widget is unloaded unexpectedly.
+_hero_ai_pause_leases: dict[str, tuple[str, float]] = {}
+
+
+def AcquireHeroAIPause(owner: str, *, lease_ms: int = 2000) -> bool:
+    """Suspend this client's HeroAI options while a local caller renews a lease.
+
+    Call on the active Messaging widget, not a separately imported copy.
+    The lease is exclusive. A running suspending message keeps ownership of
+    its own interaction; retry the acquire when that message has finished.
+    """
+    email = str(Player.GetAccountEmail() or '').strip()
+    if not owner or not email:
+        return False
+    existing = _hero_ai_pause_leases.get(email)
+    if existing is not None and existing[0] != owner:
+        return False
+    if GLOBAL_CACHE.ShMem.GetHeroAIOptionsFromEmail(email) is None:
+        return False
+    if _has_active_hero_ai_suspending_message(email):
+        if existing is not None:
+            _hero_ai_pause_leases[email] = (owner, time.monotonic() + max(500, min(5000, lease_ms)) / 1000.0)
+        return False
+    if existing is None:
+        # Do not acquire underneath a snapshot owned by an earlier command.
+        if hero_ai_snapshots.get(email) or not SnapshotHeroAIOptions(email):
+            return False
+    _hero_ai_pause_leases[email] = (owner, time.monotonic() + max(500, min(5000, lease_ms)) / 1000.0)
+    try:
+        if not _hero_ai_options_all_disabled(email):
+            DisableHeroAIOptions(email)
+    except Exception as exc:
+        _hero_ai_pause_leases[email] = (owner, 0.0)
+        ConsoleLog(MODULE_NAME, f'Cannot apply scoped HeroAI pause: {exc}', Console.MessageType.Warning, True)
+        return False
+    return True
+
+
+def ReleaseHeroAIPause(owner: str) -> None:
+    """Release the local caller's lease; Messaging retries deferred restoration."""
+    email = str(Player.GetAccountEmail() or '').strip()
+    existing = _hero_ai_pause_leases.get(email)
+    if existing is not None and existing[0] == owner:
+        _hero_ai_pause_leases[email] = (owner, 0.0)
+        HealStaleHeroAISnapshot(email)
+
+
+def _heal_scoped_hero_ai_pause(account_email: str) -> bool:
+    lease = _hero_ai_pause_leases.get(account_email)
+    if lease is None:
+        return False
+    if _has_active_hero_ai_suspending_message(account_email):
+        return True
+    if GLOBAL_CACHE.ShMem.GetHeroAIOptionsFromEmail(account_email) is None:
+        return True
+    snapshots = hero_ai_snapshots.get(account_email)
+    if not snapshots:
+        ConsoleLog(MODULE_NAME, 'Scoped HeroAI pause lost its snapshot; refusing to enable options blindly.', Console.MessageType.Warning, True)
+        _hero_ai_pause_leases.pop(account_email, None)
+        return True
+    # No suspending message remains. Retain the original scope snapshot only;
+    # any stale nested command snapshots describe the already suspended state.
+    del snapshots[1:]
+    if time.monotonic() < lease[1]:
+        if not _hero_ai_options_all_disabled(account_email):
+            DisableHeroAIOptions(account_email)
+        return True
+    _hero_ai_pause_leases.pop(account_email, None)
+    try:
+        RestoreHeroAISnapshot(account_email)
+    except Exception as exc:
+        _hero_ai_pause_leases[account_email] = lease
+        ConsoleLog(MODULE_NAME, f'Cannot restore scoped HeroAI pause; will retry: {exc}', Console.MessageType.Warning, True)
+    return True
+
+
+def SnapshotHeroAIOptions(account_email: str) -> bool:
+    """Capture the current options before a suspending command."""
     global hero_ai_snapshots
     if not account_email:
-        return
+        return False
     hero_ai_options = GLOBAL_CACHE.ShMem.GetHeroAIOptionsFromEmail(account_email)
     if hero_ai_options is None:
-        return
+        return False
     
     data: HeroAIoptions = HeroAIoptions()
     data.Following = hero_ai_options.Following
@@ -737,6 +816,7 @@ def SnapshotHeroAIOptions(account_email: str):
         data.Skills[skill_index] = bool(hero_ai_options.Skills[skill_index])
 
     hero_ai_snapshots.setdefault(account_email, []).append(data)
+    return True
 
 
 
@@ -745,7 +825,9 @@ def RestoreHeroAISnapshot(account_email: str):
     if not account_email:
         return
     account_snapshots = hero_ai_snapshots.get(account_email, [])
-    
+    if account_email in _hero_ai_pause_leases and len(account_snapshots) <= 1:
+        return
+
     if not account_snapshots:
         EnableHeroAIOptions(account_email)  # If no snapshot, just enable everything to be safe
         ConsoleLog(MODULE_NAME, "No Hero AI snapshot found, enabling all options as fallback.", Console.MessageType.Warning, True)
@@ -755,9 +837,7 @@ def RestoreHeroAISnapshot(account_email: str):
     if hero_ai_options is None:
         return
     
-    last_state = account_snapshots.pop()
-    if not account_snapshots:
-        hero_ai_snapshots.pop(account_email, None)
+    last_state = account_snapshots[-1]
 
     hero_ai_options.Following = last_state.Following
     hero_ai_options.Avoidance = last_state.Avoidance
@@ -766,6 +846,9 @@ def RestoreHeroAISnapshot(account_email: str):
     hero_ai_options.Combat = last_state.Combat
     for skill_index in range(SHMEM_MAX_NUMBER_OF_SKILLS):
         hero_ai_options.Skills[skill_index] = bool(last_state.Skills[skill_index])
+    account_snapshots.pop()
+    if not account_snapshots:
+        hero_ai_snapshots.pop(account_email, None)
 
 
 _HERO_AI_SUSPENDING_COMMANDS = {
@@ -816,12 +899,16 @@ def HealStaleHeroAISnapshot(account_email: str) -> None:
     global hero_ai_snapshots
     if not account_email:
         return
+    if _heal_scoped_hero_ai_pause(account_email):
+        return
 
     account_snapshots = hero_ai_snapshots.get(account_email, [])
     if not account_snapshots:
         return
 
     if _has_active_hero_ai_suspending_message(account_email):
+        return
+    if GLOBAL_CACHE.ShMem.GetHeroAIOptionsFromEmail(account_email) is None:
         return
 
     restored = False
@@ -1137,22 +1224,114 @@ def InteractWithTarget(index: int, message: SharedMessageStruct):
         GLOBAL_CACHE.ShMem.MarkMessageAsFinished(message.ReceiverEmail, index)
         return
 
-    SnapshotHeroAIOptions(message.ReceiverEmail)
+    if not SnapshotHeroAIOptions(message.ReceiverEmail):
+        ConsoleLog(MODULE_NAME, "Cannot capture HeroAI options; skipping NPC command.", Console.MessageType.Warning, True)
+        GLOBAL_CACHE.ShMem.MarkMessageAsFinished(message.ReceiverEmail, index)
+        return
     try:
         DisableHeroAIOptions(message.ReceiverEmail)
         yield from Routines.Yield.wait(100)
         x, y = Agent.GetXY(target)
-        yield from Routines.Yield.Movement.FollowPath([(x, y)])
+        if Agent.IsGadget(target):
+            # A solid gadget may prevent reaching a tight FollowPath tolerance.
+            # Approach within interaction range, then use bounded direct movement.
+            interaction_range = float(Range.Nearby.value)
+            approach_tolerance = interaction_range + 90.0
+            if Utils.Distance(Player.GetXY(), (x, y)) > approach_tolerance:
+                yield from Routines.Yield.Movement.FollowPath(
+                    [(x, y)], tolerance=approach_tolerance, timeout=12_000
+                )
+            close_deadline = time.monotonic() + 4.0
+            while (Agent.IsValid(target)
+                   and Utils.Distance(Player.GetXY(), (x, y)) > interaction_range - 15.0
+                   and time.monotonic() < close_deadline):
+                # Direct final approach towards the interaction target.
+                Player.Move(float(x), float(y))
+                yield from Routines.Yield.wait(250)
+            # Cancel any outstanding detour / move before clicking the gadget.
+            stop_x, stop_y = Player.GetXY()
+            Player.Move(float(stop_x), float(stop_y))
+            distance = Utils.Distance(Player.GetXY(), (x, y))
+            if distance > interaction_range:
+                ConsoleLog(
+                    MODULE_NAME,
+                    f"Gadget interaction: target {target} still {distance:.0f} units away; trying interact anyway.",
+                    Console.MessageType.Warning,
+                    log=True,
+                )
+        else:
+            # NPC/dialogue interactions keep the existing behavior.
+            yield from Routines.Yield.Movement.FollowPath([(x, y)])
         yield from Routines.Yield.wait(100)
         yield from Routines.Yield.Player.InteractAgent(target)
 
         ConsoleLog(MODULE_NAME, "InteractWithTarget message processed and finished.", Console.MessageType.Info, False)
     finally:
-        RestoreHeroAISnapshot(message.ReceiverEmail)
-        GLOBAL_CACHE.ShMem.MarkMessageAsFinished(message.ReceiverEmail, index)
+        try:
+            RestoreHeroAISnapshot(message.ReceiverEmail)
+        finally:
+            GLOBAL_CACHE.ShMem.MarkMessageAsFinished(message.ReceiverEmail, index)
 
 
 # endregion
+def _approach_multibox_dialog_target(target: int):
+    """Approach a dialog NPC with bounded movement and distance checks.
+
+    FollowPath handles the route; direct Player.Move handles the short final
+    approach. This is shared by dialog and blessing commands and does not
+    depend on an optional proactive steering implementation.
+    """
+    if not Agent.IsValid(target):
+        ConsoleLog(MODULE_NAME, f"Dialog target {target} is no longer valid.", Console.MessageType.Warning, True)
+        return False
+    nearby = float(Range.Nearby.value)
+    approach_tolerance = nearby + 90.0
+    x, y = Agent.GetXY(target)
+    if Utils.Distance(Player.GetXY(), (x, y)) > approach_tolerance:
+        yield from Routines.Yield.Movement.FollowPath(
+            [(x, y)], tolerance=approach_tolerance, timeout=18_000
+        )
+
+    if not Agent.IsValid(target):
+        ConsoleLog(MODULE_NAME, f"Dialog target {target} disappeared during approach.", Console.MessageType.Warning, True)
+        return False
+    x, y = Agent.GetXY(target)
+    distance = Utils.Distance(Player.GetXY(), (x, y))
+    if distance > approach_tolerance + 60.0:
+        ConsoleLog(
+            MODULE_NAME,
+            f"Dialog target {target}: approach failed, distance={distance:.0f}; skipping dialog.",
+            Console.MessageType.Warning, True,
+        )
+        return False
+
+    deadline = time.monotonic() + 4.0
+    while Agent.IsValid(target) and time.monotonic() < deadline:
+        x, y = Agent.GetXY(target)
+        if Utils.Distance(Player.GetXY(), (x, y)) <= nearby - 15.0:
+            break
+        # Use the normal direct movement API for the final approach.
+        Player.Move(float(x), float(y))
+        yield from Routines.Yield.wait(250)
+
+    # Cancel the current direct movement before interaction.
+    x0, y0 = Player.GetXY()
+    Player.Move(float(x0), float(y0))
+    if not Agent.IsValid(target):
+        ConsoleLog(MODULE_NAME, f"Dialog target {target} disappeared.", Console.MessageType.Warning, True)
+        return False
+    x, y = Agent.GetXY(target)
+    distance = Utils.Distance(Player.GetXY(), (x, y))
+    if distance > nearby:
+        ConsoleLog(
+            MODULE_NAME,
+            f"Dialog target {target}: still {distance:.0f} units away (nearby={nearby:.0f}); skipping dialog.",
+            Console.MessageType.Warning, True,
+        )
+        return False
+    return True
+
+
 # region TakeDialogWithTarget
 def TakeDialogWithTarget(index: int, message: SharedMessageStruct):
     ConsoleLog(MODULE_NAME, f"Processing TakeDialogWithTarget message: {message}", Console.MessageType.Info, False)
@@ -1168,12 +1347,15 @@ def TakeDialogWithTarget(index: int, message: SharedMessageStruct):
         GLOBAL_CACHE.ShMem.MarkMessageAsFinished(message.ReceiverEmail, index)
         return
 
-    SnapshotHeroAIOptions(message.ReceiverEmail)
+    if not SnapshotHeroAIOptions(message.ReceiverEmail):
+        ConsoleLog(MODULE_NAME, "Cannot capture HeroAI options; skipping NPC command.", Console.MessageType.Warning, True)
+        GLOBAL_CACHE.ShMem.MarkMessageAsFinished(message.ReceiverEmail, index)
+        return
     try:
         DisableHeroAIOptions(message.ReceiverEmail)
         yield from Routines.Yield.wait(100)
-        x, y = Agent.GetXY(target)
-        yield from Routines.Yield.Movement.FollowPath([(x, y)])
+        if not (yield from _approach_multibox_dialog_target(target)):
+            return
         yield from Routines.Yield.wait(100)
         yield from Routines.Yield.Player.InteractAgent(target)
         # Deprecated legacy transport name; the payload now represents the
@@ -1182,8 +1364,10 @@ def TakeDialogWithTarget(index: int, message: SharedMessageStruct):
 
         ConsoleLog(MODULE_NAME, "TakeDialogWithTarget message processed and finished.", Console.MessageType.Info, False)
     finally:
-        RestoreHeroAISnapshot(message.ReceiverEmail)
-        GLOBAL_CACHE.ShMem.MarkMessageAsFinished(message.ReceiverEmail, index)
+        try:
+            RestoreHeroAISnapshot(message.ReceiverEmail)
+        finally:
+            GLOBAL_CACHE.ShMem.MarkMessageAsFinished(message.ReceiverEmail, index)
 # endregion
 
 # region SendDialogToTarget
@@ -1203,12 +1387,15 @@ def SendDialogToTarget(index: int, message: SharedMessageStruct):
 
     dialog = int(message.Params[1])
 
-    SnapshotHeroAIOptions(message.ReceiverEmail)
+    if not SnapshotHeroAIOptions(message.ReceiverEmail):
+        ConsoleLog(MODULE_NAME, "Cannot capture HeroAI options; skipping NPC command.", Console.MessageType.Warning, True)
+        GLOBAL_CACHE.ShMem.MarkMessageAsFinished(message.ReceiverEmail, index)
+        return
     try:
         DisableHeroAIOptions(message.ReceiverEmail)
         yield from Routines.Yield.wait(100)
-        x, y = Agent.GetXY(target)
-        yield from Routines.Yield.Movement.FollowPath([(x, y)])
+        if not (yield from _approach_multibox_dialog_target(target)):
+            return
         yield from Routines.Yield.wait(100)
         yield from Routines.Yield.Player.InteractAgent(target)
         yield from Routines.Yield.wait(500)
@@ -1217,8 +1404,10 @@ def SendDialogToTarget(index: int, message: SharedMessageStruct):
 
         ConsoleLog(MODULE_NAME, "SendDialogToTarget message processed and finished.", Console.MessageType.Info, False)
     finally:
-        RestoreHeroAISnapshot(message.ReceiverEmail)
-        GLOBAL_CACHE.ShMem.MarkMessageAsFinished(message.ReceiverEmail, index)
+        try:
+            RestoreHeroAISnapshot(message.ReceiverEmail)
+        finally:
+            GLOBAL_CACHE.ShMem.MarkMessageAsFinished(message.ReceiverEmail, index)
 # endregion
 
 # region SendDialog
@@ -1232,15 +1421,20 @@ def SendDialog(index: int, message: SharedMessageStruct):
 
     # Deprecated legacy command name retained for compatibility; this now
     # routes through the automatic dialog routine using a 0-based index.
-    SnapshotHeroAIOptions(message.ReceiverEmail)
+    if not SnapshotHeroAIOptions(message.ReceiverEmail):
+        ConsoleLog(MODULE_NAME, "Cannot capture HeroAI options; skipping NPC command.", Console.MessageType.Warning, True)
+        GLOBAL_CACHE.ShMem.MarkMessageAsFinished(message.ReceiverEmail, index)
+        return
     try:
         DisableHeroAIOptions(message.ReceiverEmail)
         yield from Routines.Yield.wait(100)
         yield from Routines.Yield.Player.SendAutomaticDialog(int(message.Params[0]))
         ConsoleLog(MODULE_NAME, "SendDialog message processed and finished.", Console.MessageType.Info, False)
     finally:
-        RestoreHeroAISnapshot(message.ReceiverEmail)
-        GLOBAL_CACHE.ShMem.MarkMessageAsFinished(message.ReceiverEmail, index)
+        try:
+            RestoreHeroAISnapshot(message.ReceiverEmail)
+        finally:
+            GLOBAL_CACHE.ShMem.MarkMessageAsFinished(message.ReceiverEmail, index)
 # endregion
 
 # region GetBlessing
@@ -1283,12 +1477,15 @@ def GetBlessing(index: int, message: SharedMessageStruct):
             GLOBAL_CACHE.ShMem.MarkMessageAsFinished(message.ReceiverEmail, index)
             return
 
-    SnapshotHeroAIOptions(message.ReceiverEmail)
+    if not SnapshotHeroAIOptions(message.ReceiverEmail):
+        ConsoleLog(MODULE_NAME, "Cannot capture HeroAI options; skipping NPC command.", Console.MessageType.Warning, True)
+        GLOBAL_CACHE.ShMem.MarkMessageAsFinished(message.ReceiverEmail, index)
+        return
     try:
         DisableHeroAIOptions(message.ReceiverEmail)
         yield from Routines.Yield.wait(100)
-        x, y = Agent.GetXY(target)
-        yield from Routines.Yield.Movement.FollowPath([(x, y)])
+        if not (yield from _approach_multibox_dialog_target(target)):
+            return
         yield from Routines.Yield.wait(100)
         yield from Routines.Yield.Player.InteractAgent(target)
         yield from Routines.Yield.wait(250)
@@ -1301,8 +1498,10 @@ def GetBlessing(index: int, message: SharedMessageStruct):
 
         ConsoleLog(MODULE_NAME, "GetBlessing message processed and finished.", Console.MessageType.Info, False)
     finally:
-        RestoreHeroAISnapshot(message.ReceiverEmail)
-        GLOBAL_CACHE.ShMem.MarkMessageAsFinished(message.ReceiverEmail, index)
+        try:
+            RestoreHeroAISnapshot(message.ReceiverEmail)
+        finally:
+            GLOBAL_CACHE.ShMem.MarkMessageAsFinished(message.ReceiverEmail, index)
 
 
 # endregion
