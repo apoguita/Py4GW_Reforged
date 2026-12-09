@@ -56,7 +56,7 @@ PLAYER_BUILDS_BY_PRIMARY = {
     'Necromancer': 'OAFUYCqWVyS4k9F8E7gUizB5iwF',
     'Mesmer': 'OQFUAixS1qS4k9F8E7gUioA5iwF',
     'Elementalist': 'OgFUwi1S1qS4k9F8E7gUitT5iwF',
-    'Assassin': 'OwFkQpV63OG0dZfBPxOYDkLTuIcB',
+    'Assassin': 'OwFkQdV6XOqEOZfBPxOIloLTuYAA',
     'Ritualist': 'OAGkQGhLlWpEOZfBPxOIlo0UuIcB',
     'Paragon': 'OQGjgOUcFT4k9F8E7gUiBA5iwF',
     'Dervish': 'OgGlwWrJlWpqFhT2XwTsDSJSglL29B',
@@ -1937,43 +1937,6 @@ def PrepareInKaineng() -> BehaviorTree:
         ],
     )
 
-
-def _move_to_mission_npc_smooth() -> BehaviorTree:
-    """
-    Kaineng-only movement to the A Chance Encounter NPC.
-
-    The generic Apo wrapper currently fixes stall_threshold_ms at 500ms.
-    Here we call the native movement primitive directly so a short period
-    without measurable progress does not cause repeated jitter/nudge commands.
-    """
-    return BT.Sequence(
-        name='Smooth Kaineng Mission NPC Approach',
-        children=[
-            RoutinesBT.Movement.Move(
-                x=2240.0,
-                y=-1264.0,
-                tolerance=150.0,
-                timeout_ms=45_000,
-                stall_threshold_ms=2_000,
-                pause_on_combat=False,
-                avoid_obstacles=False,
-                ignore_destination_obstacles=True,
-                ignore_destination_npcs=True,
-                ignore_destination_gadgets=True,
-                log=True,
-            ),
-            BT.Wait(125),
-            BT.TargetNearestAndSendDialog(
-                pos=(2240.0, -1264.0),
-                dialog_id=MISSION_DIALOG,
-                target_distance=Range.Nearby.value,
-                log=True,
-                multi_account=False,
-            ),
-        ],
-    )
-
-
 def EnterAChanceEncounter() -> BehaviorTree:
     def _approach_if_needed(_node: BehaviorTree.Node) -> BehaviorTree:
         x, y = Player.GetXY()
@@ -2000,7 +1963,13 @@ def EnterAChanceEncounter() -> BehaviorTree:
             PrepareHeroSkillbarsForQuest(),
             _mark_run_statistics_start_node(),
             BT.Subtree('Optional Kaineng Approach', _approach_if_needed),
-            _move_to_mission_npc_smooth(),
+            BT.MoveAndDialog(
+                            pos=(2240.0, -1264.0),
+                            dialog_id=MISSION_DIALOG,
+                            target_distance=Range.Nearby.value,
+                            log=True,
+                            multi_account=False,
+                        ),
             BT.WaitForMapLoad(A_CHANCE_ENCOUNTER, timeout_ms=45_000),
         ],
     )
@@ -2831,6 +2800,7 @@ def SpikeMinistryOfPurity() -> BehaviorTree:
             _player_skill_node(2, name='Player: Hundred Blades'),
             BT.Wait(250),
             _player_skill_node(4,target=lambda: _nearest_enemy(Player.GetXY(), 200.0),name='Player: Whirlwind Attack',),
+            BT.UnflagAllHeroes(),
             BT.Wait(3_000),
         ],
     )
@@ -2955,6 +2925,7 @@ def LootAndReturn() -> BehaviorTree:
 
             BT.Travel(
                 target_map_id=KAINENG_CENTER,
+                random_travel=True,
                 log=True,
             ),
             BT.WaitForMapLoad(KAINENG_CENTER, timeout_ms=45_000),
