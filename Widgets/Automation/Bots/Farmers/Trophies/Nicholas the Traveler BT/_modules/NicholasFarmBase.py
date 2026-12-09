@@ -838,6 +838,8 @@ def _enter_challenge_and_wait_for_explorable(
 def _range_for_farm(farm: FarmDefinition) -> float:
     if farm.clear_radius == "Spirit":
         return Range.Spirit.value
+    if farm.clear_radius == "Spellcast":
+        return Range.Spellcast.value
     return Range.Earshot.value
 
 
