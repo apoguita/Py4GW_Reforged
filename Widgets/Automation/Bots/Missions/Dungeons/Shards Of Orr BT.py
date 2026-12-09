@@ -3360,10 +3360,12 @@ def _shards_known_traps(*, active_only: bool = False) -> list[dict]:
                     "x": float(tx),
                     "y": float(ty),
                 })
-            except Exception:
+            except Exception as exc:
+                _shards_flame_warning("scan-agent", f"[TrapAvoid] Gadget scan failed: {exc}")
                 continue
         return result
-    except Exception:
+    except Exception as exc:
+        _shards_flame_warning("scan", f"[TrapAvoid] Trap scan failed: {exc}")
         return []
 
 
@@ -3640,9 +3642,9 @@ class _ShardsTrapAvoidNode(BehaviorTree.Node):
     def _stop_local_player() -> None:
         try:
             px, py = Player.GetXY()
-            Player.Move(float(px), float(py), avoid_obstacles=False)
-        except Exception:
-            pass
+            Player.Move(float(px), float(py))
+        except Exception as exc:
+            _shards_flame_warning("local-stop", f"[TrapAvoid] Could not stop local movement: {exc}")
 
     def _route_target(self) -> tuple[float, float] | None:
         """Prefer the wrapped Move's live waypoint when it is available."""
@@ -3886,9 +3888,9 @@ class _ShardsCombatTrapAvoidNode(BehaviorTree.Node):
     def _stop_local_player() -> None:
         try:
             px, py = Player.GetXY()
-            Player.Move(float(px), float(py), avoid_obstacles=False)
-        except Exception:
-            pass
+            Player.Move(float(px), float(py))
+        except Exception as exc:
+            _shards_flame_warning("local-stop", f"[TrapAvoid] Could not stop local movement: {exc}")
 
     @staticmethod
     def _current_target_xy() -> tuple[float, float] | None:
@@ -6454,8 +6456,190 @@ def tooltip():
     PyImGui.end_tooltip()
 
 
+# region | Shards-local follower flame protection
+# Followers run only this guard, never a second dungeon planner. The leader
+# enables the existing Shards widget on party accounts through Messaging.
+_SHARDS_FLAME_OWNER = 'Shards of Orr BT: flame hold'
+_SHARDS_FLAME_RADIUS = 1400.0
+_shards_flame_warning_times: dict[str, float] = {}
+_shards_guard_enabled_for: set[tuple[int, str]] = set()
+_shards_next_enable_check_s = 0.0
+
+
+def _shards_flame_warning(key: str, message: str) -> None:
+    now = time.monotonic()
+    if now - _shards_flame_warning_times.get(key, -100.0) >= 5.0:
+        _shards_flame_warning_times[key] = now
+        PySystem.Console.Log(MODULE_NAME, message, PySystem.Console.MessageType.Warning)
+
+
+def _shards_messaging_pause_api():
+    """Use the ACTIVE Messaging widget's snapshot owner, not a second import."""
+    from Py4GWCoreLib.py4gwcorelib_src.WidgetManager import get_widget_handler
+    widget = get_widget_handler().get_widget_info('System/Messaging.py')
+    if widget is None:
+        widget = get_widget_handler().get_widget_info('Messaging')
+    module = widget.module if widget is not None else None
+    if module is None or not callable(getattr(module, 'AcquireHeroAIPause', None)) or not callable(getattr(module, 'ReleaseHeroAIPause', None)):
+        return None
+    return module
+
+
+class _ShardsFollowerFlameHold:
+    """Per-client GID 8143 latch; no shared HeroAI runtime hook."""
+
+    def __init__(self) -> None:
+        self._agent_id = 0
+        self._next_scan_s = 0.0
+        self._next_stop_s = 0.0
+        self._missing_since_s: float | None = None
+        self._lease_requested = False
+
+    def release(self) -> None:
+        if self._lease_requested:
+            try:
+                module = _shards_messaging_pause_api()
+                if module is not None:
+                    module.ReleaseHeroAIPause(_SHARDS_FLAME_OWNER)
+                else:
+                    _shards_flame_warning('release', '[FlameHold] Messaging unavailable; pause lease will expire automatically.')
+            except Exception as exc:
+                _shards_flame_warning('release', f'[FlameHold] Release failed; lease will expire: {exc}')
+        if self._agent_id:
+            PySystem.Console.Log(MODULE_NAME, '[FlameHold] Local follower hold released.', PySystem.Console.MessageType.Info)
+        self._agent_id = 0
+        self._lease_requested = False
+        self._missing_since_s = None
+        self._next_scan_s = 0.0
+        self._next_stop_s = 0.0
+
+    def tick(self) -> None:
+        now = time.monotonic()
+        if now < self._next_scan_s:
+            return
+        self._next_scan_s = now + 0.15
+        try:
+            if (not Map.IsMapReady() or Map.IsMapLoading()
+                    or int(Map.GetMapID() or 0) != SOO_LEVEL_3
+                    or not Party.IsPartyLoaded() or Party.IsPartyLeader()):
+                self.release()
+                return
+            player_id = int(Player.GetAgentID() or 0)
+            if player_id <= 0 or Agent.IsDead(player_id):
+                self.release()
+                return
+            px, py = Player.GetXY()
+            current = (float(px), float(py))
+            if self._agent_id:
+                agent = Agent.GetAgentByID(self._agent_id)
+                if agent is None:
+                    # Brief gaps in agent data do not prematurely release the latch.
+                    if self._missing_since_s is None:
+                        self._missing_since_s = now
+                    elif now - self._missing_since_s >= 5.0:
+                        _shards_flame_warning('missing', '[FlameHold] Trap data unavailable for 5s; releasing the hold.')
+                        self.release()
+                        return
+                else:
+                    self._missing_since_s = None
+                    if not (int(getattr(agent, 'name_properties', 0) or 0) & SHARDS_TRAP_ACTIVE_BIT):
+                        self.release()
+                        return
+            else:
+                nearest = min(
+                    (trap for trap in _shards_known_traps(active_only=True)
+                     if int(trap['gadget_id']) == 8143),
+                    key=lambda trap: math.dist(current, (float(trap['x']), float(trap['y']))),
+                    default=None,
+                )
+                if nearest is None:
+                    return
+                distance = math.dist(current, (float(nearest['x']), float(nearest['y'])))
+                if distance > _SHARDS_FLAME_RADIUS:
+                    return
+                self._agent_id = int(nearest['agent_id'])
+                PySystem.Console.Log(MODULE_NAME, f'[FlameHold] GID 8143 ON at {distance:.0f}u; requesting local pause.', PySystem.Console.MessageType.Info)
+
+            module = _shards_messaging_pause_api()
+            if module is None:
+                _shards_flame_warning('api', '[FlameHold] Scoped Messaging pause API is unavailable; follower hold cannot be applied.')
+                return
+            if not module.AcquireHeroAIPause(_SHARDS_FLAME_OWNER, lease_ms=2000):
+                _shards_flame_warning('busy', '[FlameHold] Messaging is busy or local options unavailable; retrying pause.')
+                return
+            if not self._lease_requested:
+                PySystem.Console.Log(MODULE_NAME, '[FlameHold] Local HeroAI paused through Messaging.', PySystem.Console.MessageType.Info)
+            self._lease_requested = True
+            if now >= self._next_stop_s:
+                # Normal Move is raw on main and remains raw by default in #253.
+                Player.Move(current[0], current[1])
+                self._next_stop_s = now + 0.30
+        except Exception as exc:
+            _shards_flame_warning('tick', f'[FlameHold] Local guard failed: {exc}')
+
+
+_shards_follower_flame_hold = _ShardsFollowerFlameHold()
+
+
+def _enable_shards_follower_guards(tree: BottingTree) -> None:
+    global _shards_next_enable_check_s
+    if not tree.IsStarted() or not tree.IsMultiAccountMode():
+        _shards_guard_enabled_for.clear()
+        _shards_next_enable_check_s = 0.0
+        return
+    now = time.monotonic()
+    if now < _shards_next_enable_check_s:
+        return
+    _shards_next_enable_check_s = now + 2.0
+    try:
+        if not Map.IsMapReady() or Map.IsMapLoading() or not Party.IsPartyLoaded() or not Party.IsPartyLeader():
+            return
+        map_id = int(Map.GetMapID() or 0)
+        if map_id not in (SOO_LEVEL_1, SOO_LEVEL_2, SOO_LEVEL_3):
+            _shards_guard_enabled_for.clear()
+            return
+        from Py4GWCoreLib.routines_src.behaviourtrees_src.shared import _account_emails_in_local_party
+        sender = str(Player.GetAccountEmail() or '').strip()
+        if not sender:
+            return
+        for email in _account_emails_in_local_party(include_self=False):
+            key = (map_id, email)
+            if key in _shards_guard_enabled_for:
+                continue
+            # WidgetManager resolves the script's exact plain filename (no .py).
+            index = GLOBAL_CACHE.ShMem.SendMessage(sender, email, SharedCommandType.EnableWidget,
+                (0.0, 0.0, 0.0, 0.0), ('Shards Of Orr BT', '', '', ''))
+            if index >= 0:
+                _shards_guard_enabled_for.add(key)
+            else:
+                _shards_flame_warning('enable:' + email, '[FlameHold] Could not queue follower widget activation; retrying.')
+    except Exception as exc:
+        _shards_flame_warning('enable', f'[FlameHold] Follower widget activation failed: {exc}')
+
+
+def on_disable() -> None:
+    # Normal stop/disable restores the snapshot; a crashed or unloaded guard
+    # also stops renewing its bounded Messaging lease.
+    _shards_follower_flame_hold.release()
+    _shards_guard_enabled_for.clear()
+
+
+# endregion
+
+
 def main() -> None:
     global initialized
+
+    # A follower must never initialize or tick a second dungeon planner.
+    # Only the leader runs the full bot; enabled follower widgets are passive.
+    if botting_tree is None or not botting_tree.IsStarted():
+        if not Map.IsMapReady() or Map.IsMapLoading() or not Party.IsPartyLoaded():
+            _shards_follower_flame_hold.release()
+            return
+        if not Party.IsPartyLeader():
+            _shards_follower_flame_hold.tick()
+            return
+    _shards_follower_flame_hold.release()
 
     if not initialized:
         _load_settings()
@@ -6463,6 +6647,7 @@ def main() -> None:
         initialized = True
 
     tree = ensure_botting_tree()
+    _enable_shards_follower_guards(tree)
     _sync_consumable_upkeeps()
     tree.tick()
     _tick_direct_pcon_upkeep()
