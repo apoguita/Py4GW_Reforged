@@ -23,6 +23,7 @@ from Py4GWCoreLib.GlobalCache.WhiteboardLocks import read_resurrection_scroll_st
 from Py4GWCoreLib.ImGui_src.IconsFontAwesome5 import IconsFontAwesome5
 from Py4GWCoreLib.py4gwcorelib_src.Console import Console
 from Py4GWCoreLib.py4gwcorelib_src.Console import ConsoleLog
+from Py4GWCoreLib.routines_src.behaviourtrees_src.botting_multibox import account_map_tuple
 
 MODULE_NAME = "HeroAI Resurrection Scroll"
 
@@ -104,12 +105,9 @@ def _get_same_party_accounts() -> list[AccountStruct]:
     if local_map[0] <= 0 or (party_id <= 0 and not party_login_numbers):
         return [self_account] if self_account is not None else []
 
-    try:
-        active_accounts = GLOBAL_CACHE.ShMem.GetAllAccountData(
-            sort_results=False, include_isolated=True,
-        )
-    except TypeError:
-        active_accounts = GLOBAL_CACHE.ShMem.GetAllAccountData(sort_results=False)
+    active_accounts = GLOBAL_CACHE.ShMem.GetAllAccountData(
+        sort_results=False, include_isolated=True,
+    )
 
     accounts: list[AccountStruct] = []
     seen: set[str] = set()
@@ -124,14 +122,7 @@ def _get_same_party_accounts() -> list[AccountStruct]:
         account_login = int(getattr(data, "LoginNumber", 0) or 0)
         if party_login_numbers and account_login not in party_login_numbers and email != self_email:
             continue
-        amap = getattr(data, "Map", None)
-        account_map = (
-            int(getattr(amap, "MapID", 0) or 0),
-            int(getattr(amap, "Region", 0) or 0),
-            int(getattr(amap, "District", 0) or 0),
-            int(getattr(amap, "Language", 0) or 0),
-        )
-        if account_map != local_map:
+        if account_map_tuple(account) != local_map:
             continue
         accounts.append(account)
         seen.add(email)
