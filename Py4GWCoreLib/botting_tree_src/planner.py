@@ -1,6 +1,6 @@
 from collections.abc import Sequence as RuntimeSequence
 from typing import TYPE_CHECKING, Callable, Sequence, cast
-
+import PySystem
 from ..py4gwcorelib_src.BehaviorTree import BehaviorTree
 
 
@@ -245,10 +245,13 @@ class BottingTreePlannerMixin:
                 float(x),
                 float(y),
             )
-        except Exception:
-            # Recovery metadata must never make a successful planner step fail.
+        except Exception as exc:
+            PySystem.Console.Log(
+                "PartyWipeRecovery",
+                f"Failed to record recovery anchor for '{step_name}': {exc}",
+                PySystem.Console.MessageType.Warning,
+            )
             return
-
     def ConfigureShrineRecoveryCheckpoints(
         self,
         checkpoints: dict[str, str] | None = None,
@@ -268,6 +271,9 @@ class BottingTreePlannerMixin:
             target = str(target_step or "").strip()
             if trigger and target:
                 normalized[trigger] = target
+        if normalized == self._planner_shrine_recovery_checkpoints:
+            return
+
         self._planner_shrine_recovery_checkpoints = normalized
         self._active_planner_shrine_recovery_checkpoint = None
 
@@ -288,7 +294,12 @@ class BottingTreePlannerMixin:
             if not Map.IsMapReady() or not Map.IsExplorable():
                 return
             map_id = int(Map.GetMapID() or 0)
-        except Exception:
+        except Exception as exc:
+            PySystem.Console.Log(
+                "PartyWipeRecovery",
+                f"Failed to activate checkpoint for '{step_name}': {exc}",
+                PySystem.Console.MessageType.Warning,
+            )
             return
 
         self._active_planner_shrine_recovery_checkpoint = (
@@ -359,7 +370,12 @@ class BottingTreePlannerMixin:
 
         try:
             px, py = float(position[0]), float(position[1])
-        except Exception:
+        except Exception as exc:
+            PySystem.Console.Log(
+                "PartyWipeRecovery",
+                f"Invalid shrine recovery position: {exc}",
+                PySystem.Console.MessageType.Warning,
+            )
             return None
 
         best: tuple[str, float] | None = None
@@ -376,7 +392,12 @@ class BottingTreePlannerMixin:
                 if int(anchor_map_id) != int(map_id):
                     continue
                 distance = ((float(ax) - px) ** 2 + (float(ay) - py) ** 2) ** 0.5
-            except Exception:
+            except Exception as exc:
+                PySystem.Console.Log(
+                    "PartyWipeRecovery",
+                    f"Invalid recovery anchor '{completed_name}': {exc}",
+                    PySystem.Console.MessageType.Warning,
+                )
                 continue
 
             restart_index = completed_index + 1
@@ -449,8 +470,9 @@ class BottingTreePlannerMixin:
                 step_name: str = step_name,
             ) -> BehaviorTree.NodeState:
                 node.blackboard["last_completed_planner_step_name"] = step_name
-                self._record_named_planner_recovery_anchor(step_name)
-                self._activate_shrine_recovery_checkpoint_for_completed_step(step_name)
+                if self._nearest_shrine_recovery_enabled:
+                    self._record_named_planner_recovery_anchor(step_name)
+                    self._activate_shrine_recovery_checkpoint_for_completed_step(step_name)
                 return BehaviorTree.NodeState.SUCCESS
 
             return BehaviorTree.ActionNode(
