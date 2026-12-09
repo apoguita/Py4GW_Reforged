@@ -1219,7 +1219,7 @@ def Move(
         pause_on_combat=pause_on_combat,
     )
 
-def MoveDirect(pos: PointOrPath, pause_on_combat: bool | None = None, flag_heroes_to_waypoint: bool = False, log: bool = False) -> BehaviorTree:
+def MoveDirect(pos: PointOrPath, pause_on_combat: bool | None = None, flag_heroes_to_waypoint: bool = False, log: bool = False, *, strict_path: bool = False) -> BehaviorTree:
     return _movement_with_runtime_pause(
         "MoveDirect",
         lambda resolved_pause: RoutinesBT.Movement.MoveDirect(
@@ -1227,6 +1227,7 @@ def MoveDirect(pos: PointOrPath, pause_on_combat: bool | None = None, flag_heroe
             pause_on_combat=resolved_pause,
             flag_heroes_to_waypoint=flag_heroes_to_waypoint,
             log=log,
+            strict_path=strict_path,
         ),
         pause_on_combat=pause_on_combat,
     )

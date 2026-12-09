@@ -195,6 +195,8 @@ class BTMovement:
         ignore_destination_gadgets: bool = True,
         combat_release_delay_ms: int = 0,
         pause_on_nearby_enemy_range: float = 0.0,
+        allow_strafe_recovery: bool = True,
+        allow_waypoint_jitter: bool = True,
     ) -> BehaviorTree:
         """
         Build a tree that moves the player to target coordinates using autopathing, proactive local avoidance, and runtime recovery logic.
@@ -515,7 +517,7 @@ class BTMovement:
             move_x: float = target_x
             move_y: float = target_y
             last_move_point: Point2D | None = state["last_move_point"]
-            if last_move_point is not None:
+            if allow_waypoint_jitter and last_move_point is not None:
                 last_x, last_y = last_move_point
                 if abs(move_x - last_x) <= 10 and abs(move_y - last_y) <= 10:
                     move_x += random.uniform(-10.0, 10.0)
@@ -1228,7 +1230,7 @@ class BTMovement:
                 _set_blackboard(node, "running", "avoiding_obstacle")
                 return BehaviorTree.NodeState.RUNNING
 
-            if pause_on_combat and _tick_strafe(now):
+            if pause_on_combat and allow_strafe_recovery and _tick_strafe(now):
                 _set_blackboard(node, "running", f"strafing_{state['strafe_side']}")
                 return BehaviorTree.NodeState.RUNNING
 
@@ -1256,7 +1258,7 @@ class BTMovement:
                         message_type=Console.MessageType.Warning,
                         log=log,
                     )
-                if pause_on_combat and state["stall_retry_count"] >= 4:
+                if pause_on_combat and allow_strafe_recovery and state["stall_retry_count"] >= 4:
                     if state["strafe_phase"] == 0:
                         chosen_side = random.choice(("left", "right"))
                         state["strafe_phase"] = 1
@@ -1509,6 +1511,8 @@ class BTMovement:
         pause_flag_key: str = "PAUSE_MOVEMENT",
         flag_heroes_to_waypoint: bool = False,
         log: bool = False,
+        *,
+        strict_path: bool = False,
     ) -> BehaviorTree:
         """
         Build a tree that follows caller-supplied waypoints using the same movement runtime as `Move`.
@@ -1519,7 +1523,7 @@ class BTMovement:
             Display: Move Direct
             Purpose: Follow a supplied waypoint list using the same movement runtime as `Move`.
             UserDescription: Use this when you already have a path and want the BT mover to follow it directly.
-            Notes: Fails immediately on an empty waypoint list and otherwise forwards to `Move` with `path_points_override`.
+            Notes: Fails on an empty path. Opt-in strict_path disables local avoidance, strafe recovery and waypoint jitter; ordinary callers retain all defaults.
         """
         if not path_points:
             return BehaviorTree(
@@ -1539,6 +1543,9 @@ class BTMovement:
             pause_flag_key=pause_flag_key,
             flag_heroes_to_waypoint=flag_heroes_to_waypoint,
             log=log,
+            avoid_obstacles=not strict_path,
+            allow_strafe_recovery=not strict_path,
+            allow_waypoint_jitter=not strict_path,
             path_points_override=[
                 (float(path_point.x), float(path_point.y))
                 for path_point in path_points
