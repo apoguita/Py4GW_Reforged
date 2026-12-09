@@ -15,6 +15,8 @@ class _BottingTreeTicksHost(Protocol):
     started: bool
     paused: bool
     pause_on_combat: bool
+    pause_planner_on_combat: bool
+    pause_planner_on_looting: bool
     headless_heroai: Any
     planner_tree: BehaviorTree | None
     _last_heroai_state: str | None
@@ -193,6 +195,34 @@ class BottingTreeTicksMixin:
             bb['PLANNER_STATUS'] = 'PAUSED: Party wipe recovery'
             bb['PLANNER_OWNER'] = PlannerStatus.OWNER_PLANNER.value
             return BehaviorTree.NodeState.RUNNING
+
+        # Existing callers keep ticking exactly as before unless they opt in.
+        suspend_for_combat = (
+            self.pause_planner_on_combat
+            and self.pause_on_combat
+            and bool(bb.get('COMBAT_ACTIVE', False))
+        )
+        suspend_for_looting = (
+            self.pause_planner_on_looting
+            and bool(bb.get('LOOTING_ACTIVE', False))
+        )
+        if suspend_for_combat or suspend_for_looting:
+            gate_state = 'paused_on_combat' if suspend_for_combat else 'paused_on_looting'
+            self._last_planner_gate_state = gate_state
+            bb['PLANNER_STATUS'] = (
+                PlannerStatus.PAUSED_ON_COMBAT.value
+                if suspend_for_combat
+                else PlannerStatus.PAUSED_ON_LOOTING.value
+            )
+            bb['PLANNER_OWNER'] = PlannerStatus.OWNER_HEROAI.value
+            # Publish one epoch per suspension, not one increment per frame.
+            # Consumers may use this to recognize an interrupted tick stream.
+            if not bb.get('planner_policy_suspended', False):
+                bb['MOVE_WATCHDOG_PAUSE_EPOCH'] = int(bb.get('MOVE_WATCHDOG_PAUSE_EPOCH', 0) or 0) + 1
+            bb['planner_policy_suspended'] = True
+            return BehaviorTree.NodeState.RUNNING
+
+        bb.pop('planner_policy_suspended', None)
 
         if bb.get('COMBAT_ACTIVE', False) and self.pause_on_combat:
             if self._last_planner_gate_state != 'paused_on_combat':
