@@ -70,6 +70,7 @@ from ..Checks import Checks
 from ...UIManager import UIManager
 from ...enums_src.UI_enums import ControlAction
 from .local_avoidance import CircularObstacle
+from .avoidance_runtime import advance_avoidance_navmesh, collect_avoidance_obstacles
 from .local_avoidance import choose_avoidance_target
 from .local_avoidance import find_first_blocker
 
@@ -611,47 +612,24 @@ class BTMovement:
             if not avoid_obstacles or state["avoidance_navmesh_checked"]:
                 return False
 
-            from ...Pathing import AutoPathing
-
-            auto_pathing = AutoPathing()
-            if auto_pathing.get_navmesh() is not None:
-                state["avoidance_navmesh_checked"] = True
-                return False
-
-            if state["avoidance_navmesh_gen"] is None:
-                state["avoidance_navmesh_gen"] = auto_pathing.load_pathing_maps()
-
-            try:
-                next(state["avoidance_navmesh_gen"])
+            _, generator, loading = advance_avoidance_navmesh(state["avoidance_navmesh_gen"])
+            state["avoidance_navmesh_gen"] = generator
+            if loading:
                 _set_blackboard(node, "running", "loading_avoidance_navmesh")
                 return True
-            except StopIteration:
-                state["avoidance_navmesh_gen"] = None
-                state["avoidance_navmesh_checked"] = True
-                return False
-
-        def _agent_collision_radius(agent_id: int, fallback: float = 48.0) -> float:
-            width, _ = Agent.GetModelScale1(agent_id)
-            width = abs(float(width or 0.0))
-            if not math.isfinite(width) or width <= 1.0 or width >= 500.0:
-                return float(fallback)
-            return max(32.0, min(160.0, width * 0.5))
+            state["avoidance_navmesh_checked"] = True
+            return False
 
         def _collect_avoidance_obstacles(
             node: BehaviorTree.Node,
             current_pos: Point2D,
         ) -> list[CircularObstacle]:
-            """Collect nearby living and gadget collision candidates on the player's plane."""
             from ...AgentArray import AgentArray
-            from ..Party import Party as PartyRoutines
 
             player_id = int(Player.GetAgentID() or 0)
-            player_agent = Agent.GetAgentByID(player_id)
-            if player_id <= 0 or player_agent is None:
+            if player_id <= 0 or Agent.GetAgentByID(player_id) is None:
                 return []
 
-            player_zplane = int(player_agent.pos.zplane)
-            player_radius = _agent_collision_radius(player_id)
             destination_interaction_ids: set[int] = {
                 int(agent_id or 0)
                 for agent_id in AgentArray.GetNPCMinipetArray()
@@ -679,71 +657,11 @@ class BTMovement:
                 float(avoidance_lookahead),
                 float(avoidance_steering_distance),
             ) + 200.0
-            scan_distance_sq = scan_distance * scan_distance
-            safety_gap = max(0.0, float(avoidance_clearance))
-            pass_through_allegiances = {
-                int(Allegiance.Ally.value),
-                int(Allegiance.SpiritPet.value),
-                int(Allegiance.Minion.value),
-            }
 
-            obstacles: list[CircularObstacle] = []
-            for raw_agent_id in AgentArray.GetAgentArray():
-                agent_id = int(raw_agent_id or 0)
-                if agent_id <= 0 or agent_id == player_id:
-                    continue
-
-                agent = Agent.GetAgentByID(agent_id)
-                if agent is None:
-                    continue
-                if int(agent.pos.zplane) != player_zplane:
-                    continue
-
-                obstacle_radius: float | None = None
-                if agent.is_living_type:
-                    living = agent.GetAsAgentLiving()
-                    if living is None or bool(living.is_dead) or not bool(living.is_alive):
-                        continue
-
-                    living_allegiance = int(living.allegiance or 0)
-
-                    # Party members, allied summons, spirits, pets and minions
-                    # are traversable in game. Treating them as solid circular
-                    # obstacles can make a narrow corridor appear completely
-                    # blocked even though the player can walk through them.
-                    if PartyRoutines.IsPartyMember(agent_id):
-                        continue
-                    if living_allegiance in pass_through_allegiances:
-                        continue
-
-                    # Retain the legacy friendly-account fallback in case party
-                    # data is temporarily unavailable while an instance loads.
-                    if int(living.login_number or 0) != 0 and int(living.allegiance or 0) != 3:
-                        continue
-                    obstacle_radius = _agent_collision_radius(agent_id)
-                elif avoid_gadgets and agent.is_gadget_type:
-                    # Gadget semantics do not expose a reliable collidable flag.
-                    # Only include objects with a credible runtime model width;
-                    # unknown/zero-sized gadgets are ignored instead of receiving
-                    # the living-agent fallback radius.
-                    gadget_width = abs(float(agent.width1 or 0.0))
-                    if (
-                        not math.isfinite(gadget_width)
-                        or gadget_width <= 1.0
-                        or gadget_width >= 800.0
-                    ):
-                        continue
-                    obstacle_radius = max(16.0, min(220.0, gadget_width * 0.5))
-                else:
-                    continue
-
-                if obstacle_radius is None:
-                    continue
-
-                obstacle_pos = (float(agent.pos.x), float(agent.pos.y))
+            def _ignore_obstacle(agent_id: int, obstacle_pos: Point2D, is_living: bool) -> bool:
                 ignore_this_destination_type = (
                     bool(ignore_destination_npcs)
-                    if agent.is_living_type
+                    if is_living
                     else bool(ignore_destination_gadgets)
                 )
                 if (
@@ -767,24 +685,16 @@ class BTMovement:
                             log=True,
                         )
                         logged_ignored_target_ids.add(agent_id)
-                    continue
-                delta_x = obstacle_pos[0] - current_pos[0]
-                delta_y = obstacle_pos[1] - current_pos[1]
-                if delta_x * delta_x + delta_y * delta_y > scan_distance_sq:
-                    continue
+                    return True
+                return False
 
-                obstacles.append(
-                    CircularObstacle(
-                        agent_id=agent_id,
-                        position=obstacle_pos,
-                        radius=(
-                            player_radius
-                            + obstacle_radius
-                            + safety_gap
-                        ),
-                    )
-                )
-            return obstacles
+            return collect_avoidance_obstacles(
+                current_pos,
+                scan_distance=scan_distance,
+                clearance=avoidance_clearance,
+                avoid_gadgets=avoid_gadgets,
+                ignore_obstacle=_ignore_obstacle,
+            )
 
         def _is_local_segment_walkable(start: Point2D, end: Point2D) -> bool:
             """Keep temporary steering points inside known static geometry."""

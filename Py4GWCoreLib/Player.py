@@ -758,18 +758,20 @@ class Player:
         ActionQueueManager().AddAction("ACTION",_do_action)
 
     @staticmethod
-    def Move(x:float, y:float, zPlane:int=0):
+    def Move(x: float, y: float, zPlane: int = 0, *, avoid_obstacles: bool = False):
+        """Move to the requested coordinates; proactive steering is opt-in.
+
+        BT movement owns its own steering and uses the default raw path.
+        An ordinary Move cancels any outstanding proactive movement intent.
         """
-        Purpose: Move the player to specified X and Y coordinates.
-        Args:
-            x (float): X coordinate.
-            y (float): Y coordinate.
-        Returns: None
-        """
+        from .py4gwcorelib_src.proactive_move import PROACTIVE_MOVE
+        if avoid_obstacles:
+            PROACTIVE_MOVE.request(x, y, zPlane)
+            return
+        PROACTIVE_MOVE.reset()
         from .native_src.methods.PlayerMethods import PlayerMethods
-        ActionQueueManager().AddAction("ACTION",
-        PlayerMethods.Move, x, y, zPlane)
-        
+        ActionQueueManager().AddAction("ACTION", PlayerMethods.Move, x, y, zPlane)
+
     @staticmethod
     def DepositFaction(faction_id):
         """
