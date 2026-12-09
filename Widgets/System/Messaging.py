@@ -719,6 +719,84 @@ def DrawWindow():
 
 # endregion
 # region HeroAI Snapshot
+# A scoped local pause owns the bottom entry of Messaging's existing snapshot
+# stack. A heartbeat lets the normal stale-snapshot healer recover options
+# even if the caller stops ticking or its widget is unloaded unexpectedly.
+_hero_ai_pause_leases: dict[str, tuple[str, float]] = {}
+
+
+def AcquireHeroAIPause(owner: str, *, lease_ms: int = 2000) -> bool:
+    """Suspend this client's HeroAI options while a local caller renews a lease.
+
+    Call on the active Messaging widget, not a separately imported copy.
+    The lease is exclusive. A running suspending message keeps ownership of
+    its own interaction; retry the acquire when that message has finished.
+    """
+    email = str(Player.GetAccountEmail() or '').strip()
+    if not owner or not email:
+        return False
+    existing = _hero_ai_pause_leases.get(email)
+    if existing is not None and existing[0] != owner:
+        return False
+    if GLOBAL_CACHE.ShMem.GetHeroAIOptionsFromEmail(email) is None:
+        return False
+    if _has_active_hero_ai_suspending_message(email):
+        if existing is not None:
+            _hero_ai_pause_leases[email] = (owner, time.monotonic() + max(500, min(5000, lease_ms)) / 1000.0)
+        return False
+    if existing is None:
+        # Do not acquire underneath a snapshot owned by an earlier command.
+        if hero_ai_snapshots.get(email) or not SnapshotHeroAIOptions(email):
+            return False
+    _hero_ai_pause_leases[email] = (owner, time.monotonic() + max(500, min(5000, lease_ms)) / 1000.0)
+    try:
+        if not _hero_ai_options_all_disabled(email):
+            DisableHeroAIOptions(email)
+    except Exception as exc:
+        _hero_ai_pause_leases[email] = (owner, 0.0)
+        ConsoleLog(MODULE_NAME, f'Cannot apply scoped HeroAI pause: {exc}', Console.MessageType.Warning, True)
+        return False
+    return True
+
+
+def ReleaseHeroAIPause(owner: str) -> None:
+    """Release the local caller's lease; Messaging retries deferred restoration."""
+    email = str(Player.GetAccountEmail() or '').strip()
+    existing = _hero_ai_pause_leases.get(email)
+    if existing is not None and existing[0] == owner:
+        _hero_ai_pause_leases[email] = (owner, 0.0)
+        HealStaleHeroAISnapshot(email)
+
+
+def _heal_scoped_hero_ai_pause(account_email: str) -> bool:
+    lease = _hero_ai_pause_leases.get(account_email)
+    if lease is None:
+        return False
+    if _has_active_hero_ai_suspending_message(account_email):
+        return True
+    if GLOBAL_CACHE.ShMem.GetHeroAIOptionsFromEmail(account_email) is None:
+        return True
+    snapshots = hero_ai_snapshots.get(account_email)
+    if not snapshots:
+        ConsoleLog(MODULE_NAME, 'Scoped HeroAI pause lost its snapshot; refusing to enable options blindly.', Console.MessageType.Warning, True)
+        _hero_ai_pause_leases.pop(account_email, None)
+        return True
+    # No suspending message remains. Retain the original scope snapshot only;
+    # any stale nested command snapshots describe the already suspended state.
+    del snapshots[1:]
+    if time.monotonic() < lease[1]:
+        if not _hero_ai_options_all_disabled(account_email):
+            DisableHeroAIOptions(account_email)
+        return True
+    _hero_ai_pause_leases.pop(account_email, None)
+    try:
+        RestoreHeroAISnapshot(account_email)
+    except Exception as exc:
+        _hero_ai_pause_leases[account_email] = lease
+        ConsoleLog(MODULE_NAME, f'Cannot restore scoped HeroAI pause; will retry: {exc}', Console.MessageType.Warning, True)
+    return True
+
+
 def SnapshotHeroAIOptions(account_email: str) -> bool:
     """Capture the current options before a suspending command."""
     global hero_ai_snapshots
@@ -747,7 +825,9 @@ def RestoreHeroAISnapshot(account_email: str):
     if not account_email:
         return
     account_snapshots = hero_ai_snapshots.get(account_email, [])
-    
+    if account_email in _hero_ai_pause_leases and len(account_snapshots) <= 1:
+        return
+
     if not account_snapshots:
         EnableHeroAIOptions(account_email)  # If no snapshot, just enable everything to be safe
         ConsoleLog(MODULE_NAME, "No Hero AI snapshot found, enabling all options as fallback.", Console.MessageType.Warning, True)
@@ -757,9 +837,7 @@ def RestoreHeroAISnapshot(account_email: str):
     if hero_ai_options is None:
         return
     
-    last_state = account_snapshots.pop()
-    if not account_snapshots:
-        hero_ai_snapshots.pop(account_email, None)
+    last_state = account_snapshots[-1]
 
     hero_ai_options.Following = last_state.Following
     hero_ai_options.Avoidance = last_state.Avoidance
@@ -768,6 +846,9 @@ def RestoreHeroAISnapshot(account_email: str):
     hero_ai_options.Combat = last_state.Combat
     for skill_index in range(SHMEM_MAX_NUMBER_OF_SKILLS):
         hero_ai_options.Skills[skill_index] = bool(last_state.Skills[skill_index])
+    account_snapshots.pop()
+    if not account_snapshots:
+        hero_ai_snapshots.pop(account_email, None)
 
 
 _HERO_AI_SUSPENDING_COMMANDS = {
@@ -817,6 +898,8 @@ def _has_active_hero_ai_suspending_message(account_email: str) -> bool:
 def HealStaleHeroAISnapshot(account_email: str) -> None:
     global hero_ai_snapshots
     if not account_email:
+        return
+    if _heal_scoped_hero_ai_pause(account_email):
         return
 
     account_snapshots = hero_ai_snapshots.get(account_email, [])
