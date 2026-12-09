@@ -758,21 +758,20 @@ class Player:
         ActionQueueManager().AddAction("ACTION",_do_action)
 
     @staticmethod
-    def Move(x: float, y: float, zPlane: int = 0, *, avoid_obstacles: bool = True):
-        """Move this game client, proactively avoiding visible collidable agents.
+    def Move(x: float, y: float, zPlane: int = 0, *, avoid_obstacles: bool = False):
+        """Move to the requested coordinates; proactive steering is opt-in.
 
-        Py4GW callers (leader/followers/direct moves) use one predictable
-        steering entry point. The original destination is preserved and
-        restored when a temporary detour is complete. BT.Move's own movement
-        runtime can opt out here to avoid duplicate steering.
+        BT movement owns its own steering and uses the default raw path.
+        An ordinary Move cancels any outstanding proactive movement intent.
         """
         from .py4gwcorelib_src.proactive_move import PROACTIVE_MOVE
         if avoid_obstacles:
             PROACTIVE_MOVE.request(x, y, zPlane)
-        else:
-            PROACTIVE_MOVE.reset()
-            PROACTIVE_MOVE._issue_raw(x, y, zPlane)
-        
+            return
+        PROACTIVE_MOVE.reset()
+        from .native_src.methods.PlayerMethods import PlayerMethods
+        ActionQueueManager().AddAction("ACTION", PlayerMethods.Move, x, y, zPlane)
+
     @staticmethod
     def DepositFaction(faction_id):
         """

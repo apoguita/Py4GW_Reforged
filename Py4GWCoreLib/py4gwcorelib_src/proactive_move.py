@@ -72,11 +72,13 @@ class ProactiveMoveController:
     def _log(message: str) -> None:
         if not SHOW_AVOIDANCE_LOGS:
             return
-        try:
-            from .Console import ConsoleLog, Console
-            ConsoleLog('ProactiveMove', message, Console.MessageType.Info, log=True)
-        except Exception:
-            pass
+        from .Console import ConsoleLog, Console
+        ConsoleLog('ProactiveMove', message, Console.MessageType.Info, log=True)
+
+    @staticmethod
+    def _warn(message: str) -> None:
+        from .Console import ConsoleLog, Console
+        ConsoleLog('ProactiveMove', message, Console.MessageType.Warning, log=True)
 
     def _register(self) -> None:
         if self._callback_registered:
@@ -104,7 +106,6 @@ class ProactiveMoveController:
             self._issue_raw(*dest, zplane)
             return
         try:
-            current = Player.GetXY()
             map_id = int(Map.GetMapID() or 0)
             if not Player.IsPlayerLoaded():
                 self.reset()
@@ -120,83 +121,30 @@ class ProactiveMoveController:
             self.intent = _MoveIntent(dest, zplane, map_id)
             self._register()
             self._update(force=True)
-        except Exception:
-            # Movement must never fail just because the predictive helper did.
+        except Exception as exc:
+            # Preserve the raw movement fallback, but expose the failure.
+            self._warn(f'Steering request failed: {exc}')
             self.reset()
             self._issue_raw(*dest, zplane)
 
     def _navmesh(self, map_id: int):
-        from ..Pathing import AutoPathing
-        pathing = AutoPathing()
-        mesh = pathing.get_navmesh()
-        if mesh is not None:
-            self._navmesh_gen = None
-            return mesh
+        from ..routines_src.behaviourtrees_src.avoidance_runtime import advance_avoidance_navmesh
+
         if self._navmesh_map_id != map_id:
             self._navmesh_gen = None
             self._navmesh_map_id = map_id
-        if self._navmesh_gen is None:
-            self._navmesh_gen = pathing.load_pathing_maps()
-        try:
-            next(self._navmesh_gen)
-        except StopIteration:
-            self._navmesh_gen = None
-        return pathing.get_navmesh()
+        mesh, self._navmesh_gen, _ = advance_avoidance_navmesh(self._navmesh_gen)
+        return mesh
 
     @staticmethod
     def _collect(current: tuple[float, float]) -> list[CircularObstacle]:
-        from ..Agent import Agent
-        from ..AgentArray import AgentArray
-        from ..Player import Player
-        from ..enums_src.GameData_enums import Allegiance
-        from ..routines_src.Party import Party as PartyRoutines
+        from ..routines_src.behaviourtrees_src.avoidance_runtime import collect_avoidance_obstacles
 
-        player_id = int(Player.GetAgentID() or 0)
-        player_agent = Agent.GetAgentByID(player_id)
-        if not player_agent:
-            return []
-        plane = int(player_agent.pos.zplane)
-        width, _ = Agent.GetModelScale1(player_id)
-        width = abs(float(width or 0))
-        own_radius = max(32., min(160., width * 0.5)) if 1 < width < 500 else 48.
-        passable = {
-            int(Allegiance.Ally.value), int(Allegiance.SpiritPet.value),
-            int(Allegiance.Minion.value),
-        }
-        scan_radius_sq = (ProactiveMoveController.LOOKAHEAD + 250.) ** 2
-        result = []
-        for value in AgentArray.GetAgentArray():
-            agent_id = int(value or 0)
-            if not agent_id or agent_id == player_id:
-                continue
-            agent = Agent.GetAgentByID(agent_id)
-            if agent is None or int(agent.pos.zplane) != plane:
-                continue
-            xx, yy = float(agent.pos.x), float(agent.pos.y)
-            if (xx-current[0])**2+(yy-current[1])**2 > scan_radius_sq:
-                continue
-            obstacle_radius = None
-            if agent.is_living_type:
-                living = agent.GetAsAgentLiving()
-                if living is None or living.is_dead or not living.is_alive:
-                    continue
-                if PartyRoutines.IsPartyMember(agent_id):
-                    continue
-                if int(living.allegiance or 0) in passable:
-                    continue
-                if int(living.login_number or 0) and int(living.allegiance or 0) != 3:
-                    continue
-                width, _ = Agent.GetModelScale1(agent_id)
-                width = abs(float(width or 0))
-                obstacle_radius = max(32., min(160., width*0.5)) if 1 < width < 500 else 48.
-            elif agent.is_gadget_type:
-                width = abs(float(agent.width1 or 0.))
-                if math.isfinite(width) and 1 < width < 800:
-                    obstacle_radius = max(16., min(220., width*0.5))
-            if obstacle_radius is not None:
-                result.append(CircularObstacle(agent_id, (xx, yy),
-                                               own_radius+obstacle_radius+ProactiveMoveController.CLEARANCE))
-        return result
+        return collect_avoidance_obstacles(
+            current,
+            scan_distance=ProactiveMoveController.LOOKAHEAD + 250.0,
+            clearance=ProactiveMoveController.CLEARANCE,
+        )
 
     def _update(self, *, force: bool = False) -> None:
         from ..Map import Map
@@ -244,7 +192,8 @@ class ProactiveMoveController:
                     try:
                         return bool(mesh.contains(end[0], end[1], margin=5.)
                             and mesh.has_line_of_sight(start, end, margin=5., step_dist=50.))
-                    except Exception:
+                    except Exception as exc:
+                        self._warn(f'Navmesh clearance check failed: {exc}')
                         return False
                 decision = choose_avoidance_target(
                     current, intent.destination, obstacles,
@@ -291,8 +240,9 @@ class ProactiveMoveController:
             return
         try:
             self._update()
-        except Exception:
-            # Never throw into PyCallback's update loop.
+        except Exception as exc:
+            # Never throw a steering failure into PyCallback's update loop.
+            self._warn(f'Steering update failed: {exc}')
             self.reset()
 
 

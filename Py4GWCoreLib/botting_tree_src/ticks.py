@@ -184,37 +184,26 @@ class BottingTreeTicksMixin:
     def _tick_planner(self: _BottingTreeTicksHost, node: BehaviorTree.Node) -> BehaviorTree.NodeState:
         bb = node.blackboard
 
-        def _mark_planner_paused() -> None:
-            # Reset movement watchdog timestamps after planner interruptions.
-            bb["MOVE_WATCHDOG_PAUSE_EPOCH"] = int(bb.get("MOVE_WATCHDOG_PAUSE_EPOCH", 0) or 0) + 1
-
-
         if not self.started or self.paused:
-            _mark_planner_paused()
             bb['PLANNER_STATUS'] = PlannerStatus.IDLE.value
             bb['PLANNER_OWNER'] = PlannerStatus.OWNER_PLANNER.value
             return BehaviorTree.NodeState.RUNNING
 
         if Routines.Checks.Party.IsPartyWiped() or GLOBAL_CACHE.Party.IsPartyDefeated():
-            _mark_planner_paused()
             bb['PLANNER_STATUS'] = 'PAUSED: Party wipe recovery'
             bb['PLANNER_OWNER'] = PlannerStatus.OWNER_PLANNER.value
             return BehaviorTree.NodeState.RUNNING
 
         if bb.get('COMBAT_ACTIVE', False) and self.pause_on_combat:
-            _mark_planner_paused()
             if self._last_planner_gate_state != 'paused_on_combat':
                 self._last_planner_gate_state = 'paused_on_combat'
             bb['PLANNER_STATUS'] = PlannerStatus.PAUSED_ON_COMBAT.value
             bb['PLANNER_OWNER'] = PlannerStatus.OWNER_HEROAI.value
-            return BehaviorTree.NodeState.RUNNING
         elif bb.get('LOOTING_ACTIVE', False):
-            _mark_planner_paused()
             if self._last_planner_gate_state != 'paused_on_looting':
                 self._last_planner_gate_state = 'paused_on_looting'
             bb['PLANNER_STATUS'] = PlannerStatus.PAUSED_ON_LOOTING.value
             bb['PLANNER_OWNER'] = PlannerStatus.OWNER_HEROAI.value
-            return BehaviorTree.NodeState.RUNNING
 
         if self.planner_tree is None:
             if self._last_planner_gate_state != 'idle_no_planner':
