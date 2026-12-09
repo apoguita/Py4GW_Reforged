@@ -1,5 +1,5 @@
 import time
-from typing import Callable
+from typing import Callable, Sequence, TypedDict
 
 from .. import Py4GW
 from ..GlobalCache import GLOBAL_CACHE
@@ -7,7 +7,230 @@ from ..Routines import Routines
 from ..py4gwcorelib_src.BehaviorTree import BehaviorTree
 import PySystem
 
+class _SummoningStoneServiceState(TypedDict):
+    map_id: int
+    map_entered_ms: float
+    saw_active_summon: bool
+    recovering: bool
+    targets: list[tuple[str, str]]
+    target_index: int
+    next_attempt_ms: float
+
+
 class BottingTreeServicesMixin:
+    @staticmethod
+    def SummoningStonePartyServiceTree(
+        enabled: bool | Callable[[], bool] = True,
+        map_ids: Sequence[int] | None = None,
+        initial_grace_ms: float = 3000.0,
+        attempt_interval_ms: float = 5000.0,
+        retry_cycle_delay_ms: float = 15000.0,
+        log: bool = True,
+    ) -> BehaviorTree:
+        """Keep one summoning-stone ally active for a multibox party.
+
+        The service does not choose an item itself. It asks active accounts in the
+        local party, one at a time, through ``SharedCommandType.UseSummoningStone``.
+        The receiver-side Messaging handler owns inventory priority, Summoning
+        Sickness checks and the final item use. Once an active summon is observed,
+        requests stop; if that summon disappears, a new account-by-account cycle
+        begins.
+        """
+        state: _SummoningStoneServiceState = {
+            "map_id": 0,
+            "map_entered_ms": 0.0,
+            "saw_active_summon": False,
+            "recovering": False,
+            "targets": [],
+            "target_index": 0,
+            "next_attempt_ms": 0.0,
+        }
+        allowed_maps = {int(map_id) for map_id in (map_ids or ()) if int(map_id) > 0}
+
+        def _log(message: str, message_type=PySystem.Console.MessageType.Info) -> None:
+            if not log:
+                return
+            PySystem.Console.Log(
+                "SummoningStonePartyService",
+                message,
+                message_type,
+            )
+
+        def _enabled() -> bool:
+            return bool(enabled() if callable(enabled) else enabled)
+
+        def _reset_for_map(map_id: int) -> None:
+            state["map_id"] = int(map_id)
+            state["map_entered_ms"] = time.monotonic() * 1000.0
+            state["saw_active_summon"] = False
+            state["recovering"] = False
+            state["targets"] = []
+            state["target_index"] = 0
+            state["next_attempt_ms"] = 0.0
+
+        def _reset_disabled() -> None:
+            state["map_id"] = 0
+            state["map_entered_ms"] = 0.0
+            state["saw_active_summon"] = False
+            state["recovering"] = False
+            state["targets"] = []
+            state["target_index"] = 0
+            state["next_attempt_ms"] = 0.0
+
+
+        def _refresh_targets() -> list[tuple[str, str]]:
+            from ..Player import Player
+            from ..routines_src.behaviourtrees_src.shared import (
+                _account_emails_in_local_party,
+                _account_character_name,
+            )
+
+            sender_email = str(Player.GetAccountEmail() or "").strip()
+            if not sender_email:
+                state["targets"] = []
+                return []
+
+            emails = _account_emails_in_local_party(include_self=True)
+
+            # Try the local account first, then other party members.
+            emails.sort(key=lambda email: email != sender_email)
+
+            targets: list[tuple[str, str]] = []
+
+            for email in emails:
+                account = GLOBAL_CACHE.ShMem.GetAccountDataFromEmail(email)
+
+                if email == sender_email:
+                    label = str(Player.GetName() or email)
+                elif account is not None:
+                    label = _account_character_name(account) or email
+                else:
+                    continue
+
+                targets.append((email, label))
+
+            state["targets"] = targets
+            return targets
+
+        def _tick(_node: BehaviorTree.Node) -> BehaviorTree.NodeState:
+            from ..Agent import Agent
+            from ..Item import has_active_party_summon
+            from ..Map import Map
+            from ..Player import Player
+            from ..enums import SharedCommandType
+
+            if not _enabled():
+                if int(state["map_id"] or 0) != 0:
+                    _reset_disabled()
+                return BehaviorTree.NodeState.RUNNING
+
+            if Map.IsMapLoading() or not Map.IsMapReady() or not Map.IsExplorable():
+                return BehaviorTree.NodeState.RUNNING
+            if not GLOBAL_CACHE.Party.IsPartyLoaded():
+                return BehaviorTree.NodeState.RUNNING
+
+            map_id = int(Map.GetMapID() or 0)
+            if allowed_maps and map_id not in allowed_maps:
+                return BehaviorTree.NodeState.RUNNING
+            if map_id != int(state["map_id"] or 0):
+                _reset_for_map(map_id)
+                _log(
+                    f"Map {map_id}: summon watcher active; first check after {max(0.0, float(initial_grace_ms)) / 1000.0:.1f}s."
+                )
+                return BehaviorTree.NodeState.RUNNING
+
+            player_id = int(Player.GetAgentID() or 0)
+            if player_id <= 0 or not Agent.IsValid(player_id) or Agent.IsDead(player_id):
+                return BehaviorTree.NodeState.RUNNING
+            if Routines.Checks.Party.IsPartyWiped():
+                return BehaviorTree.NodeState.RUNNING
+
+            summon_alive = has_active_party_summon()
+
+            if summon_alive:
+                if bool(state["recovering"]):
+                    _log("Summoned ally detected; request cycle stopped.", PySystem.Console.MessageType.Success)
+                elif not bool(state["saw_active_summon"]):
+                    _log("Active summoned ally detected; replacement monitoring enabled.",PySystem.Console.MessageType.Success,)
+                state["saw_active_summon"] = True
+                state["recovering"] = False
+                state["targets"] = []
+                state["target_index"] = 0
+                state["next_attempt_ms"] = 0.0
+                return BehaviorTree.NodeState.RUNNING
+
+            now_ms = time.monotonic() * 1000.0
+            initial_missing = not bool(state["saw_active_summon"])
+            if initial_missing and now_ms - float(state["map_entered_ms"] or 0.0) < max(0.0, float(initial_grace_ms)):
+                return BehaviorTree.NodeState.RUNNING
+
+            if not bool(state["recovering"]):
+                state["recovering"] = True
+                state["target_index"] = 0
+                state["next_attempt_ms"] = now_ms
+                _refresh_targets()
+                _log(
+                    "No summon observed; trying party accounts one by one."
+                    if initial_missing
+                    else "Active summon disappeared; trying a replacement account by account.",
+                    PySystem.Console.MessageType.Warning,
+                )
+
+            if now_ms < float(state["next_attempt_ms"] or 0.0):
+                return BehaviorTree.NodeState.RUNNING
+
+            targets: list[tuple[str, str]] = list(state["targets"] or [])
+            if not targets:
+                targets = _refresh_targets()
+                if not targets:
+                    state["next_attempt_ms"] = now_ms + max(250.0, float(retry_cycle_delay_ms))
+                    return BehaviorTree.NodeState.RUNNING
+
+            target_index = int(state["target_index"] or 0)
+            if target_index >= len(targets):
+                state["target_index"] = 0
+                state["targets"] = _refresh_targets()
+                state["next_attempt_ms"] = now_ms + max(250.0, float(retry_cycle_delay_ms))
+                _log(
+                    f"No summon detected after trying {len(targets)} account(s); retrying in {max(250.0, float(retry_cycle_delay_ms)) / 1000.0:.1f}s.",
+                    PySystem.Console.MessageType.Warning,
+                )
+                return BehaviorTree.NodeState.RUNNING
+
+            sender_email = str(Player.GetAccountEmail() or "").strip()
+            if not sender_email:
+                state["next_attempt_ms"] = now_ms + max(250.0, float(attempt_interval_ms))
+                return BehaviorTree.NodeState.RUNNING
+
+            receiver_email, label = targets[target_index]
+            state["target_index"] = target_index + 1
+            state["next_attempt_ms"] = now_ms + max(250.0, float(attempt_interval_ms))
+            try:
+                GLOBAL_CACHE.ShMem.SendMessage(
+                    sender_email,
+                    receiver_email,
+                    SharedCommandType.UseSummoningStone,
+                    (0.0, 0.0, 0.0, 0.0),
+                )
+                _log(
+                    f"Asking {label} to try a summoning stone ({target_index + 1}/{len(targets)})."
+                )
+            except Exception as exc:
+                _log(
+                    f"Summoning-stone request failed for {label}: {exc}",
+                    PySystem.Console.MessageType.Warning,
+                )
+
+            return BehaviorTree.NodeState.RUNNING
+
+        return BehaviorTree(
+            BehaviorTree.ActionNode(
+                name="SummoningStonePartyService",
+                action_fn=_tick,
+                aftercast_ms=250,
+            )
+        )
+
     @staticmethod
     def PartyWipeRecoveryServiceTree(
         default_step_name: str | Callable[[], str | None] | None = None,
