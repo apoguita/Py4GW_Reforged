@@ -9,12 +9,14 @@ This file is both:
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from typing import NamedTuple
 
 import time
 from ...enums import SharedCommandType
 from ...Agent import Agent
 from ...GlobalCache import GLOBAL_CACHE
+from ...GlobalCache.shared_memory_src.HeroAIOptionStruct import HeroAIOptionStruct
 from ...Map import Map
 from ...Party import Party
 from ...Player import Player
@@ -34,15 +36,172 @@ def _fail_log(source: str, message: str, message_type=Console.MessageType.Warnin
     ConsoleLog(source, message, message_type, log=True)
 
 
+def _write_multibox_flag(
+    options: HeroAIOptionStruct,
+    *,
+    flagged: bool,
+    flag_pos: tuple[float, float] | None = None,
+    all_flag: tuple[float, float] | None = None,
+    facing_angle: float | None = None,
+    follow_pos: tuple[float, float] | None = None,
+    follow_z: float | None = None,
+) -> None:
+    """Shared writer for global, individual and temporary multibox flags."""
+    if flag_pos is not None:
+        options.FlagPos.x, options.FlagPos.y = flag_pos
+    if all_flag is not None:
+        options.AllFlag.x, options.AllFlag.y = all_flag
+    if facing_angle is not None:
+        options.FlagFacingAngle = facing_angle
+    if follow_pos is not None:
+        options.FollowPos.x, options.FollowPos.y = follow_pos
+    if follow_z is not None:
+        options.FollowPos.z = follow_z
+    options.IsFlagged = flagged
+
+
+class _TemporaryFlagSnapshot(NamedTuple):
+    flagged: bool
+    flag_pos: tuple[float, float]
+    follow_pos: tuple[float, float]
+    follow_z: float
+
+
+def _flag_xy_matches(x: float, y: float, position: tuple[float, float]) -> bool:
+    # Shared memory coordinates are single-precision floats.
+    return abs(float(x) - position[0]) <= 1.0 and abs(float(y) - position[1]) <= 1.0
+
+
+class _TemporaryMultiboxFlags:
+    """Scoped individual flags for living party accounts, including a dead leader's followers.
+
+    Use the same writer as the global flag helpers, but never clear global flags.
+    A user reflag/unflag supersedes this scope until the death episode ends.
+    """
+
+    def __init__(self, warn: Callable[[str], None]) -> None:
+        self._warn = warn
+        self._originals: dict[str, _TemporaryFlagSnapshot] = {}
+        self._applied: dict[str, tuple[float, float]] = {}
+        self._manual_override: set[str] = set()
+
+    def _owns_flag(self, email: str, options: HeroAIOptionStruct) -> bool:
+        applied = self._applied.get(email)
+        return (
+            applied is not None
+            and bool(options.IsFlagged)
+            and _flag_xy_matches(options.FlagPos.x, options.FlagPos.y, applied)
+        )
+
+    def _restore_one(self, email: str) -> tuple[int, int]:
+        previous = self._originals.pop(email)
+        applied = self._applied.get(email)
+        try:
+            options = GLOBAL_CACHE.ShMem.GetHeroAIOptionsFromEmail(email)
+            if options is None:
+                self._warn("Unable to restore a temporary flag: account options unavailable.")
+                return (0, 0)
+            if not self._owns_flag(email, options):
+                self._manual_override.add(email)
+                return (0, 1)
+            restore_follow = applied is not None and _flag_xy_matches(
+                options.FollowPos.x, options.FollowPos.y, applied
+            )
+            _write_multibox_flag(
+                options,
+                flagged=previous.flagged,
+                flag_pos=previous.flag_pos,
+                follow_pos=previous.follow_pos if restore_follow else None,
+                follow_z=previous.follow_z if restore_follow else None,
+            )
+            return (1, 0)
+        except Exception as exc:
+            self._warn(f"Unable to restore a temporary follower flag: {exc}")
+            return (0, 0)
+        finally:
+            self._applied.pop(email, None)
+
+    def restore(self) -> tuple[int, int]:
+        restored = preserved = 0
+        for email in list(self._originals):
+            r, p = self._restore_one(email)
+            restored += r
+            preserved += p
+        return restored, preserved
+
+    def reset_episode(self) -> None:
+        self._manual_override.clear()
+
+    def sync(
+        self,
+        position: tuple[float, float],
+        dead_ids: list[int],
+        member_ids: list[int],
+    ) -> None:
+        party_id = int(GLOBAL_CACHE.Party.GetPartyID() or 0)
+        local_id = int(Player.GetAgentID() or 0)
+        living_ids = set(member_ids) - set(dead_ids) - {local_id}
+        eligible: dict[str, HeroAIOptionStruct] = {}
+        if party_id > 0:
+            for account, options in GLOBAL_CACHE.ShMem.GetAllActiveAccountHeroAIPairs(sort_results=False):
+                if (
+                    not account or options is None or not account.IsSlotActive
+                    or account.IsHero or account.IsNPC
+                    or int(account.AgentPartyData.PartyID or 0) != party_id
+                    or int(account.AgentData.AgentID or 0) not in living_ids
+                ):
+                    continue
+                email = str(account.AccountEmail or "").strip()
+                if email:
+                    eligible[email] = options
+
+        # A dead or departed follower must not retain recovery-owned flags.
+        for email in list(self._originals):
+            if email not in eligible:
+                self._restore_one(email)
+
+        for email, options in eligible.items():
+            if email in self._manual_override:
+                continue
+            try:
+                if email in self._originals:
+                    if not self._owns_flag(email, options):
+                        self._originals.pop(email, None)
+                        self._applied.pop(email, None)
+                        self._manual_override.add(email)
+                        continue
+                else:
+                    self._originals[email] = _TemporaryFlagSnapshot(
+                        bool(options.IsFlagged),
+                        (float(options.FlagPos.x), float(options.FlagPos.y)),
+                        (float(options.FollowPos.x), float(options.FollowPos.y)),
+                        float(options.FollowPos.z),
+                    )
+                # Avoid writing the same flag repeatedly; maintain FollowPos if
+                # the formation publisher changes it while the leader is dead.
+                if (
+                    self._applied.get(email) != position
+                    or not _flag_xy_matches(options.FollowPos.x, options.FollowPos.y, position)
+                ):
+                    self._applied[email] = position
+                    _write_multibox_flag(
+                        options, flagged=True, flag_pos=position, follow_pos=position
+                    )
+            except Exception as exc:
+                self._warn(f"Unable to position a temporary follower flag: {exc}")
+
+
 def _apply_multibox_all_flag(x: float, y: float) -> None:
     leader_options = GLOBAL_CACHE.ShMem.GetHeroAIOptionsByPartyNumber(0)
     if leader_options is None:
         return
     leader_id = int(GLOBAL_CACHE.Party.GetPartyLeaderID() or 0)
-    leader_options.AllFlag.x = float(x)
-    leader_options.AllFlag.y = float(y)
-    leader_options.IsFlagged = True
-    leader_options.FlagFacingAngle = float(Agent.GetRotationAngle(leader_id) if leader_id > 0 else 0.0)
+    _write_multibox_flag(
+        leader_options,
+        flagged=True,
+        all_flag=(float(x), float(y)),
+        facing_angle=float(Agent.GetRotationAngle(leader_id) if leader_id > 0 else 0.0),
+    )
 
 
 def _clear_multibox_all_flags() -> None:
@@ -55,12 +214,13 @@ def _clear_multibox_all_flags() -> None:
             or int(account.AgentPartyData.PartyID or 0) != party_id
         ):
             continue
-        options.IsFlagged = False
-        options.FlagPos.x = 0.0
-        options.FlagPos.y = 0.0
-        options.AllFlag.x = 0.0
-        options.AllFlag.y = 0.0
-        options.FlagFacingAngle = 0.0
+        _write_multibox_flag(
+            options,
+            flagged=False,
+            flag_pos=(0.0, 0.0),
+            all_flag=(0.0, 0.0),
+            facing_angle=0.0,
+        )
 
 
 class BTParty:
