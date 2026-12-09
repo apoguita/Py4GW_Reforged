@@ -1,11 +1,21 @@
 import time
-from typing import Callable, Sequence
+from typing import Callable, Sequence, TypedDict
 
 from .. import Py4GW
 from ..GlobalCache import GLOBAL_CACHE
 from ..Routines import Routines
 from ..py4gwcorelib_src.BehaviorTree import BehaviorTree
 import PySystem
+
+class _SummoningStoneServiceState(TypedDict):
+    map_id: int
+    map_entered_ms: float
+    saw_active_summon: bool
+    recovering: bool
+    targets: list[tuple[str, str]]
+    target_index: int
+    next_attempt_ms: float
+
 
 class BottingTreeServicesMixin:
     @staticmethod
@@ -26,7 +36,7 @@ class BottingTreeServicesMixin:
         requests stop; if that summon disappears, a new account-by-account cycle
         begins.
         """
-        state: dict[str, object] = {
+        state: _SummoningStoneServiceState = {
             "map_id": 0,
             "map_entered_ms": 0.0,
             "saw_active_summon": False,
@@ -47,10 +57,7 @@ class BottingTreeServicesMixin:
             )
 
         def _enabled() -> bool:
-            try:
-                return bool(enabled() if callable(enabled) else enabled)
-            except Exception:
-                return False
+            return bool(enabled() if callable(enabled) else enabled)
 
         def _reset_for_map(map_id: int) -> None:
             state["map_id"] = int(map_id)
@@ -70,80 +77,37 @@ class BottingTreeServicesMixin:
             state["target_index"] = 0
             state["next_attempt_ms"] = 0.0
 
-        def _party_id(account: object) -> int:
-            try:
-                return int(getattr(getattr(account, "AgentPartyData", None), "PartyID", 0) or 0)
-            except Exception:
-                return 0
-
-        def _map_tuple(account: object) -> tuple[int, int, int, int]:
-            map_obj = getattr(getattr(account, "AgentData", None), "Map", None)
-            return (
-                int(getattr(account, "MapID", 0) or getattr(map_obj, "MapID", 0) or 0),
-                int(getattr(account, "MapRegion", 0) or getattr(map_obj, "Region", 0) or 0),
-                int(getattr(account, "MapDistrict", 0) or getattr(map_obj, "District", 0) or 0),
-                int(getattr(account, "MapLanguage", 0) or getattr(map_obj, "Language", 0) or 0),
-            )
-
-        def _label(account: object, email: str) -> str:
-            try:
-                name = str(getattr(getattr(account, "AgentData", None), "CharacterName", "") or "").strip()
-                if name:
-                    return name
-            except Exception:
-                pass
-            return email
 
         def _refresh_targets() -> list[tuple[str, str]]:
             from ..Player import Player
+            from ..routines_src.behaviourtrees_src.shared import (
+                _account_emails_in_local_party,
+                _account_character_name,
+            )
 
             sender_email = str(Player.GetAccountEmail() or "").strip()
             if not sender_email:
                 state["targets"] = []
                 return []
 
-            try:
-                local_account = GLOBAL_CACHE.ShMem.GetAccountDataFromEmail(sender_email)
-            except Exception:
-                local_account = None
-            local_party_id = _party_id(local_account) if local_account is not None else 0
-            local_map = _map_tuple(local_account) if local_account is not None else None
+            emails = _account_emails_in_local_party(include_self=True)
 
-            try:
-                accounts = list(GLOBAL_CACHE.ShMem.GetAllAccountData(sort_results=False) or [])
-            except TypeError:
-                accounts = list(GLOBAL_CACHE.ShMem.GetAllAccountData() or [])
-            except Exception:
-                accounts = []
+            # Try the local account first, then other party members.
+            emails.sort(key=lambda email: email != sender_email)
 
             targets: list[tuple[str, str]] = []
-            seen: set[str] = set()
-            for account in accounts:
-                email = str(getattr(account, "AccountEmail", "") or "").strip()
-                if not email or email in seen:
-                    continue
-                if bool(getattr(account, "IsHero", False)) or bool(getattr(account, "IsNPC", False)):
-                    continue
-                if hasattr(account, "IsSlotActive") and not bool(getattr(account, "IsSlotActive", False)):
+
+            for email in emails:
+                account = GLOBAL_CACHE.ShMem.GetAccountDataFromEmail(email)
+
+                if email == sender_email:
+                    label = str(Player.GetName() or email)
+                elif account is not None:
+                    label = _account_character_name(account) or email
+                else:
                     continue
 
-                account_party_id = _party_id(account)
-                same_party = local_party_id > 0 and account_party_id == local_party_id
-                same_map_fallback = (
-                    local_party_id <= 0
-                    and local_map is not None
-                    and _map_tuple(account) == local_map
-                )
-                if not same_party and not same_map_fallback:
-                    continue
-
-                seen.add(email)
-                targets.append((email, _label(account, email)))
-
-            if sender_email not in seen:
-                targets.insert(0, (sender_email, str(Player.GetName() or sender_email)))
-            else:
-                targets.sort(key=lambda entry: 0 if entry[0] == sender_email else 1)
+                targets.append((email, label))
 
             state["targets"] = targets
             return targets
@@ -181,16 +145,13 @@ class BottingTreeServicesMixin:
             if Routines.Checks.Party.IsPartyWiped():
                 return BehaviorTree.NodeState.RUNNING
 
-            try:
-                summon_alive = bool(has_active_party_summon())
-            except Exception:
-                summon_alive = False
+            summon_alive = has_active_party_summon()
 
             if summon_alive:
                 if bool(state["recovering"]):
                     _log("Summoned ally detected; request cycle stopped.", PySystem.Console.MessageType.Success)
                 elif not bool(state["saw_active_summon"]):
-                    _log("Summoned ally observed; replacement monitoring armed.")
+                    _log("Active summoned ally detected; replacement monitoring enabled.",PySystem.Console.MessageType.Success,)
                 state["saw_active_summon"] = True
                 state["recovering"] = False
                 state["targets"] = []

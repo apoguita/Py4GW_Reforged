@@ -691,10 +691,54 @@ class Item:
 
 SUMMONING_SICKNESS_EFFECT_ID = 2886
 
-# Legacy public symbols kept for backward compatibility with callers such as
-# Pycons. Summon detection no longer relies on names or ModelIDs.
-KNOWN_SUMMONING_STONE_CREATURE_MODEL_IDS = frozenset()
-KNOWN_SUMMONING_STONE_CREATURE_ENC_NAMES = frozenset()
+# Legacy public symbols retained for backward compatibility.
+# Structural summon detection does not rely on these constants.
+KNOWN_SUMMONING_STONE_CREATURE_MODEL_IDS = frozenset({
+    513,
+    1726,
+    8028,
+    9055, 9076,
+    9056, 9077,
+    9058, 9079,
+    9060, 9081,
+    9062, 9083,
+    9065, 9086,
+    9067, 9088,
+    9069, 9090,
+    9264,
+})
+
+KNOWN_SUMMONING_STONE_CREATURE_ENC_NAMES = frozenset({
+    "\\x8103\\x06FE",
+})
+
+
+def party_player_agent_ids() -> set[int]:
+    from .Party import Party
+    from .Player import Player
+
+    out: set[int] = set()
+    try:
+        me = int(Player.GetAgentID() or 0)
+        if me > 0:
+            out.add(me)
+    except Exception:
+        pass
+
+    try:
+        for player in Party.GetPlayers() or []:
+            try:
+                login_number = int(getattr(player, "login_number", 0) or 0)
+                if login_number <= 0:
+                    continue
+                agent_id = int(Party.Players.GetAgentIDByLoginNumber(login_number) or 0)
+                if agent_id > 0:
+                    out.add(agent_id)
+            except Exception:
+                continue
+    except Exception:
+        pass
+    return out
 
 
 def has_summoning_sickness(agent_id: int | None = None) -> bool:
@@ -710,13 +754,19 @@ def has_summoning_sickness(agent_id: int | None = None) -> bool:
         return False
 
 
-def is_active_summoning_stone_ally(agent_id: int) -> bool:
+def is_active_summoning_stone_ally(
+    agent_id: int,
+    owner_ids: set[int] | None = None,
+) -> bool:
     """Return True for a living ally created by a summoning item.
 
     Detection is structural: no summon names or model IDs are required.
     GW exposes summoning-stone allies as party-managed NPC agents, either
     Spirit/Pet (4) or NPC/Minipet (6), while native pets, spirits and minions
     carry their own NPC flags.
+
+    The owner_ids parameter is retained for backward compatibility.
+    Structural detection does not rely on owner IDs.
     """
     from .Agent import Agent
 
