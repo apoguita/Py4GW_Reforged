@@ -2760,7 +2760,7 @@ class BTItems:
                 ):
                     if isinstance(approach_tree, BehaviorTree):
                         approach_tree.reset()
-                    approach_tree = BTMovement.Approach(
+                    approach_tree = BTMovement.Move(
                         x=target_xy[0],
                         y=target_xy[1],
                         tolerance=pickup_tolerance,
