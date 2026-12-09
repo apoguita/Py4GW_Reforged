@@ -16,6 +16,7 @@ from Py4GWCoreLib import (
     Range,
     Routines,
 )
+from Py4GWCoreLib.py4gwcorelib_src.system_settings.name_obfuscation import get_controller as get_name_obfuscation_controller
 from Py4GWCoreLib.BottingTree import BottingTree
 from Py4GWCoreLib.ImGui_src.types import Alignment
 from Py4GWCoreLib import ImGui
@@ -103,7 +104,6 @@ _session_fails = 0
 
 _session_gemstone_drops: dict[str, dict[int, int]] = {}
 _statistics_reset_pending = False
-_scramble_accounts = False
 
 # Active run.
 _t_run_start = 0.0
@@ -240,12 +240,16 @@ def _known_account_keys() -> list[str]:
 
 
 def _account_label(key: str) -> str:
-    if not _scramble_accounts:
-        return _char_names.get(key) or _display_email(key)
+    character_name = _char_names.get(key)
+    controller = get_name_obfuscation_controller()
 
-    keys = _known_account_keys()
-    index = keys.index(key) + 1 if key in keys else 0
-    return f"Player {index}" if index > 0 else "Player"
+    if controller.enabled:
+        return (
+            controller.alias_for(character_name or "")
+            or "Anonymous"
+        )
+
+    return character_name or _display_email(key)
 
 
 def _ensure_drop_account(
@@ -838,7 +842,7 @@ def _account_total(
 def _draw_statistics() -> None:
     from Py4GWCoreLib import Color
 
-    global _statistics_reset_pending, _scramble_accounts
+    global _statistics_reset_pending
 
     _load_statistics()
 
@@ -902,10 +906,6 @@ def _draw_statistics() -> None:
     PyImGui.separator()
     PyImGui.spacing()
 
-    _scramble_accounts = PyImGui.checkbox(
-        "Hide Account Names",
-        _scramble_accounts,
-    )
 
     PyImGui.text_colored("Session Overview", cyan)
 
@@ -2071,7 +2071,6 @@ def _configure_botting_tree(tree: BottingTree) -> None:
         resurrection_scroll=True,
         auto_inventory_handler_enabled=False,
         enable_party_wipe_recovery=False,
-        enable_nearest_shrine_recovery=False,
         heroai_state_logging=False,
     )
     tree.AddServiceTree(
