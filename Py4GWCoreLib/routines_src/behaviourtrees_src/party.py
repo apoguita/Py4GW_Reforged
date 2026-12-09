@@ -276,8 +276,15 @@ class BTParty:
         """
 
         def _unflag_all_heroes() -> BehaviorTree.NodeState:
+            # Clear individually assigned hero flags.
+            hero_count = GLOBAL_CACHE.Party.GetHeroCount()
+            for hero_index in range(1, hero_count + 1):
+                GLOBAL_CACHE.Party.Heroes.UnflagHero(hero_index)
+
+            # Clear the global hero flag and multibox flags.
             Party.Heroes.UnflagAllHeroes()
             _clear_multibox_all_flags()
+
             _log("BTParty.UnflagAllHeroes", "UnflagAllHeroes dispatched.", log=log)
             return BehaviorTree.NodeState.SUCCESS
 

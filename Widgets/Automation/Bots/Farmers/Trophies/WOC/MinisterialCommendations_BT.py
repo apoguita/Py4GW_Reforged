@@ -2782,37 +2782,6 @@ def WaitForPurityBall() -> BehaviorTree:
     )
 
 
-def _unflag_spike_heroes() -> BehaviorTree:
-    """Release each individually flagged hero after the spike.
-
-    UnflagAllHeroes does not clear independently assigned hero flags.
-    """
-    def _unflag(hero_position: int) -> BehaviorTree:
-        def _action() -> BehaviorTree.NodeState:
-            try:
-                GLOBAL_CACHE.Party.Heroes.UnflagHero(hero_position)
-                return BehaviorTree.NodeState.SUCCESS
-            except Exception as exc:
-                _log(
-                    f'Post-spike: unable to unflag hero {hero_position}: {exc}',
-                    PySystem.Console.MessageType.Warning,
-                )
-                return BehaviorTree.NodeState.FAILURE
-
-        return BehaviorTree(
-            BehaviorTree.ActionNode(
-                name=f'Post-Spike Unflag Hero {hero_position}',
-                action_fn=_action,
-                aftercast_ms=125,
-            )
-        )
-
-    return BT.Sequence(
-        name='Release Individually Flagged Heroes After Spike',
-        children=[_unflag(hero_position) for hero_position in range(1, 8)],
-    )
-
-
 def SpikeMinistryOfPurity() -> BehaviorTree:
     """
     Reference spike sequence:
@@ -2831,7 +2800,7 @@ def SpikeMinistryOfPurity() -> BehaviorTree:
             _player_skill_node(2, name='Player: Hundred Blades'),
             BT.Wait(250),
             _player_skill_node(4,target=lambda: _nearest_enemy(Player.GetXY(), 200.0),name='Player: Whirlwind Attack',),
-            _unflag_spike_heroes(),
+            BT.UnflagAllHeroes(),
             BT.Wait(3_000),
         ],
     )
