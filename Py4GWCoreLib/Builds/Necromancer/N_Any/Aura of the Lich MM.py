@@ -1,7 +1,6 @@
 import time
 
-from Py4GWCoreLib import BuildMgr, Profession, Routines, GLOBAL_CACHE, AgentArray
-from Py4GWCoreLib.Player import Player
+from Py4GWCoreLib import BuildMgr, Profession, Routines, AgentArray
 from Py4GWCoreLib.Agent import Agent
 from Py4GWCoreLib.Builds.Any.HeroAI import HeroAI_Build
 from Py4GWCoreLib.Skill import Skill
@@ -76,7 +75,9 @@ class Aura_of_the_Lich_MM(BuildMgr):
             return True
 
         # Priority 2: maintain Aura of the Lich with a conservative refresh.
-        if (yield from self._aura_of_the_lich()):
+        if (yield from self.skills.Necromancer.DeathMagic.Aura_of_the_Lich(
+            refresh_window_ms=AURA_REFRESH_WINDOW_MS,
+        )):
             return True
 
         # Priority 3: Blood of the Master is locally controlled because the
@@ -99,33 +100,6 @@ class Aura_of_the_Lich_MM(BuildMgr):
         # Returning False lets the registered HeroAI fallback handle every
         # remaining skill on the actual bar that is not owned above.
         return False
-
-    def _aura_of_the_lich(self):
-        """Maintain Aura of the Lich without depending on a custom DeathMagic helper."""
-        if not self.IsSkillEquipped(AURA_OF_THE_LICH_ID):
-            return False
-
-        # Do not waste the enchantment while travelling through a clear area.
-        if not (self.IsInAggro() or self.IsCloseToAggro()):
-            return False
-
-        player_agent_id = Player.GetAgentID()
-
-        if Routines.Checks.Agents.HasEffect(player_agent_id, AURA_OF_THE_LICH_ID):
-            remaining_ms = int(
-                GLOBAL_CACHE.Effects.GetEffectTimeRemaining(
-                    player_agent_id,
-                    AURA_OF_THE_LICH_ID,
-                ) or 0
-            )
-            if remaining_ms > AURA_REFRESH_WINDOW_MS:
-                return False
-
-        return (yield from self.CastSkillID(
-            skill_id=AURA_OF_THE_LICH_ID,
-            log=False,
-            aftercast_delay=250,
-        ))
 
     def _blood_of_the_master(self):
         """Heal our minions conservatively without draining the Necromancer.
