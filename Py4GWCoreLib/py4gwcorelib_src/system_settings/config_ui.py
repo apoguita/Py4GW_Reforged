@@ -75,6 +75,21 @@ def _draw_listener(controller, cat: "model.Category", lsn: "model.Listener") -> 
             _draw_option(controller, cat, lsn, opt)
 
 
+def _draw_listener_with_extras(controller, cat: "model.Category", lsn: "model.Listener") -> None:
+    """Draw a native listener section plus any Python-side option that extends it."""
+    _draw_listener(controller, cat, lsn)
+    if lsn.name != "auto_open_locked_chest":
+        return
+    PyImGui.spacing()
+    PyImGui.separator()
+    try:
+        from Py4GWCoreLib.py4gwcorelib_src.system_settings.auto_click_chests import config_ui as chests_ui
+
+        chests_ui.draw_options()
+    except Exception as exc:
+        PyImGui.text_colored("Auto-click chests failed to draw: %s" % exc, ERR_COLOR)
+
+
 def _draw_chat_commands_monitor() -> None:
     """Read-only view of the ChatCommands registry: usable commands, their aliases, the callee
     they dispatch to, and how many times each has fired."""
@@ -248,7 +263,7 @@ def build_window(controller) -> "ImGui.SidebarWindow":
                     group,
                     "listener.%s" % lsn.name,
                     lsn.label,
-                    (lambda c=controller, ca=cat, ls=lsn: _draw_listener(c, ca, ls)),
+                    (lambda c=controller, ca=cat, ls=lsn: _draw_listener_with_extras(c, ca, ls)),
                 )
 
             for label, module_path in (

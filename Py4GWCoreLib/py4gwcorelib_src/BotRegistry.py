@@ -1,0 +1,76 @@
+"""Process-wide registry of bot controllers, so system features can pause a running bot.
+
+``BottingClass`` (FSM bots) and ``BottingTree`` (behaviour-tree bots) register themselves on
+construction. References are weak: a bot whose widget is unloaded drops out on its own.
+
+Only bots this module paused are resumed, so a bot the user paused stays paused.
+"""
+
+import weakref
+from typing import Any
+
+
+_bots: "weakref.WeakSet[Any]" = weakref.WeakSet()
+
+
+def register(bot: Any) -> None:
+    """Track a bot controller (``BottingClass`` or ``BottingTree``)."""
+    try:
+        _bots.add(bot)
+    except TypeError:
+        pass
+
+
+def _is_running(bot: Any) -> bool:
+    """Started and not paused, for either bot flavour."""
+    config = getattr(bot, "config", None)
+    fsm = getattr(config, "FSM", None)
+    if config is not None and fsm is not None and hasattr(config, "fsm_running"):
+        return bool(config.fsm_running) and not fsm.is_paused() and not getattr(fsm, "finished", False)
+    if hasattr(bot, "IsStarted") and hasattr(bot, "IsPaused"):
+        return bool(bot.IsStarted()) and not bool(bot.IsPaused())
+    return False
+
+
+def _set_paused(bot: Any, paused: bool) -> None:
+    config = getattr(bot, "config", None)
+    fsm = getattr(config, "FSM", None)
+    if fsm is not None and hasattr(config, "fsm_running"):
+        if paused:
+            fsm.pause()
+        else:
+            fsm.resume()
+        return
+    if hasattr(bot, "Pause"):
+        bot.Pause(paused)
+
+
+def running_bots() -> list[Any]:
+    """Every registered bot that is started and not paused."""
+    return [bot for bot in list(_bots) if _is_running(bot)]
+
+
+def pause_running() -> list[Any]:
+    """Pause every running bot; return the ones paused so the caller can resume exactly those."""
+    paused: list[Any] = []
+    for bot in running_bots():
+        try:
+            _set_paused(bot, True)
+            paused.append(bot)
+        except Exception:
+            continue
+    return paused
+
+
+def resume(bots: list[Any]) -> None:
+    """Resume bots previously returned by ``pause_running`` that are still started."""
+    for bot in bots:
+        try:
+            config = getattr(bot, "config", None)
+            if config is not None and hasattr(config, "fsm_running") and not config.fsm_running:
+                continue
+            if hasattr(bot, "IsStarted") and not bot.IsStarted():
+                continue
+            _set_paused(bot, False)
+        except Exception:
+            continue

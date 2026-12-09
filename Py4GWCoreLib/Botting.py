@@ -112,6 +112,8 @@ class BottingClass:
                  ):
         #internal configuration
         self.bot_name = bot_name
+        from .py4gwcorelib_src import BotRegistry
+        BotRegistry.register(self)
 
         self.config = BotConfig(self, bot_name,
                                 config_log_actions=config_log_actions,
