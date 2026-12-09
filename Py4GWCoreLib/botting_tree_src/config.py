@@ -8,7 +8,6 @@ from ..routines_src.BehaviourTrees import BT as RoutinesBT
 if TYPE_CHECKING:
     from ..BottingTree import BottingTree
 
-
 class _BottingTreeConfig:
     def __init__(self, parent: 'BottingTree'):
         self.parent = parent
@@ -280,6 +279,10 @@ class _BottingTreeConfig:
         enable_outpost_imp_service: bool = False,
         enable_explorable_imp_service: bool = False,
         consumable_upkeeps: list[int] | tuple[int, ...] | None = None,
+        enable_party_member_recovery: bool = False,
+        party_member_recovery_distance: float = 500.0,
+        party_member_recovery_log: bool = True,
+        party_member_recovery_timeout_ms: float = 60000.0,
         enable_party_wipe_recovery: bool = True,
         party_wipe_default_step_name: str | None = None,
         party_wipe_return_interval_ms: float = 1000.0,
@@ -333,6 +336,12 @@ class _BottingTreeConfig:
             upkeep_steps.extend(self._consumable_upkeep_steps(consumable_spec))
 
         self.parent.SetUpkeepTrees(upkeep_steps)
+        if enable_party_member_recovery:
+            self.parent.EnsurePartyMemberRecoveryService(
+                regroup_distance=party_member_recovery_distance,
+                log=party_member_recovery_log,
+                recovery_timeout_ms=party_member_recovery_timeout_ms,
+            )
 
         if enable_party_wipe_recovery:
             default_step_name: str | Callable[[], str | None] | None = party_wipe_default_step_name
@@ -359,6 +368,10 @@ class _BottingTreeConfig:
         enable_outpost_imp_service: bool = True,
         enable_explorable_imp_service: bool = True,
         consumable_upkeeps: list[int] | tuple[int, ...] | None = None,
+        enable_party_member_recovery: bool = True,
+        party_member_recovery_distance: float = 500.0,
+        party_member_recovery_log: bool = True,
+        party_member_recovery_timeout_ms: float = 60000.0,
         enable_party_wipe_recovery: bool = True,
         party_wipe_default_step_name: str | None = None,
         party_wipe_return_interval_ms: float = 1000.0,
@@ -379,6 +392,10 @@ class _BottingTreeConfig:
                 enable_outpost_imp_service=enable_outpost_imp_service,
                 enable_explorable_imp_service=enable_explorable_imp_service,
                 consumable_upkeeps=consumable_upkeeps,
+                enable_party_member_recovery=enable_party_member_recovery,
+                party_member_recovery_distance=party_member_recovery_distance,
+                party_member_recovery_log=party_member_recovery_log,
+                party_member_recovery_timeout_ms=party_member_recovery_timeout_ms,
                 enable_party_wipe_recovery=enable_party_wipe_recovery,
                 party_wipe_default_step_name=party_wipe_default_step_name,
                 party_wipe_return_interval_ms=party_wipe_return_interval_ms,

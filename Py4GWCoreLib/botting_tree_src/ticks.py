@@ -41,6 +41,7 @@ class _BottingTreeTicksHost(Protocol):
     def RestoreAccountIsolation(self) -> bool: ...
     def _release_runtime_state(self) -> None: ...
     def GetNamedPlannerStepNames(self) -> list[str]: ...
+    def GetServiceTreeNames(self) -> list[str]: ...
 
 
 class BottingTreeTicksMixin:
@@ -191,6 +192,21 @@ class BottingTreeTicksMixin:
 
         if Routines.Checks.Party.IsPartyWiped() or GLOBAL_CACHE.Party.IsPartyDefeated():
             bb['PLANNER_STATUS'] = 'PAUSED: Party wipe recovery'
+            bb['PLANNER_OWNER'] = PlannerStatus.OWNER_PLANNER.value
+            return BehaviorTree.NodeState.RUNNING
+
+        # A partial party death is owned by the shared member-recovery service.
+        # Freeze the planner immediately, including the first frame before the
+        # parallel service branch has published its active flag.
+        if (
+            'PartyMemberRecoveryService' in self.GetServiceTreeNames()
+            and not bool(bb.get('party_member_recovery_released', False))
+            and (
+                bool(bb.get('party_member_recovery_active', False))
+                or Routines.Checks.Party.IsPartyMemberDead()
+            )
+        ):
+            bb['PLANNER_STATUS'] = 'PAUSED: Party member recovery'
             bb['PLANNER_OWNER'] = PlannerStatus.OWNER_PLANNER.value
             return BehaviorTree.NodeState.RUNNING
 

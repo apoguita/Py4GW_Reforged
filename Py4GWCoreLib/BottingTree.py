@@ -185,6 +185,7 @@ class BottingTree(
         and a later `Stop()` could not fix it, because that method is guarded by
         `self.started`.
         """
+        self._reset_party_member_recovery()
         self.RestoreWidgetStates()
         self.RestoreAutoInventoryHandlerState()
         self._restore_heroai_widget_after_headless()
@@ -202,6 +203,7 @@ class BottingTree(
             PySystem.Console.Log('BottingTree', 'Botting tree stopped and reset.', PySystem.Console.MessageType.Info)
 
     def Reset(self):
+        self._reset_party_member_recovery()
         self.tree.reset()
         self.planner_tree.reset()
         self.headless_heroai.reset()
@@ -226,6 +228,7 @@ class BottingTree(
 
     def Pause(self, pause: bool = True):
         if pause and not self.paused:
+            self._reset_party_member_recovery()
             self.paused = True
             self._restore_heroai_widget_after_headless()
             self._sync_multibox_heroai_widget(False)
