@@ -23,7 +23,7 @@ class _BottingTreeTicksHost(Protocol):
 
     def SetMultiAccount(self, multi_account: bool, *, apply_runtime: bool = True) -> bool: ...
     def SetIsolationEnabled(self, enabled: bool) -> bool: ...
-    def SetHeadlessHeroAIEnabled(self, enabled: bool, *, reset_runtime: bool = True) -> None: ...
+    def SetHeadlessHeroAIEnabled(self, enabled: bool, *, reset_runtime: bool = True, sync_followers: bool = True) -> None: ...
     def IsHeadlessHeroAIEnabled(self) -> bool: ...
     def SetCombatEnabled(self, enabled: bool) -> bool: ...
     def IsCombatEnabled(self) -> bool: ...
@@ -59,8 +59,13 @@ class BottingTreeTicksMixin:
 
         requested_enabled = bb.pop('headless_heroai_enabled_request', None)
         requested_reset_runtime = bool(bb.pop('headless_heroai_reset_runtime_request', True))
+        requested_sync_followers = bool(bb.pop('headless_heroai_sync_followers_request', True))
         if isinstance(requested_enabled, bool):
-            self.SetHeadlessHeroAIEnabled(requested_enabled, reset_runtime=requested_reset_runtime)
+            self.SetHeadlessHeroAIEnabled(
+                requested_enabled,
+                reset_runtime=requested_reset_runtime,
+                sync_followers=requested_sync_followers,
+            )
         bb['headless_heroai_enabled'] = self.IsHeadlessHeroAIEnabled()
         if self.started and not self.paused and self.IsHeadlessHeroAIEnabled():
             self._disable_heroai_widget_for_headless()
@@ -121,10 +126,6 @@ class BottingTreeTicksMixin:
             bb['HEROAI_BUILD_CONTRACT'] = ''
             self.headless_heroai.reset()
             return BehaviorTree.NodeState.RUNNING
-
-        # Remember the follower options before a blessing dialog and restore them
-        # only after it closes. Retry unavailable accounts on subsequent ticks.
-        self.ReconcileMultiboxHeroAIAfterDialog(UIManager.IsNPCDialogVisible())
 
         # Never let HeroAI resume combat while an NPC dialog is still open.
         # Planner/dialog steps must remain free to continue, so this guard lives
