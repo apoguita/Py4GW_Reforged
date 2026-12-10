@@ -411,30 +411,30 @@ class _BottingTreeUI:
         widget = get_running_widget()
         return widget if widget is not None and widget.has_window_button else None
 
-    def _draw_window_for_launch_bar(self, floating_button: ImGui.FloatingIcon, owner: 'Widget') -> None:
-        """Draw the window without its floating icon: the launch bar tile is the only switch."""
-        floating_button.set_visible(True, persist=True)
-        self._draw_managed_window()
-        if not floating_button.visible:
-            # Closed with its X button: hide it the way the tile does, so the tile brings it back.
-            owner.set_windows_hidden(True)
-            floating_button.set_visible(True, persist=True)
+    def _draw_managed_window(self, owner: 'Widget | None' = None) -> None:
+        """Draw the bot window.
 
-    def _draw_managed_window(self) -> None:
+        With an ``owner``, the launch bar tile decides whether the window shows, so the floating
+        icon's saved state is neither read nor written.
+        """
         if not self._ensure_window_paths():
             return
 
-        p_open = (
-            self._floating_button.visible
-            if self._floating_button is not None
-            else Settings(self._main_ini_name, "account").get_bool("Configuration", "show_main_window", True)
-        )
+        if owner is not None:
+            p_open = True
+        elif self._floating_button is not None:
+            p_open = self._floating_button.visible
+        else:
+            p_open = Settings(self._main_ini_name, "account").get_bool("Configuration", "show_main_window", True)
         expanded, open_ = ImGui.begin_with_close(
             self.parent.bot_name,
             p_open,
             PyImGui.WindowFlags(PyImGui.WindowFlags.AlwaysAutoResize),
         )
-        if self._floating_button is not None:
+        if owner is not None:
+            if not open_:
+                owner.set_windows_hidden(True)
+        elif self._floating_button is not None:
             self._floating_button.sync_begin_with_close(open_)
 
         if expanded:
@@ -742,8 +742,8 @@ class _BottingTreeUI:
 
         floating_button = self._ensure_floating_button(icon_path)
         owner = self._launch_bar_owner()
-        if floating_button is not None and owner is not None:
-            self._draw_window_for_launch_bar(floating_button, owner)
+        if owner is not None:
+            self._draw_managed_window(owner)
         elif floating_button is not None and self._floating_ini_name:
             floating_button.draw(self._floating_ini_name)
         else:

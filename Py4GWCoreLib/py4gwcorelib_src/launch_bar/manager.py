@@ -309,9 +309,6 @@ class LaunchBarManager:
         )
 
     def _do_delete_tile(self, bar, tile_id) -> None:
-        tile = bar.get_tile(tile_id)
-        if tile is not None and tile.toggles_window and tile.widget_id:
-            self.runtime.set_windows_hidden(tile.widget_id, False)   # its button is going away
         bar.remove_tile(tile_id)
         if self.selected_tile_id == tile_id:
             self.selected_tile_id = None

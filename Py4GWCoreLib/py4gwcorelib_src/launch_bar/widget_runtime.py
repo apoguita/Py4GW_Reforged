@@ -237,12 +237,19 @@ class WidgetRuntime:
             w.set_windows_hidden(hidden)
 
     def set_window_buttons(self, widget_ids: set[str]) -> None:
-        """Tell each widget whether a tile hides and shows its windows."""
+        """Tell each widget whether a tile hides and shows its windows.
+
+        A widget that loses its last such tile gets its windows back, however the tile went away.
+        """
 
         h = _handler()
-        if h is not None:
-            for widget_id, w in h.widgets.items():
-                w.has_window_button = widget_id in widget_ids
+        if h is None:
+            return
+        for widget_id, w in h.widgets.items():
+            has_button = widget_id in widget_ids
+            if w.has_window_button and not has_button:
+                w.set_windows_hidden(False)
+            w.has_window_button = has_button
 
     def toggle_window(self, widget_id: str) -> None:
         """Start a stopped widget; hide or show the windows of a running one."""

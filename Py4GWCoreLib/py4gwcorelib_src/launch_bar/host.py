@@ -340,7 +340,9 @@ class LaunchBarHost:
             if runtime is not None:
                 runtime.toggle(wid)
         hidden = bool(meta and meta.windows_hidden)
-        if PyImGui.menu_item("Show window" if hidden else "Hide window", "", False, on) and wid:
+        # only for a show/hide tile: the widget must keep a button that brings its windows back
+        hides = bool(tile and tile.toggles_window)
+        if PyImGui.menu_item("Show window" if hidden else "Hide window", "", False, on and hides) and wid:
             if runtime is not None:
                 runtime.set_windows_hidden(wid, not hidden)
         cfg = bool(meta and meta.configuring)
@@ -352,7 +354,6 @@ class LaunchBarHost:
 
         # ---- the item / empty cell under the cursor ----
         widget_tile = tile is not None and editable and bool(tile.widget_id)
-        hides = bool(tile and tile.toggles_window)
         if PyImGui.menu_item("Click hides the window", "", hides, widget_tile) and tile:
             tile.toggles_window = not hides
         sizable = tile is not None and editable
@@ -366,7 +367,9 @@ class LaunchBarHost:
             bar.resize_tile(tile.id, tile.w, tile.h - 1)
         removable = bool(tile is not None and editable and tile.deletable)
         if PyImGui.menu_item("Remove item", "", False, removable) and tile:
-            manager._do_delete_tile(bar, tile.id)
+            bar.remove_tile(tile.id)
+            if manager.selected_tile_id == tile.id:
+                manager.selected_tile_id = None
         if PyImGui.menu_item("Add item here", "", False, cell is not None and editable) and cell:
             t = bar.add_tile(1, 1, col=cell[0], row=cell[1])
             if t is not None:
