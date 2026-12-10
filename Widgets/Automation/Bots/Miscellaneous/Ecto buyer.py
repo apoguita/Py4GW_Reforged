@@ -14,25 +14,24 @@ has to be pulled out of storage. The default is 500.000 gold, as requested.
 
 Deliberately manual: there is no timer and no auto-buy. `Buy on main` buys on this
 account only. `Buy on alts` never buys here: it asks the other accounts of the party
-to buy, so the coordinating account spends nothing on that path. The click and the
-order share the same routine and the same safeguards:
+to buy through the framework's own command, so the coordinating account spends
+nothing on that path and no coordination protocol of this widget's own exists:
 
-  - the request is the framework's own SharedCommandType.EnableWidget message,
-    which makes each receiving client switch this widget on (the Messaging widget
-    of that client handles the message);
-  - the terms travel in a SharedCommandType.EctoBuyerOrder message: session,
-    threshold, cap and the close flag. The message is addressed to one account, so
-    the list of targets is the addressing itself and never has to travel. Each
-    account answers with a status message back to the issuer;
-  - an account only obeys an order that arrives from an account of the same party
-    and keeps arriving; the account that issued the order is never one of its
-    executors, which keeps the purchase of the main behind its own button;
-  - the account that started the run heartbeats the order; when it stops, the order
-    goes stale, and accounts that never started stand down. With the close option
-    on, an account switches this widget off when its part is over.
+  - the request is `SharedCommandType.MerchantMaterials` in its `buy_ectoplasm`
+    mode, the command the bot states already use. The Messaging widget of each
+    receiving client performs the buy, so an alt buys with this widget switched
+    off, and nothing here has to be running on the accounts;
+  - the terms are that command's own: the trader position, the threshold as both
+    bounds, the storage-gold flag and the cap. The list of targets is the
+    addressing itself, so it never has to travel;
+  - progress is read from the shared-memory slot of each message, which the
+    receiving client marks running when the buy starts and finished when it ends -
+    the same signal the bot states wait on. Each account reports its metrics in its
+    own console;
+  - a purchase in flight is never aborted from either side: the command has no
+    cancel, so closing this widget only stops it from following the run.
 
-Nothing is written to disk for coordination: the terms are live data, and a file
-copy can be stale or half-written by the time the other account reads it.
+Nothing is written to disk for coordination.
 
 A click or an order that cannot run (not in an outpost, no trader nearby, storage
 at or below the threshold) reports the reason instead of spending anything, and a
@@ -43,9 +42,7 @@ outpost with the trader reachable. This file never moves gold itself; it only ca
 the routine that does.
 """
 
-import json
 import time
-from typing import Any
 
 import PyImGui
 import PySystem
@@ -80,23 +77,16 @@ TRADER_NAME = "Rare Material Trader"
 INI_PATH = "Widgets/Automation/Bots/Miscellaneous/EctoBuyer"
 INI_FILENAME = "EctoBuyer.ini"
 
-# Party coordination travels in shared-memory messages. The issuer heartbeats the
-# order, so a client that closes mid-run does not leave the party buying forever.
-ORDER_HEARTBEAT_S = 2.0
-ORDER_STALE_S = 20.0
-STATUS_REFRESH_S = 1.0
+# A party buy is one command per account, so there is nothing to heartbeat: the
+# receiver marks its message running and then finished, and this side only stops
+# reading after this long.
 PARTY_RUN_TIMEOUT_S = 900.0
-
-_ORDER_TAG = "order"
-_CANCEL_TAG = "cancel"
-_STATUS_TAG = "status"
 
 _MSG = PySystem.Console.MessageType
 
 _SETTINGS_SECTION = "Settings"
 _KEY_THRESHOLD = "StorageGoldThreshold"
 _KEY_MAX_ECTO = "MaxEctoPerRun"
-_KEY_CLOSE_ALTS = "CloseAltsWhenDone"
 
 DEFAULT_THRESHOLD = 500_000
 
@@ -106,12 +96,9 @@ _settings_loaded = False
 _ini_key = ""
 _threshold = DEFAULT_THRESHOLD
 _max_ecto = 0  # 0 means "no cap": buy until the storage balance hits the threshold
-_close_alts = True  # switch this widget off on the accounts that already finished
 _running = False
 _status = "idle"
 _last_metrics: dict | None = None
-# Structured outcome of the last sequence; the party order publishes it verbatim.
-_last_outcome: dict | None = None
 # The trader lookup walks every agent in the map, so the window caches it.
 _trader_display: tuple[float, float] | None = None
 # Same reason: the party scan walks every account of the shared memory.
@@ -123,85 +110,6 @@ _display_timer = ThrottledTimer(1_000)
 def _log(message: str, message_type: PySystem.Console.MessageType = PySystem.Console.MessageType.Info) -> None:
     """Console line that names the widget, so every message is attributable."""
     PySystem.Console.Log(MODULE_NAME, message, message_type)
-
-
-def _extra(message: Any, index: int) -> str:
-    """Read one ExtraData slot of a shared message as text."""
-    try:
-        raw = message.ExtraData[index]
-    except Exception:
-        return ""
-    try:
-        return "".join(ch for ch in raw if ch != "\0").rstrip()
-    except Exception:
-        return ""
-
-
-def _as_int(value: object, default: int = 0) -> int:
-    """Coerce a JSON scalar to int without trusting its type."""
-    try:
-        return int(float(str(value)))
-    except Exception:
-        return default
-
-
-def _pack(payload: dict[str, object]) -> str:
-    try:
-        return json.dumps(payload, separators=(",", ":"))
-    except Exception:
-        return ""
-
-
-def _unpack(raw: str) -> dict[str, object]:
-    try:
-        value = json.loads(raw or "{}")
-    except Exception:
-        return {}
-    return value if isinstance(value, dict) else {}
-
-
-_ORDER_COMMAND: Any = None
-_ORDER_COMMAND_RESOLVED = False
-
-
-def _order_command() -> Any:
-    """Resolve the coordination command once, and say why when it is missing.
-
-    A client that was running before the command existed keeps the old enum in
-    memory: the member is on disk but not in the live class. Reporting that once
-    is better than failing on every heartbeat, and it names the fix.
-    """
-    global _ORDER_COMMAND, _ORDER_COMMAND_RESOLVED
-    if not _ORDER_COMMAND_RESOLVED:
-        _ORDER_COMMAND_RESOLVED = True
-        _ORDER_COMMAND = getattr(SharedCommandType, "EctoBuyerOrder", None)
-        if _ORDER_COMMAND is None:
-            _log(
-                "This client's SharedCommandType has no EctoBuyerOrder. Update the "
-                "library files and restart the client; the party order is disabled "
-                "until then.",
-                _MSG.Error,
-            )
-    return _ORDER_COMMAND
-
-
-def _send(email: str, tag: str, payload: dict[str, object], note: str = "") -> bool:
-    """Send one coordination message to another account of the party."""
-    command = _order_command()
-    if command is None:
-        return False
-    try:
-        GLOBAL_CACHE.ShMem.SendMessage(
-            _my_email(),
-            email,
-            command,
-            (0.0, 0.0, 0.0, 0.0),
-            (tag, _pack(payload), str(note)[:60], ""),
-        )
-        return True
-    except Exception as exc:
-        _log(f"Could not message {email}: {exc}", _MSG.Warning)
-        return False
 
 
 def _my_email() -> str:
@@ -278,10 +186,6 @@ def _party_peers() -> list[AccountStruct]:
     return peers
 
 
-def _emails(raw: str) -> list[str]:
-    return [part.strip().lower() for part in str(raw or "").split("|") if part.strip()]
-
-
 def _close_self(reason: str) -> None:
     """Switch this widget off so its window does not linger on an idle account."""
     _log(f"Closing {MODULE_NAME} on this account: {reason}.")
@@ -293,19 +197,17 @@ def _close_self(reason: str) -> None:
 
 def _load_settings() -> None:
     """Read the stored configuration once per session."""
-    global _settings_loaded, _threshold, _max_ecto, _close_alts
+    global _settings_loaded, _threshold, _max_ecto
     if _settings_loaded:
         return
     _threshold = max(0, int(_settings.get_int(_SETTINGS_SECTION, _KEY_THRESHOLD, DEFAULT_THRESHOLD)))
     _max_ecto = max(0, int(_settings.get_int(_SETTINGS_SECTION, _KEY_MAX_ECTO, 0)))
-    _close_alts = bool(_settings.get_bool(_SETTINGS_SECTION, _KEY_CLOSE_ALTS, True))
     _settings_loaded = True
 
 
 def _save_settings() -> None:
     _settings.set(_SETTINGS_SECTION, _KEY_THRESHOLD, int(_threshold))
     _settings.set(_SETTINGS_SECTION, _KEY_MAX_ECTO, int(_max_ecto))
-    _settings.set(_SETTINGS_SECTION, _KEY_CLOSE_ALTS, bool(_close_alts))
 
 
 def _character_gold() -> int:
@@ -364,7 +266,7 @@ def _trader_position() -> tuple[float, float] | None:
 
 def _buy_coroutine(position: tuple[float, float]):
     """Drive the owner routine and keep the widget state in sync."""
-    global _running, _status, _last_metrics, _last_outcome
+    global _running, _status, _last_metrics
     try:
         metrics = yield from Routines.Yield.Merchant.BuyEctoplasm(
             x=float(position[0]),
@@ -378,7 +280,6 @@ def _buy_coroutine(position: tuple[float, float]):
         _last_metrics = metrics or {}
         bought = int(_last_metrics.get("bought_items", 0) or 0)
         _status = f"done: {bought} ecto bought"
-        _last_outcome = {"state": "done", "bought": bought, "msg": _status}
         _log(
             f"Bought {bought} ecto. Storage gold {_format_gold(_storage_gold())}"
             f" (threshold {_format_gold(_threshold)})."
@@ -387,7 +288,6 @@ def _buy_coroutine(position: tuple[float, float]):
         )
     except Exception as error:
         _status = f"error: {error}"
-        _last_outcome = {"state": "error", "bought": 0, "msg": str(error)}
         _log(f"Buy routine failed: {error}", PySystem.Console.MessageType.Error)
     finally:
         _running = False
@@ -395,7 +295,7 @@ def _buy_coroutine(position: tuple[float, float]):
 
 def _start_buy() -> bool:
     """Start one buy sequence. Returns whether it actually started."""
-    global _running, _status, _last_outcome
+    global _running, _status
     if _running:
         return False
     if not Routines.Checks.Map.MapValid():
@@ -417,7 +317,6 @@ def _start_buy() -> bool:
         return False
     _running = True
     _status = "buying"
-    _last_outcome = None
     _log(
         f"Starting: character {_format_gold(_character_gold())},"
         f" storage {_format_gold(storage_gold)}, threshold {_format_gold(_threshold)},"
@@ -427,196 +326,48 @@ def _start_buy() -> bool:
     return True
 
 
-class _PartyOrder:
-    """Obeys the order another account of this party sends this one.
+class _PartyBuyRun:
+    """Asks every alt of the party to buy, and follows their messages.
 
-    The only path that buys without a click. It obeys an order that comes from an
-    account of the same party and stays alive: the issuer re-sends it every
-    heartbeat, and an order that stops arriving goes stale so this account stands
-    down. The issuer never obeys its own order, which keeps the coordinating
-    account's purchase behind its own button.
+    The request is the framework's own ``SharedCommandType.MerchantMaterials`` in
+    its ``buy_ectoplasm`` mode: the command the bot states already use, handled by
+    the Messaging widget of each client. An alt therefore buys with this widget
+    switched off, and no coordination protocol of this module exists.
+
+    Progress comes from the shared-memory slot of each message: the receiving
+    client marks it running when the buy starts and finished when it ends, which is
+    the same signal the bot states wait on. The metrics of each account go to that
+    account's console, where its own buy already reports them.
     """
 
     def __init__(self) -> None:
-        self.session = ""
-        self.sender = ""
-        self.order: dict[str, object] | None = None
-        self.done: set[str] = set()      # sessions this account already answered
-        self.closed: set[str] = set()    # sessions this account already closed itself for
-        self.active = False              # this account is executing an order right now
-        self.close_after = False
-        self._order_at = 0.0
-        self._last_status = 0.0
-
-    def handle_message(self, message: Any) -> bool:
-        """Feed one coordination message. True when it was an order or a cancel."""
-        tag = _extra(message, 0).strip().lower()
-        if tag not in (_ORDER_TAG, _CANCEL_TAG):
-            return False
-
-        payload = _unpack(_extra(message, 1))
-        session = str(payload.get("s") or "").strip()
-        sender = str(message.SenderEmail or "").strip().lower()
-        me = _my_email()
-        if not session or not me:
-            return True
-
-        if sender == me:
-            # The issuer never executes its own order: on the coordinating account
-            # the only purchase path is the "Buy on main" button.
-            self.done.add(session)
-            return True
-
-        if tag == _CANCEL_TAG:
-            self.done.add(session)
-            self.order = None
-            if session not in self.closed and not _running:
-                self.closed.add(session)
-                if self.close_after or bool(payload.get("c")):
-                    _close_self("the party run ended before this account started")
-            return True
-
-        if session in self.done:
-            return True
-
-        my_party = _my_party_id()
-        issuer_party = _account_party_id(_account(sender))
-        if not my_party or issuer_party != my_party:
-            self.done.add(session)
-            _log(
-                f"Party run ignored: issuer {sender or '?'} is in party {issuer_party},"
-                f" this account is in party {my_party}.",
-                _MSG.Warning,
-            )
-            return True
-
-        self.session = session
-        self.sender = sender
-        self.order = payload
-        self.close_after = bool(payload.get("c"))
-        self._order_at = time.monotonic()
-        self.tick()
-        return True
-
-    def tick(self) -> None:
-        """Follow an active run, and stand down when the order stops arriving."""
-        if self.active:
-            # A purchase already in flight is never aborted by a cancel or a stale
-            # order; it is followed to its end so the issuer gets the final status.
-            self._watch()
-            return
-
-        if not self.order:
-            return
-
-        if time.monotonic() - self._order_at > ORDER_STALE_S:
-            session = self.session
-            self.done.add(session)
-            self.order = None
-            _log(
-                f"Party run {session} stood down: the order stopped arriving.",
-                _MSG.Warning,
-            )
-            if self.close_after and not _running and session not in self.closed:
-                self.closed.add(session)
-                _close_self("the party run ended before this account started")
-            return
-
-        if _running or self.session in self.done:
-            return
-
-        self._start()
-
-    def _start(self) -> None:
-        global _threshold, _max_ecto, _last_outcome
-        session = self.session
-        payload = self.order or {}
-        self.done.add(session)
-        # The issuer's terms win: this run uses its threshold and cap.
-        _threshold = max(0, _as_int(payload.get("t"), _threshold))
-        _max_ecto = max(0, _as_int(payload.get("m"), _max_ecto))
-        _save_settings()
-
-        self.active = True
-        self._last_status = 0.0
-
-        if not _start_buy():
-            # _start_buy explains the refusal in the window status, and the outcome
-            # records it so the issuer's panel stops waiting for this account.
-            reason = str(_status).replace("waiting: ", "", 1)
-            self._report("skipped", reason, 0)
-            _last_outcome = {"state": "skipped", "bought": 0, "msg": reason}
-            self.active = False
-            self.order = None
-            _log(f"Party run {session} skipped: {_status}", _MSG.Warning)
-            if self.close_after:
-                self.closed.add(session)
-                _close_self("nothing to do for this account")
-            return
-
-        self._report("running", "buying", 0)
-        _log(f"Party run {session}: buying (threshold {_threshold}).", _MSG.Success)
-
-    def _watch(self) -> None:
-        """Follow the local run. A purchase in flight is never aborted."""
-        now = time.monotonic()
-        if _running:
-            if now - self._last_status >= STATUS_REFRESH_S:
-                self._last_status = now
-                self._report("running", _status, 0)
-            return
-
-        outcome = _last_outcome or {}
-        state = str(outcome.get("state", "done"))
-        msg = str(outcome.get("msg", _status))
-        bought = _as_int(outcome.get("bought"), 0)
-        self._report(state, msg, bought)
-        self.active = False
-        self.order = None
-        _log(f"Party run {self.session}: {state} ({msg}).")
-        if self.close_after:
-            self.closed.add(self.session)
-            _close_self("party run finished")
-
-    def _report(self, state: str, msg: str, bought: int) -> None:
-        if not self.sender:
-            return
-        _send(
-            self.sender,
-            _STATUS_TAG,
-            {
-                "s": self.session,
-                "st": state,
-                "b": int(bought),
-                "g": int(_storage_gold()),
-            },
-            note=msg,
-        )
-
-
-class _PartyLauncher:
-    """Asks the alts of this party to buy, and follows what each one reports.
-
-    The request is the framework's SharedCommandType.EnableWidget message, which
-    the receiving client handles in its Messaging widget; the terms travel in an
-    EctoBuyerOrder message addressed to each account, and each account answers with
-    a status message. This state only exists on the account that pressed the button.
-    """
-
-    def __init__(self) -> None:
-        self.session = ""
         self.accounts: list[str] = []
         self.names: dict[str, str] = {}
-        self.results: dict[str, str] = {}
-        self.gold: dict[str, int] = {}
-        self.tracking = False
+        self.slots: dict[str, int] = {}
+        self.errors: dict[str, str] = {}
         self.started = 0.0
-        self._last_beat = 0.0
+        self.tracking = False
+
+    def result(self, email: str) -> str:
+        """What this account's message says right now."""
+        error = self.errors.get(email, "")
+        if error:
+            return f"error: {error}"
+        index = int(self.slots.get(email, -1))
+        if index < 0:
+            return "error: no free shared-memory slot"
+        try:
+            message = GLOBAL_CACHE.ShMem.GetInbox(index)
+        except Exception as exc:
+            return f"error: {exc}"
+        if message is None or not bool(getattr(message, "Active", False)):
+            return "done"
+        return "buying" if bool(getattr(message, "Running", False)) else "waiting"
 
     def start(self) -> None:
-        """Ask every alt of this party to buy. This account never buys on this path."""
+        """Send the buy request to every other account of this party."""
         if self.tracking:
-            _log("A party run is already in flight.", _MSG.Warning)
+            _log("A party buy is already in flight.", _MSG.Warning)
             return
 
         me = _my_email()
@@ -628,170 +379,96 @@ class _PartyLauncher:
         if not peers:
             _log(
                 f"No other account of this party is visible (party {_my_party_id()})."
-                " Accept the invites first, or check that the alts run this widget.",
+                " Accept the invites first.",
                 _MSG.Warning,
             )
             return
 
-        self.accounts = []
-        self.names = {}
-        self.results = {}
-        self.gold = {}
-        asked = 0
+        position = _trader_position()
+        if position is None:
+            _log(f"No '{TRADER_NAME}' in this map: nothing to ask for.", _MSG.Warning)
+            return
+
+        x, y = float(position[0]), float(position[1])
+        extra = ("buy_ectoplasm", "1", str(int(_max_ecto)), "")
+
+        self.clear()
         for acc in peers:
             email = str(acc.AccountEmail or "").strip().lower()
             if not email:
                 continue
             self.accounts.append(email)
             self.names[email] = str(acc.AgentData.CharacterName or "unnamed")
-            self.results[email] = "waiting"
             try:
-                GLOBAL_CACHE.ShMem.SendMessage(
-                    me, email, SharedCommandType.EnableWidget, (0, 0, 0, 0), (WIDGET_NAME, "", "", "")
+                index = int(
+                    GLOBAL_CACHE.ShMem.SendMessage(
+                        me,
+                        email,
+                        SharedCommandType.MerchantMaterials,
+                        (x, y, float(_threshold), float(_threshold)),
+                        extra,
+                    )
                 )
-                asked += 1
             except Exception as exc:
-                self.results[email] = f"error: {exc}"
-                _log(f"Could not ask {email} to open the widget: {exc}", _MSG.Warning)
+                self.errors[email] = str(exc)
+                _log(f"Could not ask {email} to buy: {exc}", _MSG.Warning)
+                continue
+            self.slots[email] = index
+            if index < 0:
+                self.errors[email] = "no free shared-memory slot"
 
         if not self.accounts:
-            _log("None of the party peers could be addressed: nothing to start.", _MSG.Warning)
-            self.results = {}
-            self.names = {}
-            return
-
-        self.session = f"e{int(time.time() * 1000)}"
-        self.started = time.time()
-        self.tracking = True
-        if _order_command() is None:
-            # No point heartbeating a command this client does not know: the reason
-            # is already logged once, and the accounts are left untouched.
+            _log("None of the party peers could be addressed: nothing was sent.", _MSG.Warning)
             self.clear()
             return
-        self._beat(False)
+
+        self.started = time.monotonic()
+        self.tracking = True
         _log(
-            f"Party run {self.session}: {len(self.accounts)} alt(s), {asked} asked to buy."
-            " This account does not buy on this path.",
+            f"Party buy: asked {len(self.accounts)} alt(s) at threshold"
+            f" {_format_gold(_threshold)}. This account does not buy on this path.",
             _MSG.Info,
         )
 
-    def _beat(self, cancelled: bool) -> None:
-        """Send the order, or the cancel, to every account that still owes an answer."""
-        tag = _CANCEL_TAG if cancelled else _ORDER_TAG
-        payload = {
-            "s": self.session,
-            "t": int(_threshold),
-            "m": int(_max_ecto),
-            "c": 1 if _close_alts else 0,
-        }
-        for email in self.accounts:
-            if not cancelled and not _pending(self.results.get(email, "waiting")):
-                continue
-            _send(email, tag, payload)
-        self._last_beat = time.monotonic()
-
     def tick(self) -> None:
-        """Heartbeat the order and follow the answers."""
+        """Stop following when every account answered, or after the timeout."""
         if not self.tracking:
             return
-        if time.time() - self.started > PARTY_RUN_TIMEOUT_S:
-            self.stop("timed out")
-            return
-        if time.monotonic() - self._last_beat >= ORDER_HEARTBEAT_S:
-            self._beat(False)
-        if self._finished():
+        if time.monotonic() - self.started > PARTY_RUN_TIMEOUT_S:
             self.tracking = False
-            _log(f"Party run {self.session} finished.", _MSG.Success)
-
-    def handle_message(self, message: Any) -> bool:
-        """Feed one status message. True when it belonged to this run."""
-        if _extra(message, 0).strip().lower() != _STATUS_TAG:
-            return False
-        payload = _unpack(_extra(message, 1))
-        session = str(payload.get("s") or "").strip()
-        sender = str(message.SenderEmail or "").strip().lower()
-        if session != self.session or sender not in self.results:
-            return True
-        state = str(payload.get("st") or "").strip()
-        if not state:
-            return True
-        self.results[sender] = _compose(state, _extra(message, 2).strip())
-        self.gold[sender] = _as_int(payload.get("g"), 0)
-        if not _pending(self.results[sender]):
             _log(
-                f"Party run {self.session}: {self.names.get(sender, sender)} ->"
-                f" {self.results[sender]} (storage {_format_gold(self.gold[sender])}).",
-                _MSG.Success if str(state).lower().startswith("done") else _MSG.Info,
+                f"Party buy: stopped following after {int(PARTY_RUN_TIMEOUT_S)} s."
+                " Whatever each account bought stays bought.",
+                _MSG.Warning,
             )
-        return True
-
-    def _finished(self) -> bool:
-        if _running:
-            return False
-        return not any(_pending(result) for result in self.results.values())
-
-    def stop(self, reason: str = "stopped") -> None:
-        """Tell the party to stand down. A purchase already in flight finishes."""
-        if not self.session:
             return
-        for email, result in list(self.results.items()):
-            if _pending(result):
-                self.results[email] = f"cancelled ({reason})"
-        self._beat(True)
-        _log(f"Party run {self.session} stopped: {reason}.", _MSG.Warning)
-        self.tracking = False
+        if self.finished():
+            self.tracking = False
+            _log("Party buy finished: every account answered.", _MSG.Success)
+
+    def finished(self) -> bool:
+        return all(not _pending(self.result(email)) for email in self.accounts)
 
     def clear(self) -> None:
-        self.session = ""
         self.accounts = []
         self.names = {}
-        self.results = {}
-        self.gold = {}
+        self.slots = {}
+        self.errors = {}
+        self.started = 0.0
         self.tracking = False
 
 
-_order = _PartyOrder()
-_launcher = _PartyLauncher()
-
-
-def ecto_handle_shared_message(message: Any) -> None:
-    """Entry point the Messaging widget calls for an EctoBuyerOrder message.
-
-    Declared the way Pycons declares `pycons_handle_shared_message`: the dispatcher
-    owns the message lifecycle and this widget only reads the payload. A disabled
-    widget ignores orders: the module stays loaded after disable, so without this
-    guard an off account would still obey one.
-    """
-    try:
-        widget = get_widget_handler().get_widget_info(WIDGET_NAME)
-        if widget is None or not bool(getattr(widget, "enabled", False)):
-            return
-        if _order.handle_message(message):
-            return
-        _launcher.handle_message(message)
-    except Exception as exc:
-        _log(f"Coordination message failed: {exc}", _MSG.Error)
+_party_run = _PartyBuyRun()
 
 
 def update() -> None:
-    """Non-UI hook: never buys on its own, only obeys a party order."""
+    """Non-UI hook: follows a party buy. This widget never buys on its own."""
     _load_settings()
-    _order.tick()
-    _launcher.tick()
-
-
-def _compose(state: str, msg: str) -> str:
-    """One display line, without repeating the state word twice."""
-    text = str(msg or "").strip()
-    if not text:
-        return state
-    if state and text.lower().startswith(state.lower()):
-        return text
-    return f"{state}: {text}" if state else text
+    _party_run.tick()
 
 
 def _pending(result: str) -> bool:
-    """True while an account has not answered the order yet."""
+    """True while an account's buy has not finished yet."""
     return str(result).lower().startswith(("waiting", "running", "buying", "starting"))
 
 
@@ -839,7 +516,7 @@ def tooltip() -> None:
 
 def draw() -> None:
     """Render the widget window."""
-    global _ini_key, _threshold, _max_ecto, _close_alts, _trader_display
+    global _ini_key, _threshold, _max_ecto, _trader_display
     global _peer_count, _party_id_display
 
     _load_settings()
@@ -885,33 +562,30 @@ def draw() -> None:
             if PyImGui.button("Buy on main"):
                 _start_buy()
             PyImGui.same_line()
-            if _launcher.tracking:
-                PyImGui.text_disabled("party run in flight")
+            if _party_run.tracking:
+                PyImGui.text_disabled("party buy in flight")
             elif PyImGui.button(f"Buy on alts ({_peer_count})##buy_alts"):
-                _launcher.start()
-
-        new_close = PyImGui.checkbox("Close the widget on the alts when done", _close_alts)
-        if new_close != _close_alts:
-            _close_alts = bool(new_close)
-            _save_settings()
+                _party_run.start()
 
         PyImGui.text_wrapped(f"Status: {_status}")
 
-        if _order.session:
-            PyImGui.text(f"Party order: {_order.session}")
-
-        if _launcher.results:
-            answered = sum(1 for result in _launcher.results.values() if not _pending(result))
+        if _party_run.accounts:
+            answered = sum(
+                1 for email in _party_run.accounts if not _pending(_party_run.result(email))
+            )
             PyImGui.separator()
-            PyImGui.text(f"Party run {_launcher.session}: {answered} / {len(_launcher.results)} answered")
-            for email, result in _launcher.results.items():
-                name = _launcher.names.get(email, email)
+            PyImGui.text(f"Party buy: {answered} / {len(_party_run.accounts)} answered")
+            for email in _party_run.accounts:
+                result = _party_run.result(email)
+                name = _party_run.names.get(email, email)
                 PyImGui.text_colored(f"{name}: {result}", _result_color(result))
-            if _launcher.tracking:
-                if PyImGui.button("Stop party run"):
-                    _launcher.stop("stopped from this account")
+            if _party_run.tracking:
+                # The command has no cancel: a buy already running on an account
+                # finishes there. This only stops following it here.
+                if PyImGui.button("Stop following##stop_party_buy"):
+                    _party_run.clear()
             elif PyImGui.button("Clear party log"):
-                _launcher.clear()
+                _party_run.clear()
 
         if _trader_display is None:
             PyImGui.text_colored(f"No '{TRADER_NAME}' in this map.", (255, 190, 80, 255))
@@ -947,23 +621,20 @@ def on_enable() -> None:
     coroutine manager, and clearing the flag here would let a second sequence start
     on top of the first one.
     """
-    global _status, _last_metrics, _last_outcome, _trader_display
+    global _status, _last_metrics, _trader_display
     _status = "idle"
     _last_metrics = None
-    _last_outcome = None
     _trader_display = None
     _display_timer.Reset()
 
 
 def on_disable() -> None:
-    """Switched off from the manager or from the window's X: stand the party down.
+    """Switched off from the manager or from the window's X: stop following.
 
-    Only the account that started the run has a launcher, so this is a no-op on an
-    alt. A purchase already in flight is not aborted: the order only stops the
-    accounts that have not started yet.
+    A party buy is not cancelled: the command has no cancel, so an account that is
+    already buying finishes there, and this account simply forgets the run.
     """
-    if _launcher.tracking:
-        _launcher.stop("the widget was closed on the issuing account")
+    _party_run.clear()
 
 
 if __name__ == "__main__":

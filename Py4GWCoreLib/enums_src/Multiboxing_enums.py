@@ -77,7 +77,11 @@ class SharedCommandType(IntEnum):
     ConsoleMessage = auto()
     SetHeadlessLooting = auto()
     SetResurrectionScroll = auto()
-    EctoBuyerOrder = auto() # privately Handled Command, by the Ecto Buyer widget
+    # Was EctoBuyerOrder, the Ecto Buyer widget's private command. The widget now
+    # uses MerchantMaterials' own buy_ectoplasm mode, so the name is gone; the slot
+    # stays because command numbers travel between clients running different builds
+    # and the members below must not shift.
+    ReservedEctoBuyerCommand = auto()
 
     # Nicholas / generic collector exchange.
     # IMPORTANT: appended at the end so existing SharedCommandType values do not shift.
