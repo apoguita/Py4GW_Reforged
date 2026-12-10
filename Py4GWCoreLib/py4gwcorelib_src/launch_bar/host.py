@@ -339,6 +339,12 @@ class LaunchBarHost:
         if PyImGui.menu_item("Disable" if on else "Enable", "", False, meta is not None) and wid:
             if runtime is not None:
                 runtime.toggle(wid)
+        hidden = bool(meta and meta.windows_hidden)
+        # only for a show/hide tile: the widget must keep a button that brings its windows back
+        hides = bool(tile and tile.toggles_window)
+        if PyImGui.menu_item("Show window" if hidden else "Hide window", "", False, on and hides) and wid:
+            if runtime is not None:
+                runtime.set_windows_hidden(wid, not hidden)
         cfg = bool(meta and meta.configuring)
         if PyImGui.menu_item("Stop configuring" if cfg else "Configure", "", False,
                              bool(meta and meta.configurable)) and wid:
@@ -347,6 +353,9 @@ class LaunchBarHost:
         PyImGui.separator()
 
         # ---- the item / empty cell under the cursor ----
+        widget_tile = tile is not None and editable and bool(tile.widget_id)
+        if PyImGui.menu_item("Click hides the window", "", hides, widget_tile) and tile:
+            tile.toggles_window = not hides
         sizable = tile is not None and editable
         if PyImGui.menu_item("Grow width", "", False, sizable) and tile:
             bar.resize_tile(tile.id, tile.w + 1, tile.h)
@@ -423,7 +432,12 @@ class LaunchBarHost:
             label, texpath = self._tile_face(bar, tile, meta, fmeta)
             if meta is not None:
                 active = bool(meta.enabled)
-                state = "Active - click to stop" if active else "Inactive - click to launch"
+                if not active:
+                    state = "Inactive - click to launch"
+                elif not tile.toggles_window:
+                    state = "Active - click to stop"
+                else:
+                    state = "Active - click to %s the window" % ("show" if meta.windows_hidden else "hide")
                 tooltip = "%s\n%s\n%s" % (meta.name, meta.category, state)
                 fill = mask if (active and ind_mask_on) else 0
                 ol = outline if (active and ind_outline_on) else 0
@@ -515,7 +529,10 @@ class LaunchBarHost:
             if widget_id:
                 runtime = getattr(manager, "runtime", None)
                 if runtime is not None:
-                    runtime.toggle(widget_id)
+                    if tile.toggles_window:
+                        runtime.toggle_window(widget_id)
+                    else:
+                        runtime.toggle(widget_id)
             elif action:
                 manager.do_action(action)
             elif function_id:

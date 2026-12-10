@@ -47,6 +47,14 @@ def _get_profiling():
 _widgets_revision = 0
 
 
+# Widget whose callback is executing, so library code it calls can tell who it runs for.
+_running_widget: "Widget | None" = None
+
+
+def get_running_widget() -> "Widget | None":
+    return _running_widget
+
+
 def _bump_widgets_revision() -> None:
     global _widgets_revision
     _widgets_revision += 1
@@ -338,6 +346,8 @@ class Widget:
     ini_path: str = ""            # "Widgets/folder"
     ini_filename: str = ""        # "script_name.ini"
         
+    has_window_button: bool = field(default=False, init=False)  # a launch bar tile hides/shows its windows
+
     # Extracted callbacks (will be populated in __post_init__)
     main: Optional[Callable] = field(default=None, init=False)
     configure: Optional[Callable] = field(default=None, init=False)
@@ -353,6 +363,7 @@ class Widget:
     __enabled: bool = field(default=False, init=False,)
     __configuring: bool = field(default=False, init=False)
     __paused: bool = field(default=False, init=False)
+    __windows_hidden: bool = field(default=False, init=False)
     
     # Optional properties to be displayed in widget manager ui
     name : str = field(default="", init=False, repr=False)
@@ -376,6 +387,21 @@ class Widget:
         """Check if the widget is in configuring state"""
         return self.__configuring
     
+    @property
+    def windows_hidden(self) -> bool:
+        """Check if the widget runs with its ImGui windows hidden"""
+        return self.__windows_hidden
+
+    def set_windows_hidden(self, hidden: bool) -> None:
+        """Hide or show the widget's windows while its callbacks keep running.
+
+        Session state only: starting the widget always shows its windows again, so a
+        widget can never come up invisible with no button left to bring it back.
+        """
+        if self.__windows_hidden != hidden:
+            self.__windows_hidden = hidden
+            _bump_widgets_revision()
+
     def load_module(self) -> bool:
         """Load the module if not already loaded"""
         if self.module is not None:
@@ -501,7 +527,7 @@ class Widget:
         def wrap_profiler(key: str, fn: Callable):
             # We return a NEW function (lambda) that the C++ Callback system 
             # will store and execute every frame.
-            def callback_wrapper():
+            def run():
                 profiling = _get_profiling()
                 if profiling.enabled:
                     # Executes fn() inside the profiling scope
@@ -509,6 +535,21 @@ class Widget:
                 else:
                     # Executes fn() normally
                     return fn()
+
+            def callback_wrapper():
+                global _running_widget
+                # "update" runs outside the ImGui frame, so it has no window to hide.
+                hide = key != "update" and self.windows_hidden
+                _running_widget = self
+                if hide:
+                    # ImGui neither renders nor hit-tests a window begun at alpha 0.
+                    PyImGui.push_style_var(PyImGui.ImGuiStyleVar.Alpha, 0.0)
+                try:
+                    return run()
+                finally:
+                    _running_widget = None
+                    if hide:
+                        PyImGui.pop_style_var(1)
             
             return callback_wrapper
        
@@ -573,6 +614,7 @@ class Widget:
         if self.enabled and self.module is not None:
             return  # Already enabled
 
+        self.__windows_hidden = False
         # enable widget only if module loads successfully
         self.__enabled = self.load_module()
         _bump_widgets_revision()

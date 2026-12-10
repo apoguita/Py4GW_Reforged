@@ -85,6 +85,7 @@ class WidgetMeta:
     configurable: bool
     folder: str = ""       # normalized "/"-separated folder path (from widget_path) for the tree
     configuring: bool = False   # is its configure panel currently open
+    windows_hidden: bool = False   # running with its windows hidden
 
 
 def _handler():
@@ -115,6 +116,7 @@ class WidgetRuntime:
             configurable=configurable,
             folder=folder,
             configuring=bool(getattr(w, "configuring", False)),
+            windows_hidden=bool(getattr(w, "windows_hidden", False)),
         )
 
     def list_widgets(self) -> list[WidgetMeta]:
@@ -226,6 +228,39 @@ class WidgetRuntime:
                 h.enable_widget(w.plain_name)
             except Exception:
                 pass
+
+    def set_windows_hidden(self, widget_id: str, hidden: bool) -> None:
+        """Hide or show a widget's windows; the widget keeps running."""
+
+        w = self._widget(widget_id)
+        if w is not None:
+            w.set_windows_hidden(hidden)
+
+    def set_window_buttons(self, widget_ids: set[str]) -> None:
+        """Tell each widget whether a tile hides and shows its windows.
+
+        A widget that loses its last such tile gets its windows back, however the tile went away.
+        """
+
+        h = _handler()
+        if h is None:
+            return
+        for widget_id, w in h.widgets.items():
+            has_button = widget_id in widget_ids
+            if w.has_window_button and not has_button:
+                w.set_windows_hidden(False)
+            w.has_window_button = has_button
+
+    def toggle_window(self, widget_id: str) -> None:
+        """Start a stopped widget; hide or show the windows of a running one."""
+
+        w = self._widget(widget_id)
+        if w is None:
+            return
+        if w.enabled:
+            w.set_windows_hidden(not w.windows_hidden)
+        else:
+            self.toggle(widget_id)
 
     # ---- global widget-manager actions (browser toolbar) ---------------------------
     def is_optional_paused(self) -> bool:

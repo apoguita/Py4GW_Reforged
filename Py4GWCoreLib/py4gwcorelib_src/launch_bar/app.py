@@ -46,13 +46,7 @@ def _ensure_action_tile(bar, action: str, name: str) -> None:
 
     if any(t.action == action for t in bar.tiles):
         return
-    if bar.first_free_block(1, 1) is None:
-        # Full bar — grow the launchpad to make room (a +1 on the major axis always frees a slot).
-        if bar.is_horizontal:
-            bar.columns = bar.columns + 1
-        else:
-            bar.rows = bar.rows + 1
-    tile = bar.add_tile(1, 1)
+    tile = bar.add_tile_growing()
     if tile is not None:
         tile.action = action
         tile.name = name
