@@ -470,6 +470,7 @@ class AutoClickChestsController:
         return is_chest
 
     def _nearest_unclicked_chest(self) -> int:
+        from Py4GWCoreLib.Agent import Agent
         from Py4GWCoreLib.AgentArray import AgentArray
 
         now = time.monotonic()
@@ -477,11 +478,17 @@ class AutoClickChestsController:
         gadgets = AgentArray.GetGadgetArray()
         gadgets = AgentArray.Filter.ByDistance(gadgets, player_pos, float(self.config.max_range))
         gadgets = AgentArray.Sort.ByDistance(gadgets, player_pos)
+        # A dungeon bot may have to claim its quest reward before it opens the end chest.
+        reserved = BotRegistry.reserved_gadgets()
         for agent_id in gadgets:
             if agent_id in self._clicked or self._retry_after.get(agent_id, 0.0) > now:
                 continue
-            if self._is_chest(agent_id):
-                return agent_id
+            if not self._is_chest(agent_id):
+                continue
+            if reserved and int(Agent.GetGadgetID(agent_id) or 0) in reserved:
+                self._note_wait(agent_id, "the running bot opens it")
+                continue
+            return agent_id
         return 0
 
     @staticmethod

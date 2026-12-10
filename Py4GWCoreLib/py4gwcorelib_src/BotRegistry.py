@@ -4,6 +4,9 @@
 construction. References are weak: a bot whose widget is unloaded drops out on its own.
 
 Only bots this module paused are resumed, so a bot the user paused stays paused.
+
+A bot that clicks some gadgets itself, such as a dungeon end chest, lists their gadget ids in a
+``reserved_gadget_ids`` attribute; system features leave those alone while the bot runs.
 """
 
 import weakref
@@ -48,6 +51,11 @@ def _set_paused(bot: Any, paused: bool) -> None:
 def running_bots() -> list[Any]:
     """Every registered bot that is started and not paused."""
     return [bot for bot in list(_bots) if _is_running(bot)]
+
+
+def reserved_gadgets() -> set[int]:
+    """Gadget ids that the running bots click themselves."""
+    return {int(gadget_id) for bot in running_bots() for gadget_id in getattr(bot, "reserved_gadget_ids", ())}
 
 
 def pause_running() -> list[Any]:

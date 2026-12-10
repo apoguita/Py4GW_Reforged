@@ -83,6 +83,17 @@ class BotRegistryTests(unittest.TestCase):
         # A bot the user paused is left paused.
         self.assertTrue(user_paused_tree.IsPaused())
 
+    def test_gadgets_are_reserved_only_while_the_bot_runs(self):
+        bot, other = TreeBot(), TreeBot()
+        setattr(bot, "reserved_gadget_ids", (8932,))
+        self.reg.register(bot)
+        self.reg.register(other)
+
+        self.assertEqual(self.reg.reserved_gadgets(), {8932})
+
+        bot.Pause()
+        self.assertEqual(self.reg.reserved_gadgets(), set())
+
     def test_bot_stopped_while_paused_is_not_resumed(self):
         fsm_bot, tree_bot = FsmBot(), TreeBot()
         self.reg.register(fsm_bot)
