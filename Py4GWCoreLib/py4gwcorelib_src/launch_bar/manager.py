@@ -26,6 +26,7 @@ from .model import BarSide
 from .model import LaunchBar
 from .model import LaunchBarSet
 from .model import Tile
+from .model import model_revision
 from .widget_runtime import WidgetRuntime
 
 _SIDES = [(BarSide.LEFT, "L"), (BarSide.RIGHT, "R"), (BarSide.TOP, "T"), (BarSide.BOTTOM, "B")]
@@ -71,6 +72,7 @@ class LaunchBarManager:
         # frame; cache a per-bar signature so the sort + per-item Tile reallocation is skipped
         # on the (almost every) frame where nothing changed.
         self._preset_sigs: dict[str, tuple] = {}
+        self._window_buttons_sig: tuple | None = None
         for bar in bar_set.bars:
             self._ensure_host(bar)
 
@@ -245,6 +247,17 @@ class LaunchBarManager:
             if bar.source != "manual":
                 self._sync_preset_bar(bar)
 
+    def _sync_window_buttons(self) -> None:
+        """Let widgets know which of them have a show/hide tile, on any bar. Runs on change only."""
+
+        sig = (model_revision(), self.runtime.revision())
+        if sig == self._window_buttons_sig:
+            return
+        self._window_buttons_sig = sig
+        self.runtime.set_window_buttons(
+            {t.widget_id for bar in self.bar_set.bars for t in bar.tiles if t.toggles_window and t.widget_id}
+        )
+
     def _remove_bar(self, bar_id: str) -> None:
         ok = self.bar_set.remove(bar_id)
         self._log("_remove_bar(id=%s) removed=%s -> %d bar(s) left" % (bar_id, ok, len(self.bar_set.bars)))
@@ -306,6 +319,7 @@ class LaunchBarManager:
     # ---- per-frame ------------------------------------------------------------------
     def draw(self, now_ms: float) -> None:
         self._sync_preset_bars()   # active/favorites bars follow the live widget set each frame
+        self._sync_window_buttons()
         for bar in list(self.bar_set.bars):
             self._ensure_host(bar).draw(self, now_ms)
         if self.editor_open:
@@ -328,8 +342,6 @@ class LaunchBarManager:
         last persisted one, instead of every frame. ``Settings.set`` still dedups the
         write and the native settings system owns the debounced disk flush.
         """
-        from .model import model_revision
-
         rev = model_revision()
         if rev == getattr(self, "_persisted_model_rev", -1):
             return

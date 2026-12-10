@@ -47,6 +47,14 @@ def _get_profiling():
 _widgets_revision = 0
 
 
+# Widget whose callback is executing, so library code it calls can tell who it runs for.
+_running_widget: "Widget | None" = None
+
+
+def get_running_widget() -> "Widget | None":
+    return _running_widget
+
+
 def _bump_widgets_revision() -> None:
     global _widgets_revision
     _widgets_revision += 1
@@ -338,6 +346,8 @@ class Widget:
     ini_path: str = ""            # "Widgets/folder"
     ini_filename: str = ""        # "script_name.ini"
         
+    has_window_button: bool = field(default=False, init=False)  # a launch bar tile hides/shows its windows
+
     # Extracted callbacks (will be populated in __post_init__)
     main: Optional[Callable] = field(default=None, init=False)
     configure: Optional[Callable] = field(default=None, init=False)
@@ -527,15 +537,19 @@ class Widget:
                     return fn()
 
             def callback_wrapper():
+                global _running_widget
                 # "update" runs outside the ImGui frame, so it has no window to hide.
-                if key == "update" or not self.windows_hidden:
-                    return run()
-                # ImGui neither renders nor hit-tests a window begun at alpha 0.
-                PyImGui.push_style_var(PyImGui.ImGuiStyleVar.Alpha, 0.0)
+                hide = key != "update" and self.windows_hidden
+                _running_widget = self
+                if hide:
+                    # ImGui neither renders nor hit-tests a window begun at alpha 0.
+                    PyImGui.push_style_var(PyImGui.ImGuiStyleVar.Alpha, 0.0)
                 try:
                     return run()
                 finally:
-                    PyImGui.pop_style_var(1)
+                    _running_widget = None
+                    if hide:
+                        PyImGui.pop_style_var(1)
             
             return callback_wrapper
        

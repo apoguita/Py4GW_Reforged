@@ -236,6 +236,14 @@ class WidgetRuntime:
         if w is not None:
             w.set_windows_hidden(hidden)
 
+    def set_window_buttons(self, widget_ids: set[str]) -> None:
+        """Tell each widget whether a tile hides and shows its windows."""
+
+        h = _handler()
+        if h is not None:
+            for widget_id, w in h.widgets.items():
+                w.has_window_button = widget_id in widget_ids
+
     def toggle_window(self, widget_id: str) -> None:
         """Start a stopped widget; hide or show the windows of a running one."""
 

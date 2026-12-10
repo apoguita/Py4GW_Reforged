@@ -16,6 +16,7 @@ from ..py4gwcorelib_src.Settings import Settings
 
 if TYPE_CHECKING:
     from ..BottingTree import BottingTree
+    from ..py4gwcorelib_src.WidgetManager import Widget
 
 
 # One long-lived DXOverlay for the occluded variant, built on first use so nothing is
@@ -403,6 +404,22 @@ class _BottingTreeUI:
 
         return self._floating_button
 
+    def _launch_bar_owner(self) -> 'Widget | None':
+        """The widget drawing this bot, when a launch bar tile shows and hides its windows."""
+        from ..py4gwcorelib_src.WidgetManager import get_running_widget
+
+        widget = get_running_widget()
+        return widget if widget is not None and widget.has_window_button else None
+
+    def _draw_window_for_launch_bar(self, floating_button: ImGui.FloatingIcon, owner: 'Widget') -> None:
+        """Draw the window without its floating icon: the launch bar tile is the only switch."""
+        floating_button.set_visible(True, persist=True)
+        self._draw_managed_window()
+        if not floating_button.visible:
+            # Closed with its X button: hide it the way the tile does, so the tile brings it back.
+            owner.set_windows_hidden(True)
+            floating_button.set_visible(True, persist=True)
+
     def _draw_managed_window(self) -> None:
         if not self._ensure_window_paths():
             return
@@ -724,7 +741,10 @@ class _BottingTreeUI:
         }
 
         floating_button = self._ensure_floating_button(icon_path)
-        if floating_button is not None and self._floating_ini_name:
+        owner = self._launch_bar_owner()
+        if floating_button is not None and owner is not None:
+            self._draw_window_for_launch_bar(floating_button, owner)
+        elif floating_button is not None and self._floating_ini_name:
             floating_button.draw(self._floating_ini_name)
         else:
             self._draw_managed_window()
