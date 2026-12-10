@@ -89,11 +89,6 @@ class SharedCommandType(IntEnum):
     # IMPORTANT: append only; persisted/shared enum values must never shift.
     AccountSettingsSync = auto()
     AccountSettingsSyncResult = auto()
-    # Reserved slot for the Ecto Buyer's old private command. The widget now uses
-    # MerchantMaterials' own buy_ectoplasm mode, and a member inserted anywhere
-    # above would shift the numbers of the commands that follow it, which travel
-    # between clients running different builds. Append only.
-    ReservedEctoBuyerCommand = auto()
     #endregion
 
 class ReloadType(IntEnum):
