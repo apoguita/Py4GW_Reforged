@@ -88,6 +88,10 @@ CONSUMABLE_RESTOCK_ITEMS: tuple[tuple[int, int], ...] = tuple(
     (int(model_id), CONSUMABLE_RESTOCK_QUANTITY) for model_id in CONSUMABLE_UPKEEPS
 )
 
+# Party forming budget: how long each account gets to answer the summon and the
+# invite before the step moves on.
+REMOTE_PARTY_TIMEOUT_MS = 15_000
+
 _SETTINGS_SECTION = 'Settings'
 _KEY_RESTOCK_CONSET = 'RestockConset'
 _KEY_ACTIVATE_CONSET = 'ActivateConset'
@@ -1016,7 +1020,11 @@ def _build_completion_fallback() -> BehaviorTree:
 def _build_run_preparation(definition: VanquishDefinition) -> BehaviorTree:
     children: list[BehaviorTree] = [
         ensure_botting_tree().Config.Aggressive(
-            multi_account=False,
+            # Multi-account, because `AggressiveTree` reads this flag backwards
+            # for isolation: with `multi_account=False` it turns Account
+            # Isolation on, and `_build_form_party` then skips itself. Forming
+            # the party over the shared bus needs the isolation gate open.
+            multi_account=True,
             auto_loot=auto_loot,
             resurrection_scroll=False,
         ),
@@ -1140,8 +1148,57 @@ def _build_run_completion(definition: VanquishDefinition) -> BehaviorTree:
     )
 
 
+def _isolation_enabled() -> bool:
+    """Whether the botting tree isolates this account from the wider group.
+
+    Mirrors the `Account Isolation` checkbox of the botting tree UI. While it is
+    on, the shared-memory gate only delivers messages between accounts that share
+    a party or an isolation group, so a party that does not exist yet cannot be
+    formed over the bus.
+    """
+    tree = botting_tree
+    if tree is None:
+        return False
+    try:
+        return bool(tree.IsIsolationEnabled())
+    except Exception:
+        return False
+
+
+def _build_form_party() -> BehaviorTree:
+    """Disband, gather the group on the leader's map and invite everyone back.
+
+    `BT.CreateParty(multibox_invite=True)` is the owning wrapper for this flow:
+    `LeaveParty` first, then `SummonAllAccounts` for the accounts that are on a
+    different map (it travels them to the leader's outpost, or to the guild hall
+    when the leader is in one), and finally `InviteAllAccounts`. Running it as the
+    first step means every run starts from a known party state instead of
+    inheriting whatever the previous run left behind.
+
+    Skipped when `Account Isolation` is enabled: the shared-memory gate refuses
+    messages between accounts that are not in the same party or isolation group,
+    so with no party yet the summon and invite would be dropped (each refusal
+    logs a warning and returns -1, so the step would silently do nothing) while
+    the local `LeaveParty` still disbanded whatever was left.
+    """
+
+    def _build(_node: BehaviorTree.Node) -> BehaviorTree:
+        if _isolation_enabled():
+            return BT.Succeeder('Form Party Skipped: Account Isolation')
+        return BT.CreateParty(
+            multibox_invite=True,
+            timeout_ms=REMOTE_PARTY_TIMEOUT_MS,
+            poll_interval_ms=100,
+            log=True,
+        )
+
+    return BT.Subtree(name='Form Party', subtree_fn=_build)
+
+
 def get_execution_steps(definition: VanquishDefinition) -> list[tuple[str, Callable[[], BehaviorTree]]]:
     steps: list[tuple[str, Callable[[], BehaviorTree]]] = [
+        # Party first: staging and preparation both assume the group is formed.
+        ('Form Party', _build_form_party),
         (
             f'Prepare {definition.map_name}',
             lambda definition=definition: _build_run_preparation(definition),
