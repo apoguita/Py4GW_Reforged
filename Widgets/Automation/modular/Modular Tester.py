@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -15,6 +14,8 @@ from Py4GWCoreLib import ImGui
 from Py4GWCoreLib.botting_tree_src.ui import BottingTreeUIMovePathMixin
 from Py4GWCoreLib.modular import BTRecipeRunner
 from Py4GWCoreLib.modular import RecipeSpec
+from Py4GWCoreLib.modular import load_recipe
+from Py4GWCoreLib.modular import recipe_path_for_spec
 from Py4GWCoreLib.modular.paths import modular_data_root
 from Py4GWCoreLib.modular.paths import project_root
 from Py4GWCoreLib.modular.ui_scope import child_scope
@@ -196,60 +197,48 @@ def _browser_label() -> str:
     return "/".join(_browser_path) if _browser_path else "modular"
 
 
-def _read_recipe(relative_path: str) -> dict[str, Any]:
+def _load_recipe(relative_path: str) -> dict[str, Any] | None:
+    """Read one recipe through the project's reader.
+
+    ``load_recipe`` is the single reader for modular recipes; this wrapper adds
+    the one thing a widget needs on top of it: a read failure is reported to the
+    status line and the console instead of being turned into an empty recipe.
+    ``None`` means "could not be read", and the reason is already visible.
+    """
+    global _status
     if not relative_path:
-        return {}
-    path = Path(modular_data_root()) / relative_path
+        return None
     try:
-        recipe = json.loads(path.read_text(encoding="utf-8-sig"))
-    except Exception:
-        return {}
-    return recipe if isinstance(recipe, dict) else {}
+        return load_recipe(relative_path)
+    except Exception as exc:
+        _status = f"Cannot read {relative_path}: {exc}"
+        ConsoleLog(MODULE_NAME, _status, Console.MessageType.Error)
+        return None
 
 
 def _recipe_summary(relative_path: str) -> RecipeSummary:
-    recipe = _read_recipe(relative_path)
-    title = str(recipe.get("name") or "").strip()
-    if not title:
-        title = Path(relative_path).stem.replace("_", " ").title()
+    recipe = _load_recipe(relative_path)
+    fallback_title = Path(relative_path).stem.replace("_", " ").title()
+    parts = Path(relative_path).parts
+    kind = parts[0] if parts else "recipes"
+    if recipe is None:
+        return RecipeSummary(title=fallback_title, kind=kind, steps=0, anchors=0, first_step="Unreadable")
+    title = str(recipe.get("name") or "").strip() or fallback_title
     steps = recipe.get("steps", [])
     step_dicts = [step for step in steps if isinstance(step, dict)] if isinstance(steps, list) else []
     first_step = _step_label(step_dicts[0], 0) if step_dicts else "No steps"
-    kind = Path(relative_path).parts[0] if Path(relative_path).parts else "recipes"
     anchors = sum(1 for step in step_dicts if bool(step.get("anchor")))
     return RecipeSummary(title=title, kind=kind, steps=len(step_dicts), anchors=anchors, first_step=first_step)
 
 
 def _recipe_steps_for_display(relative_path: str) -> list[dict[str, object]]:
-    recipe = _read_recipe(relative_path)
+    recipe = _load_recipe(relative_path)
+    if recipe is None:
+        return []
     steps = recipe.get("steps", [])
     if not isinstance(steps, list):
         return []
     return [step for step in steps if isinstance(step, dict)]
-
-
-def _recipe_path_for_spec(spec: RecipeSpec) -> str:
-    """Repository-relative JSON path for a spec.
-
-    The library helper is preferred, but a running client keeps the
-    ``Py4GWCoreLib.modular`` package it imported at injection time, so an updated
-    runner is not visible until the game restarts. The local mapping is identical
-    and keeps the widget loadable against both versions.
-    """
-    try:
-        from Py4GWCoreLib.modular import recipe_path_for_spec as resolve
-
-        return str(resolve(spec))
-    except Exception:
-        folder_by_kind = {
-            "dungeon": "dungeons",
-            "farm": "farms",
-            "mission": "missions",
-            "quest": "quests",
-            "route": "routes",
-        }
-        folder = folder_by_kind.get(spec.kind, spec.kind)
-        return f"{folder}/{spec.key}.json"
 
 
 def _prebuilt_specs(key: str) -> list[RecipeSpec]:
@@ -286,17 +275,13 @@ def _prebuilt_data() -> tuple[list[RecipeSpec], list[tuple[int, int, str, dict[s
     specs = _prebuilt_specs(key)
     rows: list[tuple[int, int, str, dict[str, object]]] = []
     for spec_index, spec in enumerate(specs):
-        path = _recipe_path_for_spec(spec)
-        try:
-            steps = _recipe_steps_for_display(path)
-        except Exception as exc:
-            _debug(f"Prebuilt {key}: cannot read {path}: {exc}")
-            steps = []
+        path = recipe_path_for_spec(spec)
+        steps = _recipe_steps_for_display(path)
         if not steps:
-            # _read_recipe swallows a missing file and returns {}, so an empty
-            # phase is the only symptom. The runner compiles eagerly and raises
-            # there, which is why this is a warning here and not a hard failure.
-            _debug(f"Prebuilt {key}: {path} has no steps (missing or empty).")
+            # An empty phase means the file is missing, empty or unreadable.
+            # _load_recipe already reported the reason to the status line and the
+            # console, so this stays a trace.
+            _debug(f"Prebuilt {key}: {path} has no steps.")
         for step_index, step in enumerate(steps):
             rows.append((spec_index, step_index, spec.title, step))
 
@@ -653,7 +638,7 @@ def _status_color() -> tuple[float, float, float, float]:
         return GOOD
     if _runner_is_paused():
         return WARN
-    if _status.lower().startswith("start failed"):
+    if _status.lower().startswith(("start failed", "cannot read")):
         return BAD
     if _runner is not None:
         return WARN
