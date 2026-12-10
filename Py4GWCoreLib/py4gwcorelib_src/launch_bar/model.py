@@ -102,6 +102,7 @@ class Tile:
     action: Optional[str] = None       # built-in system action (e.g. "browser")
     function_id: Optional[str] = None  # catalog function id (functions_catalog.py)
     icon: Optional[str] = None         # chosen Font Awesome constant NAME, e.g. "ICON_BOLT"
+    toggles_window: bool = False       # widget tile: click hides/shows its windows instead of stopping it
     deletable: bool = True             # False for fixed system buttons; everything else True
 
     def __setattr__(self, name, value):
@@ -134,6 +135,7 @@ class Tile:
             action=str(action) if action else None,
             function_id=str(fid) if fid else None,
             icon=str(icon) if icon else None,
+            toggles_window=bool(data.get("toggles_window", False)),
             deletable=bool(data.get("deletable", True)),
         )
 
@@ -274,6 +276,16 @@ class LaunchBar:
         tile = Tile(id=f"t{self._tile_seq}", col=int(col), row=int(row), w=w, h=h)
         self.tiles.append(tile)
         return tile
+
+    def add_tile_growing(self) -> Optional[Tile]:
+        """Add a 1x1 tile, expanding the grid by one on its major axis when it is full."""
+
+        if self.first_free_block(1, 1) is None:
+            if self.is_horizontal:
+                self.columns += 1
+            else:
+                self.rows += 1
+        return self.add_tile(1, 1)
 
     def remove_tile(self, tile_id: str) -> bool:
         tile = self.get_tile(tile_id)

@@ -353,6 +353,7 @@ class Widget:
     __enabled: bool = field(default=False, init=False,)
     __configuring: bool = field(default=False, init=False)
     __paused: bool = field(default=False, init=False)
+    __windows_hidden: bool = field(default=False, init=False)
     
     # Optional properties to be displayed in widget manager ui
     name : str = field(default="", init=False, repr=False)
@@ -376,6 +377,21 @@ class Widget:
         """Check if the widget is in configuring state"""
         return self.__configuring
     
+    @property
+    def windows_hidden(self) -> bool:
+        """Check if the widget runs with its ImGui windows hidden"""
+        return self.__windows_hidden
+
+    def set_windows_hidden(self, hidden: bool) -> None:
+        """Hide or show the widget's windows while its callbacks keep running.
+
+        Session state only: starting the widget always shows its windows again, so a
+        widget can never come up invisible with no button left to bring it back.
+        """
+        if self.__windows_hidden != hidden:
+            self.__windows_hidden = hidden
+            _bump_widgets_revision()
+
     def load_module(self) -> bool:
         """Load the module if not already loaded"""
         if self.module is not None:
@@ -501,7 +517,7 @@ class Widget:
         def wrap_profiler(key: str, fn: Callable):
             # We return a NEW function (lambda) that the C++ Callback system 
             # will store and execute every frame.
-            def callback_wrapper():
+            def run():
                 profiling = _get_profiling()
                 if profiling.enabled:
                     # Executes fn() inside the profiling scope
@@ -509,6 +525,17 @@ class Widget:
                 else:
                     # Executes fn() normally
                     return fn()
+
+            def callback_wrapper():
+                # "update" runs outside the ImGui frame, so it has no window to hide.
+                if key == "update" or not self.windows_hidden:
+                    return run()
+                # ImGui neither renders nor hit-tests a window begun at alpha 0.
+                PyImGui.push_style_var(PyImGui.ImGuiStyleVar.Alpha, 0.0)
+                try:
+                    return run()
+                finally:
+                    PyImGui.pop_style_var(1)
             
             return callback_wrapper
        
@@ -573,6 +600,7 @@ class Widget:
         if self.enabled and self.module is not None:
             return  # Already enabled
 
+        self.__windows_hidden = False
         # enable widget only if module loads successfully
         self.__enabled = self.load_module()
         _bump_widgets_revision()

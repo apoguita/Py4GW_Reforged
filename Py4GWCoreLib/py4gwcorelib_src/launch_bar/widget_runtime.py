@@ -85,6 +85,7 @@ class WidgetMeta:
     configurable: bool
     folder: str = ""       # normalized "/"-separated folder path (from widget_path) for the tree
     configuring: bool = False   # is its configure panel currently open
+    windows_hidden: bool = False   # running with its windows hidden
 
 
 def _handler():
@@ -115,6 +116,7 @@ class WidgetRuntime:
             configurable=configurable,
             folder=folder,
             configuring=bool(getattr(w, "configuring", False)),
+            windows_hidden=bool(getattr(w, "windows_hidden", False)),
         )
 
     def list_widgets(self) -> list[WidgetMeta]:
@@ -226,6 +228,24 @@ class WidgetRuntime:
                 h.enable_widget(w.plain_name)
             except Exception:
                 pass
+
+    def set_windows_hidden(self, widget_id: str, hidden: bool) -> None:
+        """Hide or show a widget's windows; the widget keeps running."""
+
+        w = self._widget(widget_id)
+        if w is not None:
+            w.set_windows_hidden(hidden)
+
+    def toggle_window(self, widget_id: str) -> None:
+        """Start a stopped widget; hide or show the windows of a running one."""
+
+        w = self._widget(widget_id)
+        if w is None:
+            return
+        if w.enabled:
+            w.set_windows_hidden(not w.windows_hidden)
+        else:
+            self.toggle(widget_id)
 
     # ---- global widget-manager actions (browser toolbar) ---------------------------
     def is_optional_paused(self) -> bool:

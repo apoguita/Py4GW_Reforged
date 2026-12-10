@@ -29,6 +29,7 @@ except Exception:  # pragma: no cover
         ICON_STAR = "*"
         ICON_COG = "cfg"
         ICON_THUMBTACK = "pin"
+        ICON_TH_LARGE = "SB"
         ICON_SEARCH = "search"
         ICON_PUZZLE_PIECE = "-"
         ICON_PAUSE = "||"
@@ -300,9 +301,9 @@ class WidgetBrowser:
 
     def _draw_widget_row(self, manager, m) -> None:
         PyImGui.push_id(m.id)
-        iw = 24.0  # fixed icon-button width so ★ / ⚙ / 📌 stay in aligned columns
+        iw = 24.0  # fixed icon-button width so ★ / ⚙ / 📌 / System bar stay in aligned columns
         avail_x = PyImGui.get_content_region_avail()[0]
-        name_w = max(70.0, avail_x - (iw * 3.0 + 12.0))
+        name_w = max(70.0, avail_x - (iw * 4.0 + 14.0))
         faved = m.id in self._fav_cache
 
         if m.enabled:
@@ -349,4 +350,16 @@ class WidgetBrowser:
         PyImGui.same_line(0.0, 2.0)
         if PyImGui.button(_IC.ICON_THUMBTACK + "##pin", iw, 0.0):
             manager._pin_widget(m.id)
+
+        # show/hide button on the System bar
+        PyImGui.same_line(0.0, 2.0)
+        on_system_bar = m.id in manager.system_widget_ids()
+        if on_system_bar:
+            PyImGui.push_style_color(PyImGui.ImGuiCol.Text, (0.40, 0.70, 1.0, 1.0))
+        if PyImGui.button(_IC.ICON_TH_LARGE + "##sysbar", iw, 0.0):
+            manager.toggle_system_widget(m.id)
+        if on_system_bar:
+            PyImGui.pop_style_color(1)
+        if PyImGui.is_item_hovered():
+            PyImGui.set_item_tooltip("Remove from the System bar" if on_system_bar else "Add to the System bar")
         PyImGui.pop_id()
