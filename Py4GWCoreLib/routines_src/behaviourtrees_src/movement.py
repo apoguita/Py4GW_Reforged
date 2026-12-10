@@ -1564,6 +1564,20 @@ class BTMovement:
     ) -> BehaviorTree:
         from .agents import BTAgents
 
+        def _return_to_waypoint(direct: bool) -> BehaviorTree:
+            return BTMovement.Move(
+                x=coords.x,
+                y=coords.y,
+                tolerance=400.0,
+                pause_on_combat=pause_on_combat,
+                flag_heroes_to_waypoint=flag_heroes_to_waypoint,
+                avoid_obstacles=avoid_obstacles,
+                log=log,
+                combat_release_delay_ms=500,
+                pause_on_nearby_enemy_range=min(float(clear_area_radius), float(Range.Spellcast.value)),
+                path_points_override=[(float(coords.x), float(coords.y))] if direct else None,
+            )
+
         return BTComposite.Sequence(    
             # Déplacement normal vers le waypoint.
             BTMovement.Move(
@@ -1588,19 +1602,12 @@ class BTMovement:
             # Revenir au waypoint après 500 ms continues sans combat.
             # Si HeroAI réengage pendant le retour, la même fenêtre de stabilité est
             # réarmée avant toute nouvelle commande de mouvement.
-            BTMovement.Move(
-                x=coords.x,
-                y=coords.y,
-                tolerance=400.0,
-                pause_on_combat=pause_on_combat,
-                flag_heroes_to_waypoint=flag_heroes_to_waypoint,
-                avoid_obstacles=avoid_obstacles,
-                log=log,
-                combat_release_delay_ms=500,
-                pause_on_nearby_enemy_range=min(float(clear_area_radius), float(Range.Spellcast.value)),
-                path_points_override=[
-                    (float(coords.x), float(coords.y)),
-                ],
+            # A wall can block the straight way back; only then look for a path around it.
+            BehaviorTree(
+                BehaviorTree.SelectorNode(
+                    name="ReturnToWaypoint",
+                    children=[_return_to_waypoint(direct=True), _return_to_waypoint(direct=False)],
+                )
             ),
 
             name="MoveAndKill",
