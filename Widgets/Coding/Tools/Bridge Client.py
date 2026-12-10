@@ -21,3 +21,5 @@ from py4gw_bridge.injected_client import OPTIONAL
 from py4gw_bridge.injected_client import __widget__
 from py4gw_bridge.injected_client import draw
 from py4gw_bridge.injected_client import main
+from py4gw_bridge.injected_client import on_disable
+from py4gw_bridge.injected_client import on_enable
