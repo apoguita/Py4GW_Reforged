@@ -1299,6 +1299,56 @@ def check_target_item_count(
     )
 
 
+# --- Optional guild hall return ---------------------------------------------
+#
+# After a completed run the party used to stay in the starting outpost. The trip
+# to the guild hall is a saved, opt-in choice, so the previous behaviour remains
+# the default and the decision is visible in the widget instead of being implied
+# by the cleanup.
+
+_GH_TRAVEL_TIMEOUT_MS = 30_000
+
+# The widget owns the settings file; this module only asks it for the option, so
+# neither the ini path nor a forced save is repeated here.
+_guild_hall_option: Callable[[], bool] | None = None
+
+
+def bind_guild_hall_option(reader: Callable[[], bool]) -> None:
+    """Receive the guild hall option from the widget that owns the settings."""
+    global _guild_hall_option
+    _guild_hall_option = reader
+
+
+def travel_to_guild_hall_enabled() -> bool:
+    """Whether a finished run should move the party into its guild hall."""
+    if _guild_hall_option is None:
+        return False
+    return bool(_guild_hall_option())
+
+
+def travel_to_guild_hall() -> BehaviorTree:
+    """
+    Move the party into its guild hall when the widget's option is on.
+
+    Only the party leader travels: the rest of the party moves with it, so one
+    request is enough. The trip itself is the library's `TravelGH`, and the two
+    options it is given keep this cleanup best effort: an account without a guild
+    has no hall to travel to, and a trip that does not complete must not stop the
+    stop sequence.
+    """
+    if not travel_to_guild_hall_enabled():
+        return BehaviorTree(
+            BehaviorTree.SucceederNode(name="Guild Hall Travel Disabled")
+        )
+
+    return BT.TravelGH(
+        log=True,
+        timeout=_GH_TRAVEL_TIMEOUT_MS,
+        skip_without_guild=True,
+        fail_on_timeout=False,
+    )
+
+
 def handle_target_reached(
     *,
     tree_getter: Callable[[], BottingTree],
@@ -1359,6 +1409,7 @@ def handle_target_reached(
                         )
                     ),
                     return_to_outpost_if_needed(farm),
+                    travel_to_guild_hall(),
                     BehaviorTree(
                         BehaviorTree.ActionNode(
                             name=f"Stop After Target Cleanup - {farm.name}",
