@@ -2412,3 +2412,164 @@ class BTMovement:
             button_number=button_number,
             log=log,
         )
+
+    @staticmethod
+    def FaceAndHold(
+        position: Vec2f,
+        *,
+        facing_angle: float | None = None,
+        facing_move_position: Vec2f | None = None,
+        hold_ms: int = 1000,
+        position_tolerance: float = 25.0,
+        angle_tolerance: float = 0.08,
+        timeout_ms: int = 26_000,
+    ) -> BehaviorTree:
+        """Reach a recorded cartography point and hold its explicit facing.
+
+        Meta:
+            Expose: true
+            Audience: advanced
+            Display: Face And Hold
+            Purpose: Execute angle-facing or collision-facing cartography through one owner.
+            UserDescription: Hold a recorded position and direction for the requested duration.
+            Notes: Exactly one facing mode is required. Uses direct movement and keybind owners, with bounded execution and reset cleanup.
+        """
+        import time
+        from .keybinds import BTKeybinds
+
+        if (facing_angle is None) == (facing_move_position is None):
+            raise ValueError("Supply exactly one facing mode.")
+        if hold_ms < 0 or position_tolerance <= 0 or angle_tolerance <= 0 or timeout_ms <= 0:
+            raise ValueError("Facing hold requires valid duration, tolerances and timeout.")
+
+        destination = (float(position.x), float(position.y))
+        target_angle = float(facing_angle) if facing_angle is not None else 0.0
+        duration = max(1000, int(hold_ms)) / 1000.0
+
+        class _FacingHoldNode(BehaviorTree.Node):
+            def __init__(self) -> None:
+                super().__init__(name="FacingHold")
+                self.blackboard: dict[str, Any] = {}
+                self.move = BTMovement.MoveDirect(
+                    [position], tolerance=position_tolerance, strict_path=True,
+                )
+                self.turn: BehaviorTree | None = None
+                self.turn_key: int | None = None
+                self.last_tick: float | None = None
+                self.active_elapsed = 0.0
+                self.was_paused = False
+                self.stable_since: float | None = None
+                self.position_reached = False
+                self.boundary_dispatched = False
+                self.approach_dispatched = False
+                self.result: BehaviorTree.NodeState | None = None
+                self.map_id: int | None = None
+
+            def _release(self) -> None:
+                if self.turn_key is not None:
+                    UIManager.Keyup(self.turn_key, 0)
+                    self.turn_key = None
+                if self.turn is not None:
+                    self.turn.reset()
+                    self.turn = None
+                if self.boundary_dispatched or self.approach_dispatched:
+                    current = Player.GetXY()
+                    Player.Move(float(current[0]), float(current[1]))
+                    self.boundary_dispatched = False
+                    self.approach_dispatched = False
+
+            def _finish(self, result: BehaviorTree.NodeState) -> BehaviorTree.NodeState:
+                self._release()
+                self.move.reset()
+                self.result = result
+                return result
+
+            def reset(self) -> None:
+                self._release()
+                self.move.reset()
+                self.last_tick = None
+                self.active_elapsed = 0.0
+                self.was_paused = False
+                self.stable_since = None
+                self.position_reached = False
+                self.result = None
+                self.map_id = None
+                super().reset()
+
+            def _tick_impl(self) -> BehaviorTree.NodeState:
+                if self.result is not None:
+                    return self.result
+                if not Checks.Map.MapValid():
+                    return self._finish(BehaviorTree.NodeState.FAILURE)
+                if self.map_id is None:
+                    self.map_id = int(Map.GetMapID())
+                elif int(Map.GetMapID()) != self.map_id:
+                    return self._finish(BehaviorTree.NodeState.FAILURE)
+                now = time.monotonic()
+                elapsed = 0.0 if self.last_tick is None else max(0.0, now - self.last_tick)
+                self.last_tick = now
+                paused = bool(self.blackboard.get("COMBAT_ACTIVE", False) or self.blackboard.get("PAUSE_MOVEMENT", False))
+                if paused:
+                    self.was_paused = True
+                    self._release()
+                    self.stable_since = None
+                    if not self.position_reached:
+                        self.move.blackboard = self.blackboard
+                        self.move.tick()
+                    return BehaviorTree.NodeState.RUNNING
+                if not self.was_paused:
+                    self.active_elapsed += elapsed
+                self.was_paused = False
+                if self.active_elapsed * 1000.0 >= timeout_ms:
+                    return self._finish(BehaviorTree.NodeState.FAILURE)
+                if not self.position_reached:
+                    self.move.blackboard = self.blackboard
+                    self.approach_dispatched = True
+                    result = self.move.tick()
+                    if result != BehaviorTree.NodeState.SUCCESS:
+                        if result == BehaviorTree.NodeState.FAILURE:
+                            return self._finish(result)
+                        return BehaviorTree.NodeState.RUNNING
+                    self.approach_dispatched = False
+                    self.position_reached = True
+                current = Player.GetXY()
+                if math.hypot(float(current[0]) - destination[0], float(current[1]) - destination[1]) > position_tolerance:
+                    self._release()
+                    self.move.reset()
+                    self.position_reached = False
+                    self.stable_since = None
+                    return BehaviorTree.NodeState.RUNNING
+                if facing_move_position is not None:
+                    if not self.boundary_dispatched:
+                        Player.Move(float(facing_move_position.x), float(facing_move_position.y))
+                        self.boundary_dispatched = True
+                        self.stable_since = now
+                else:
+                    if self.turn is not None:
+                        self.turn.blackboard = self.blackboard
+                        result = self.turn.tick()
+                        if result == BehaviorTree.NodeState.FAILURE:
+                            return self._finish(result)
+                        if result == BehaviorTree.NodeState.RUNNING:
+                            return result
+                        self._release()
+                    agent_id = int(Player.GetAgentID() or 0)
+                    if agent_id <= 0:
+                        return self._finish(BehaviorTree.NodeState.FAILURE)
+                    angle = float(Agent.GetRotationAngle(agent_id))
+                    delta = (target_angle - angle + math.pi) % (2.0 * math.pi) - math.pi
+                    if abs(delta) > angle_tolerance:
+                        self.stable_since = None
+                        self.turn_key = (
+                            ControlAction.ControlAction_TurnLeft.value if delta > 0.0
+                            else ControlAction.ControlAction_TurnRight.value
+                        )
+                        self.turn = BTKeybinds.PressKeybind(self.turn_key, duration_ms=40)
+                        return BehaviorTree.NodeState.RUNNING
+                    if self.stable_since is None:
+                        self.stable_since = now
+                if self.stable_since is not None and now - self.stable_since >= duration:
+                    return self._finish(BehaviorTree.NodeState.SUCCESS)
+                return BehaviorTree.NodeState.RUNNING
+
+        return BehaviorTree(_FacingHoldNode())
