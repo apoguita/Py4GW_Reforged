@@ -673,3 +673,11 @@ class Yield:
             
             ConsoleLog("Reroll", f"Successfully logged in as '{target_character_name}'.", Console.MessageType.Info, log)
             yield                  
+
+    @staticmethod
+    def RunBehaviorTree(tree: BehaviorTree) -> Generator[None, None, bool]:
+        """Run an existing BT owner cooperatively and reset it on exit."""
+        try:
+            return bool((yield from _run_bt_tree(tree, return_bool=True)))
+        finally:
+            tree.reset()
