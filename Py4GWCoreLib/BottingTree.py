@@ -64,6 +64,8 @@ class BottingTree(
         isolation_enabled: bool | None = None,
         account_config: BottingTreeAccountConfig | dict[str, object] | str | None = None,
         configure_fn: Callable[['BottingTree'], object] | None = None,
+        pause_planner_on_combat: bool = False,
+        pause_planner_on_looting: bool = False,
     ) -> 'BottingTree':
         tree = cls(
             bot_name=bot_name,
@@ -75,6 +77,8 @@ class BottingTree(
             deactivate_widget_list=deactivate_widget_list,
             isolation_enabled=isolation_enabled,
             account_config=account_config,
+            pause_planner_on_combat=pause_planner_on_combat,
+            pause_planner_on_looting=pause_planner_on_looting,
         )
 
         if callable(configure_fn):
@@ -104,6 +108,9 @@ class BottingTree(
         deactivate_widget_list: Sequence[str] | None = None,
         isolation_enabled: bool | None = None,
         account_config: BottingTreeAccountConfig | dict[str, object] | str | None = None,
+        *,
+        pause_planner_on_combat: bool = False,
+        pause_planner_on_looting: bool = False,
     ):
         self.bot_name = bot_name
         self._previous_isolation_state: bool | None = None
@@ -121,6 +128,8 @@ class BottingTree(
         self.UI = _BottingTreeUI(self)
 
         self.pause_on_combat = pause_on_combat
+        self.pause_planner_on_combat = bool(pause_planner_on_combat)
+        self.pause_planner_on_looting = bool(pause_planner_on_looting)
         self.account_config = BottingTreeAccountConfig.coerce(
             account_config,
             multi_account=multi_account,
@@ -236,6 +245,22 @@ class BottingTree(
                 self._disable_heroai_widget_for_headless()
                 self._sync_multibox_heroai_widget(True)
             PySystem.Console.Log('BottingTree', 'Botting tree unpaused.', PySystem.Console.MessageType.Info)
+
+    def SetPlannerPausePolicy(
+        self,
+        *,
+        pause_on_combat: bool | None = None,
+        pause_on_looting: bool | None = None,
+    ) -> None:
+        """Opt into suspending planner ticks, without pausing runtime services.
+
+        Combat suspension also respects the existing self.pause_on_combat
+        setting. Passing None leaves the corresponding policy unchanged.
+        """
+        if pause_on_combat is not None:
+            self.pause_planner_on_combat = bool(pause_on_combat)
+        if pause_on_looting is not None:
+            self.pause_planner_on_looting = bool(pause_on_looting)
 
     def IsPaused(self) -> bool:
         return self.paused
