@@ -2,7 +2,9 @@
 
 The native ``auto_open_locked_chest`` listener only answers the lock window once a chest has
 been clicked. This feature supplies the click: it interacts with the nearest chest in range, once
-per chest per map instance, then lets the listener send the key/lockpick response.
+per chest per map instance, then lets the listener send the key/lockpick response. At a dungeon
+end chest opened with a dungeon key ("key mode"), the listener's lockpick answer is held back so
+it cannot beat the key, and a lockpick is sent here only if no key button is offered.
 
 The game exposes no "opened" flag on chest gadgets, so chests are remembered by agent ID after
 the first click and forgotten on every map change.
@@ -39,8 +41,6 @@ _DROP_RANGE = 400.0
 # An attempt stopped by an enemy does not count as one of the _MAX_ATTEMPTS: enemies at the edge
 # of earshot otherwise burn every attempt in a second.
 _RETRY_DELAY_S = 5.0
-# Unlocked chest (no lock window): done once the player has stood next to it this long.
-_ARRIVED_IDLE_S = 1.5
 _ARRIVED_RANGE = 300.0
 # Time limit per attempt: walking time to the chest at a conservative run speed, plus time to
 # open it. A walk that stops getting closer ends earlier (_NO_PROGRESS_S).
@@ -63,20 +63,26 @@ _CHEST_GADGET_IDS = frozenset(e.value for e in GadgetModelID if e.name.startswit
 # GadgetModelID only lists a few regional chests, so the display name is the main signal.
 # Lower-case "chest" in the client languages Py4GW users run.
 _CHEST_NAME_WORDS = ("chest", "coffre", "truhe", "cofre", "forziere", "skrzynia")
-# Door and token keys never open a treasure chest, so they do not count.
-_NON_CHEST_KEYS = frozenset((ModelID.Cell_Key, ModelID.Prison_Key, ModelID.Zaishen_Key))
-_KEY_MODEL_IDS = frozenset(
-    e.value for e in ModelID if e.name.endswith("_Key") and e not in _NON_CHEST_KEYS
+# Dungeon end chests open with these keys. With "use key" on, one of them in the bags and a known
+# end chest, the key is preferred over a lockpick (key mode).
+_DUNGEON_KEYS = frozenset(int(k.value) for k in (ModelID.Bogroots_Boss_Key, ModelID.Boss_Key, ModelID.Dungeon_Key))
+# Door and token keys never open a chest.
+_NON_CHEST_KEYS = frozenset(int(k.value) for k in (ModelID.Cell_Key, ModelID.Prison_Key, ModelID.Zaishen_Key))
+_REGION_KEYS = frozenset(
+    int(e.value) for e in ModelID
+    if e.name.endswith("_Key") and int(e.value) not in _DUNGEON_KEYS and int(e.value) not in _NON_CHEST_KEYS
 )
+# Dungeon end chests (the ones the Dungeon Farmer loots): the only chests key mode applies to.
+_END_CHEST_GADGET_IDS = frozenset(int(e.value) for e in GadgetModelID if e.name.startswith("CHEST_DUNGEON_"))
+# Lock-window button messages, as encoded by the game (same literals as the native listener).
+_USE_KEY_TAG = "\u8101\u13be"
+_USE_LOCKPICK_TAG = "\u8101\u730e"
+# Wait this long after the lock window opens so every button has arrived before answering.
+_BUTTONS_SETTLE_S = 0.3
 
 
 # Lockpicks and chest keys: one of these is spent when a lock window is answered.
-_OPENER_MODEL_IDS = frozenset(
-    int(e.value)
-    for e in ModelID
-    if e is ModelID.Lockpick
-    or (e.name.endswith("_Key") and e not in (ModelID.Cell_Key, ModelID.Prison_Key, ModelID.Zaishen_Key))
-)
+_OPENER_MODEL_IDS = frozenset({int(ModelID.Lockpick.value)}) | _DUNGEON_KEYS | _REGION_KEYS
 
 
 def _opener_count() -> int:
@@ -115,22 +121,54 @@ def _listener_state() -> tuple[bool, bool, bool]:
         return (False, False, False)
 
 
-def _has_opener(use_key: bool, use_lockpick: bool) -> bool:
-    """Whether the inventory holds something the listener is allowed to open a chest with."""
+def _bag_model_ids() -> set[int]:
     from Py4GWCoreLib.Item import Item
     from Py4GWCoreLib.ItemArray import ItemArray
 
-    wanted: set[int] = set()
-    if use_lockpick:
-        wanted.add(int(ModelID.Lockpick.value))
-    if use_key:
-        wanted.update(_KEY_MODEL_IDS)
-    if not wanted:
-        return False
-    for item_id in ItemArray.GetItemArray(ItemArray.CreateBagList(1, 2, 3, 4)):
-        if Item.GetModelID(item_id) in wanted:
-            return True
-    return False
+    return {int(Item.GetModelID(item_id)) for item_id in ItemArray.GetItemArray(ItemArray.CreateBagList(1, 2, 3, 4))}
+
+
+def _has_opener(bag_models: set[int], use_key: bool, use_lockpick: bool, end_chest: bool) -> bool:
+    """Whether the bags hold something the listener is allowed to open this chest with."""
+    if use_lockpick and int(ModelID.Lockpick.value) in bag_models:
+        return True
+    keys = _REGION_KEYS | _DUNGEON_KEYS if end_chest else _REGION_KEYS
+    return use_key and bool(bag_models & keys)
+
+
+def _lock_buttons() -> tuple[int, int]:
+    """(use-key dialog id, use-lockpick dialog id) offered by the open lock window, 0 when absent."""
+    from Py4GWCoreLib.Dialog import get_active_dialog_buttons
+
+    key_id = lockpick_id = 0
+    for button in get_active_dialog_buttons():
+        native = getattr(button, "native", None)
+        raw = str(getattr(native, "message", "") or "")
+        if _USE_KEY_TAG in raw:
+            key_id = button.dialog_id
+        elif _USE_LOCKPICK_TAG in raw:
+            lockpick_id = button.dialog_id
+    return key_id, lockpick_id
+
+
+def _persisted_use_lockpick() -> bool:
+    """The user's "use lockpick" listener option as saved by System Settings."""
+    try:
+        from Py4GWCoreLib.py4gwcorelib_src.system_settings.controller import get_controller as get_settings
+
+        return bool(get_settings().options.get("%s.use_lockpick" % _LISTENER_NAME, True))
+    except Exception as exc:
+        _log("could not read the saved lockpick option: %s" % exc)
+        return True
+
+
+def _set_listener_lockpick(value: bool) -> None:
+    try:
+        import PyListeners
+
+        PyListeners.set_auto_open_use_lockpick(value)
+    except Exception as exc:
+        _log("could not set the listener lockpick option: %s" % exc)
 
 
 class AutoClickChestsController:
@@ -160,6 +198,13 @@ class AutoClickChestsController:
         self._last_interact = 0.0
         self._reissues = 0
         self._paused_bots: list[object] = []
+        # Key mode: the listener sends the key; its lockpick answer is held back and sent here
+        # only when the lock window offers no key button.
+        self._key_mode = False
+        self._restore_lockpick = False
+        self._window_seen_at = 0.0
+        self._answered = False
+        self._no_button_logged = False
         # Per map: gadget agent id -> is a chest (only decided once the name is known).
         self._chest_cache: dict[int, bool] = {}
         # Per map: chest id -> last reason logged for not clicking it, to log each reason once.
@@ -294,11 +339,16 @@ class AutoClickChestsController:
             if reason:
                 self._note_wait(chest_id, reason)
                 return
-            if not _has_opener(use_key, use_lockpick):
+            from Py4GWCoreLib.Agent import Agent
+
+            bag_models = _bag_model_ids()
+            end_chest = int(Agent.GetGadgetID(chest_id) or 0) in _END_CHEST_GADGET_IDS
+            if not _has_opener(bag_models, use_key, use_lockpick, end_chest):
                 self._note_wait(chest_id, "no lockpick/key the listener is allowed to use")
                 return
 
-            self._start_opening(chest_id, now)
+            key_mode = end_chest and use_key and bool(bag_models & _DUNGEON_KEYS)
+            self._start_opening(chest_id, now, key_mode, use_lockpick)
         except Exception as exc:
             self._finish_opening()
             _log("chest click error: %s" % exc)
@@ -310,7 +360,16 @@ class AutoClickChestsController:
         self._wait_reason[chest_id] = reason
         _log("chest %d in range, not clicking: %s" % (chest_id, reason), warning=False)
 
-    def _start_opening(self, chest_id: int, now: float) -> None:
+    def _start_opening(self, chest_id: int, now: float, key_mode: bool, use_lockpick: bool) -> None:
+        self._key_mode = key_mode
+        self._window_seen_at = 0.0
+        self._answered = False
+        self._no_button_logged = False
+        if key_mode and use_lockpick:
+            # The listener answers a button the moment it arrives, so its lockpick answer must be
+            # switched off before the window opens or it would beat the key.
+            _set_listener_lockpick(False)
+            self._restore_lockpick = True
         if self.config.pause_bots:
             self._paused_bots = BotRegistry.pause_running()
             _log("opening chest %d, paused %d running bot(s)" % (chest_id, len(self._paused_bots)), warning=False)
@@ -358,6 +417,11 @@ class AutoClickChestsController:
 
         if UIManager.IsLockedChestWindowVisible():
             self._saw_lock_window = True
+            if self._key_mode and not self._answered:
+                if not self._window_seen_at:
+                    self._window_seen_at = now
+                elif now - self._window_seen_at >= _BUTTONS_SETTLE_S:
+                    self._answer_lock_window()
             return
         if self._saw_lock_window:
             self._done_at = now + _DROP_WAIT_S
@@ -381,18 +445,47 @@ class AutoClickChestsController:
                     return
         else:
             near = True
+        # A lockpick kept by the title bonus leaves the bags unchanged: the drop is the sign.
+        if near and self._chest_dropped():
+            self._end_opening(done=True)
+            return
         if near and not Agent.IsMoving(player_id):
+            # Standing still at the chest may be the kneel of an opening whose lock window the
+            # listener answered unseen and whose lockpick the title bonus kept: no re-click (it
+            # could cancel the kneel), and wait for the drop as long as after a spent lockpick.
             if not self._idle_since:
-                # Standing at the chest with no lock window yet: click once more in case the
-                # first interact was dropped on the way, then give it time to open.
-                Player.Interact(self._opening_chest, False)
                 self._idle_since = now
-            elif now - self._idle_since >= _ARRIVED_IDLE_S:
-                # Only a lock window proves the chest was used; without one (the click was
-                # overridden, or the chest is already open) it is retried up to _MAX_ATTEMPTS.
-                self._end_opening(done=False, reason="no lock window at the chest")
+            elif now - self._idle_since >= _DROP_WAIT_S:
+                # No lock window and no drop: the click was lost, or the chest is already open
+                # (by the party, or by an earlier click whose opening was not seen). The first
+                # attempt is retried once to cover a lost click; later ones give up on the chest.
+                first = self._attempts.get(self._opening_chest, 0) <= 1
+                if first:
+                    self._end_opening(done=False, reason="no lock window and no drop at the chest")
+                else:
+                    self._end_opening(done=True, reason="no lock window at the chest, already open")
         else:
             self._idle_since = 0.0
+
+    def _answer_lock_window(self) -> None:
+        """Key mode: the listener sends the key; fall back to a lockpick only if the user allows it.
+
+        Polled every tick until a key or lockpick button is listed.
+        """
+        key_id, lockpick_id = _lock_buttons()
+        if key_id:
+            self._answered = True
+            _log("chest %d: key button offered, the listener uses the key" % self._opening_chest, warning=False)
+        elif lockpick_id:
+            self._answered = True
+            if self._restore_lockpick:
+                Player.SendDialog(lockpick_id)
+                _log("chest %d: no key button, using a lockpick" % self._opening_chest, warning=False)
+            else:
+                _log("chest %d: no key button and 'use lockpick' is off" % self._opening_chest, warning=False)
+        elif not self._no_button_logged:
+            self._no_button_logged = True
+            _log("chest %d: lock window open, no key/lockpick button listed yet" % self._opening_chest, warning=False)
 
     def _chest_dropped(self) -> bool:
         """A new item lies near the chest: it has opened."""
@@ -403,8 +496,12 @@ class AutoClickChestsController:
         if not Agent.IsValid(self._opening_chest):
             return False
         chest_pos = Agent.GetXY(self._opening_chest)
+        player_id = Player.GetAgentID()
         for item_id in AgentArray.GetItemArray():
             if item_id in self._items_before:
+                continue
+            # In multibox another account's chest drop lands here too; only ours ends the attempt.
+            if Agent.GetItemAgentOwnerID(item_id) != player_id:
                 continue
             if Utils.Distance(chest_pos, Agent.GetXY(item_id)) <= _DROP_RANGE:
                 return True
@@ -428,7 +525,9 @@ class AutoClickChestsController:
         else:
             self._retry_after[chest_id] = time.monotonic() + _RETRY_DELAY_S
         if reason:
-            if chest_id in self._clicked:
+            if done:
+                outcome = "done with it"
+            elif chest_id in self._clicked:
                 outcome = "skipping it"
             elif counts:
                 outcome = "will retry (%d of %d attempts used)" % (attempts, _MAX_ATTEMPTS)
@@ -438,6 +537,13 @@ class AutoClickChestsController:
         self._finish_opening()
 
     def _finish_opening(self) -> None:
+        if self._restore_lockpick:
+            _set_listener_lockpick(_persisted_use_lockpick())
+        self._restore_lockpick = False
+        self._key_mode = False
+        self._answered = False
+        self._no_button_logged = False
+        self._window_seen_at = 0.0
         if self._paused_bots:
             BotRegistry.resume(self._paused_bots)
             _log("resumed %d bot(s)" % len(self._paused_bots), warning=False)
