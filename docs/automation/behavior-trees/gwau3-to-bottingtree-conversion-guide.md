@@ -235,9 +235,12 @@ pilot; live-unverified)
   `configure`).
 - **Res scrolls:** HeroAI's resurrection scroll reads it
   (`Py4GWCoreLib/HeroAI/resurrection_scroll.py`). A bot that needs GwAu3's gates
-  renews `lease_bot_policy(skip_if_res_available=True, no_enemies_within=...)`
-  every frame while it runs. The lease is never saved and lapses a few seconds
-  after the bot stops. Movement (walking into earshot) and the pause after a
+  renews `lease_bot_policy(skip_if_res_available=True, enemies_within=...,
+  enemy_limit=...)` every frame while it runs (the scroll waits while
+  `enemy_limit` or more foes are in range; 1 is GwAu3's "no foes"). Only the
+  lease counts the bot's own heroes and GwAu3's extra res skill ids, so players
+  using HeroAI without a bot see no change. The lease is never saved and lapses
+  a few seconds after the bot stops. Movement (walking into earshot) and the pause after a
   scroll stay in the port; it notices the read by the scroll count dropping.
 - **Write down what changes.** The library services poll on their own clock and
   have their own rules. List every behaviour that differs from GwAu3 in the

@@ -814,6 +814,9 @@ RES_SCROLL_MODEL = 26501  # $GC_I_MODELID_SCROLL_OF_RESURRECTION
 RES_SCROLL_EVERY_MS = 5000  # $MSN_RES_SCROLL_EVERY_MS
 RES_SCROLL_EARSHOT = 900.0  # $MSN_RES_SCROLL_EARSHOT: just inside earshot (~1000)
 RES_SCROLL_PAUSE_MS = 20000  # $MSN_RES_SCROLL_PAUSE_MS: after a scroll: energy back, the raised raise the rest
+# Read only while fewer foes than this are within FIGHT_RANGE. GwAu3 waited for none; changed by the user: a party
+# is overrun when groups gang up, and with three or fewer foes on it, it can take the raise.
+RES_SCROLL_FOE_LIMIT = 4
 # $RezSkillIDs (GwAu3_AddOns.au3) and $VanquisherPlayerRezSkillIDs
 REZ_SKILLS = frozenset((2, 268, 304, 305, 306, 314, 315, 791, 963, 1128, 1222, 1263, 1481, 1592, 1778))
 PLAYER_REZ_SKILLS = frozenset((791, 2))
@@ -903,12 +906,13 @@ def _res_scroll_hold() -> Gen:
 
 
 def res_scroll() -> Gen:
-    """Msn_ResScroll (missions only, if the option's on): anyone in the party dead, no fight, nobody standing with
-    a res skill. Walks into earshot of the nearest dead one first, then a 20 s pause fighting only what comes.
+    """Msn_ResScroll (missions only, if the option's on): anyone in the party dead, fewer than RES_SCROLL_FOE_LIMIT
+    foes near (GwAu3: none), nobody standing with a res skill. Walks into earshot of the nearest dead one first,
+    then a 20 s pause fighting only what comes.
 
     HeroAI reads the scroll (`HeroAI/resurrection_scroll.py`, which the widget leases to skip while a living
-    member has a res skill and to wait for no foes within FIGHT_RANGE); this keeps the walk into earshot, which
-    HeroAI doesn't do, and the 20 s hold after any scroll it reads."""
+    member has a res skill and to wait while RES_SCROLL_FOE_LIMIT or more foes are within FIGHT_RANGE); this keeps
+    the walk into earshot, which HeroAI doesn't do, and the 20 s hold after any scroll it reads."""
     from . import consumables
 
     if not consumables.current_options().res_scrolls or _fight.res_pausing:
@@ -927,7 +931,7 @@ def res_scroll() -> Gen:
     dead = _count_dead()
     if dead == 0 or _res_skill_standing():
         return False
-    if foes_near(*player_xy(), FIGHT_RANGE) > 0:
+    if foes_near(*player_xy(), FIGHT_RANGE) >= RES_SCROLL_FOE_LIMIT:
         return False
     if not GLOBAL_CACHE.Inventory.GetFirstModelID(RES_SCROLL_MODEL):
         log(f"{dead} of {party} dead and no one standing to resurrect them, but there's no Scroll of "
@@ -937,7 +941,7 @@ def res_scroll() -> Gen:
     near = _nearest_dead()
     start = now_ms()
     while near > 0 and dist_to(*agent_xy(near)) > RES_SCROLL_EARSHOT and now_ms() - start < 15000:
-        if (yield from mission_down()) or foes_near(*player_xy(), FIGHT_RANGE) > 0:
+        if (yield from mission_down()) or foes_near(*player_xy(), FIGHT_RANGE) >= RES_SCROLL_FOE_LIMIT:
             return False
         move(*agent_xy(near))
         yield from wait(250)

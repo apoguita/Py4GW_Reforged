@@ -70,7 +70,7 @@ Replaced by a Reforged owner:
 | `Msn_ShouldStop` | BottingTree Stop |
 | `_Vanquisher_ApplyConsumables`: Conset, pcons (`_Vanquisher_UseBUBuffered`), Bird's Eye, DP removers | `BTUpkeepers.ConsumableService` per item, built by `consumables.service_steps`; "Trifecta, else the conset", "feast, else its pcons", "infinite compass, else the normal one" and the DP eating order use `defer_to_model_ids`; Bird's Eye uses `once_per_map` |
 | `_Vanquisher_UseStonesBuffered`, `UseSummoningStone` | `BTUpkeepers.SummoningStoneService` (2 min retry) and Messaging's `UseSummoningStone` handler (the Cracked Ascalonian War Horn was added to it) |
-| `Msn_ResScroll`'s scroll read | HeroAI's resurrection scroll, leased by the widget to skip while a living member (heroes included) has a res skill and to wait for no foes within `FIGHT_RANGE` |
+| `Msn_ResScroll`'s scroll read | HeroAI's resurrection scroll, leased by the widget to skip while a living member (heroes included) has a res skill and to wait while 4 or more foes are within `FIGHT_RANGE` (see below) |
 
 What moving the consumables to library owners changes against GwAu3 (accepted
 with the user's go-ahead to use the library; revisit if a run shows harm):
@@ -95,6 +95,12 @@ with the user's go-ahead to use the library; revisit if a run shows harm):
 - HeroAI reads the scroll on whoever is dead in earshot, after its 8 s
   skill-bar wait on entering a map; the runner notices the read by the scroll
   count and holds 20 s as GwAu3 did.
+
+Changed on purpose by the user (not a library side effect): GwAu3 read a
+scroll only with no foe within `FIGHT_RANGE`; the runner reads one while fewer
+than 4 are (`RES_SCROLL_FOE_LIMIT`), both in HeroAI's lease and in its own
+walk into earshot. A party is overrun when groups gang up on it; with three or
+fewer foes on it, it can take the raise.
 
 Kept as a port: `Msn_MissionWalk`. The library's `BTMovement.Move` fails the
 step when a waypoint times out and has no per-waypoint hook, while the mission

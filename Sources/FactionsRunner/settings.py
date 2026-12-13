@@ -29,8 +29,9 @@ _OPTION_ROWS: tuple[tuple[str, str, str], ...] = (
     ("dp_removal", "Death penalty consumables",
      "Eaten while morale is below -15%, one kind at a time in LegendaryGuardian's order."),
     ("res_scrolls", "Res scrolls in missions",
-     "HeroAI reads one when party members are dead, no foes are near and nobody standing has a res skill; "
-     "the bot walks into earshot of the dead first. Turns this account's HeroAI resurrection scroll on or off."),
+     "HeroAI reads one when party members are dead, fewer than 4 foes are near and nobody standing has a res "
+     "skill; the bot walks into earshot of the dead first. Turns this account's HeroAI resurrection scroll on "
+     "or off."),
     ("open_chests", "Open chests", "Chests within 1450 of each waypoint, with a lockpick."),
 )
 

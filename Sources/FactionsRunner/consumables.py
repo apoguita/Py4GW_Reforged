@@ -159,14 +159,17 @@ def configure(tree: "BottingTree", options: Options) -> None:
 
 
 def renew_leases(tree: "BottingTree") -> None:
-    """Every frame from the widget: while the bot runs with res scrolls on, HeroAI's scroll waits for no foes
-    within FIGHT_RANGE and skips while a living member has a res skill (Msn_ResScroll's conditions). The lease
-    lapses a few seconds after the bot stops."""
+    """Every frame from the widget: while the bot runs with res scrolls on, HeroAI's scroll waits while
+    RES_SCROLL_FOE_LIMIT or more foes are within FIGHT_RANGE and skips while a living member (our heroes
+    included) has a res skill (Msn_ResScroll's conditions, the foe limit changed by the user). The lease lapses a
+    few seconds after the bot stops."""
     if not _current.res_scrolls or not tree.IsStarted() or tree.IsPaused():
         return
     from Py4GWCoreLib.HeroAI import resurrection_scroll
 
-    resurrection_scroll.lease_bot_policy(skip_if_res_available=True, no_enemies_within=E.FIGHT_RANGE)
+    resurrection_scroll.lease_bot_policy(
+        skip_if_res_available=True, enemies_within=E.FIGHT_RANGE, enemy_limit=E.RES_SCROLL_FOE_LIMIT
+    )
 
 
 def _party_dead() -> bool:
