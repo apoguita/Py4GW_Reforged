@@ -549,16 +549,25 @@ class Widget:
                 global _running_widget
                 # "update" runs outside the ImGui frame, so it has no window to hide.
                 hide = key != "update" and self.windows_hidden
+                # Restored, not cleared: a callback can run another widget's callback.
+                prev_widget = _running_widget
                 _running_widget = self
+                alpha = 1.0
                 if hide:
+                    alpha = PyImGui.get_style().Alpha
                     # ImGui neither renders nor hit-tests a window begun at alpha 0.
                     PyImGui.push_style_var(PyImGui.ImGuiStyleVar.Alpha, 0.0)
                 try:
                     return run()
                 finally:
-                    _running_widget = None
+                    _running_widget = prev_widget
                     if hide:
+                        # The widget must leave its style stack balanced, even on an exception:
+                        # this pop only removes the alpha push if nothing it pushed is left on top.
                         PyImGui.pop_style_var(1)
+                        if PyImGui.get_style().Alpha != alpha:
+                            # It leaked a push, so alpha 0 is still on; keep the rest of the frame visible.
+                            PyImGui.get_style().Alpha = alpha
             
             return callback_wrapper
        

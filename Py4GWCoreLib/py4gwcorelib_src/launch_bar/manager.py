@@ -585,7 +585,7 @@ class LaunchBarManager:
                     self.selected_tile_id = tile.id
                     self.editing_id = bar.id
                     # --- binding: link a widget to this button (inline search picker) ---
-                    self._draw_tile_binding(tile)
+                    self._draw_tile_binding(bar.id, tile)
                     PyImGui.separator()
                     nw = self._stepper("Width", tile.w)
                     if nw != tile.w:
@@ -665,11 +665,11 @@ class LaunchBarManager:
         bar = self.bar_set.get(bar_id)
         return bar.get_tile(tile_id) if bar is not None else None
 
-    def start_assign(self, tile_id, mode="widget") -> None:
-        """Open an inline picker for this tile of the selected bar. ``mode`` = "widget" | "function" | "icon"."""
+    def start_assign(self, bar_id: str, tile_id, mode="widget") -> None:
+        """Open an inline picker for this tile of ``bar_id``. ``mode`` = "widget" | "function" | "icon"."""
 
         self.assign_tile_id = tile_id
-        self.assign_bar_id = self.selected_id
+        self.assign_bar_id = bar_id
         self.assign_mode = mode
         self.assign_search = ""
         self.icon_search = ""
@@ -716,18 +716,18 @@ class LaunchBarManager:
             self._icon_cache = list_icons()
         return self._icon_cache
 
-    def _draw_tile_binding(self, tile) -> None:
+    def _draw_tile_binding(self, bar_id: str, tile) -> None:
         """Bind a widget or a catalog function to this button via inline search pickers."""
 
         if tile.action:
             PyImGui.text_disabled("System action: %s" % tile.action)
             return
-        assigning = self.assign_tile_id == tile.id and self.assign_bar_id == self.selected_id
+        assigning = self.assign_tile_id == tile.id and self.assign_bar_id == bar_id
         if not assigning:
             if tile.widget_id:
                 PyImGui.text("Widget: %s" % (tile.name or tile.widget_id))
                 if PyImGui.button("Change widget...##chgw"):
-                    self.start_assign(tile.id, "widget")
+                    self.start_assign(bar_id, tile.id, "widget")
                 PyImGui.same_line(0.0, 6.0)
                 if PyImGui.button("Clear##clrbind"):
                     self.clear_tile_binding(tile)
@@ -738,20 +738,20 @@ class LaunchBarManager:
                 glyph = resolve_icon(tile.icon)
                 PyImGui.text_disabled("Icon: %s %s" % (glyph or "", tile.icon or "(default)"))
                 if PyImGui.button("Change function...##chgf"):
-                    self.start_assign(tile.id, "function")
+                    self.start_assign(bar_id, tile.id, "function")
                 PyImGui.same_line(0.0, 6.0)
                 if PyImGui.button("Change icon...##chgi"):
-                    self.start_assign(tile.id, "icon")
+                    self.start_assign(bar_id, tile.id, "icon")
                 PyImGui.same_line(0.0, 6.0)
                 if PyImGui.button("Clear##clrbind"):
                     self.clear_tile_binding(tile)
                 return
             PyImGui.text_disabled("No binding.")
             if PyImGui.button("Assign widget...##asgw"):
-                self.start_assign(tile.id, "widget")
+                self.start_assign(bar_id, tile.id, "widget")
             PyImGui.same_line(0.0, 6.0)
             if PyImGui.button("Assign function...##asgf"):
-                self.start_assign(tile.id, "function")
+                self.start_assign(bar_id, tile.id, "function")
             return
         # --- an inline picker is open for this tile: dispatch by mode ---
         if self.assign_mode == "function":

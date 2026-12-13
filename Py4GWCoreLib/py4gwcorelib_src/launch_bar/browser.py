@@ -294,14 +294,15 @@ class WidgetBrowser:
         for f in subs:
             if PyImGui.selectable("%s %s##rf_%s" % (_IC.ICON_FOLDER, f["name"], f["path"])):
                 self._navigate(f["path"])
+        system_ids = manager.system_widget_ids()
         for m in sorted(items, key=lambda x: x.name.lower()):
-            self._draw_widget_row(manager, m)
+            self._draw_widget_row(manager, m, system_ids)
         if not subs and not items:
             PyImGui.text_disabled("No widgets here.")
 
-    def _draw_widget_row(self, manager, m) -> None:
+    def _draw_widget_row(self, manager, m, system_ids: set[str]) -> None:
         PyImGui.push_id(m.id)
-        iw = 24.0  # fixed icon-button width so ★ / ⚙ / 📌 / System bar stay in aligned columns
+        iw = 24.0  # fixed icon-button width so favorite / configure / pin / System bar stay in aligned columns
         avail_x = PyImGui.get_content_region_avail()[0]
         name_w = max(70.0, avail_x - (iw * 4.0 + 14.0))
         faved = m.id in self._fav_cache
@@ -353,7 +354,7 @@ class WidgetBrowser:
 
         # show/hide button on the System bar
         PyImGui.same_line(0.0, 2.0)
-        on_system_bar = m.id in manager.system_widget_ids()
+        on_system_bar = m.id in system_ids
         if on_system_bar:
             PyImGui.push_style_color(PyImGui.ImGuiCol.Text, (0.40, 0.70, 1.0, 1.0))
         if PyImGui.button(_IC.ICON_TH_LARGE + "##sysbar", iw, 0.0):
