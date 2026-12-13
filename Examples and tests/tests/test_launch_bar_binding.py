@@ -75,33 +75,46 @@ class LaunchBarBindingTests(unittest.TestCase):
         return bar, tile
 
     def test_widget_goes_to_the_bar_being_edited(self) -> None:
-        _bar, tile = self._new_bar_with_tile()
-        self.manager.start_assign(tile.id, "widget")
+        bar, tile = self._new_bar_with_tile()
+        self.manager.start_assign(bar.id, tile.id, "widget")
         self.manager.assign_widget("HeroAI.py")
 
         self.assertEqual(tile.widget_id, "HeroAI.py")
         self.assertEqual(self.system.to_dict(), self.before)
 
     def test_function_goes_to_the_bar_being_edited(self) -> None:
-        _bar, tile = self._new_bar_with_tile()
-        self.manager.start_assign(tile.id, "function")
+        bar, tile = self._new_bar_with_tile()
+        self.manager.start_assign(bar.id, tile.id, "function")
         self.manager.assign_function("toggle_map")
 
         self.assertEqual(tile.function_id, "toggle_map")
         self.assertEqual(self.system.to_dict(), self.before)
 
     def test_open_picker_keeps_its_bar_when_another_is_selected(self) -> None:
-        _bar, tile = self._new_bar_with_tile()
-        self.manager.start_assign(tile.id, "widget")
+        bar, tile = self._new_bar_with_tile()
+        self.manager.start_assign(bar.id, tile.id, "widget")
         self.manager.selected_id = self.system.id
         self.manager.assign_widget("HeroAI.py")
 
         self.assertEqual(tile.widget_id, "HeroAI.py")
         self.assertEqual(self.system.to_dict(), self.before)
 
+    def test_picker_opened_for_one_bar_is_not_drawn_for_another(self) -> None:
+        bar, tile = self._new_bar_with_tile()
+        # The frame after a bar is selected from outside the tabs still draws the old one.
+        self.manager.selected_id = self.system.id
+        self.manager.start_assign(bar.id, tile.id, "widget")
+
+        with patch.object(manager_module, "PyImGui", MagicMock()) as gui:
+            gui.button.return_value = False
+            self.manager._draw_tile_binding(self.system.id, self.system_tile)
+            gui.input_text.assert_not_called()
+            self.manager._draw_tile_binding(bar.id, tile)
+            gui.input_text.assert_called_once()
+
     def test_deleted_bar_receives_nothing(self) -> None:
         bar, tile = self._new_bar_with_tile()
-        self.manager.start_assign(tile.id, "widget")
+        self.manager.start_assign(bar.id, tile.id, "widget")
         self.manager._remove_bar(bar.id)
         self.manager.assign_widget("HeroAI.py")
 
