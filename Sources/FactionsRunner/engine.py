@@ -271,6 +271,23 @@ def await_mission_end() -> Gen:
     return True
 
 
+def mission_await_end(map_id: int, wait_ms: int) -> Gen:
+    """Msn_MissionAwaitEnd: up to `wait_ms` for the closing cinematic or the map to change, fighting what comes.
+    True once it has; False if we died or it didn't."""
+    log(f"Waiting up to {round(wait_ms / 1000)} s for the mission to end.")
+    deadline = now_ms() + wait_ms
+    while now_ms() < deadline:
+        if is_cinematic() or not Map.IsExplorable() or Map.GetMapID() != map_id:
+            return True
+        if (yield from mission_down()):
+            return False
+        if fighting():
+            yield
+        else:
+            yield from wait(500)
+    return False
+
+
 def run_mission(name: str, mission: Gen) -> Gen:
     """`name` is $g_s_MsnRunning, kept for the Watchdog resume (not ported yet). Msn_RunMission's wrap round each mission: True once it's completed, after the closing cinematic is
     skipped and we're loaded into the outpost. (Its option setup is the Mission Options tab; its Hard Mode
@@ -466,6 +483,8 @@ _BACK_NEAR = 100.0
 
 class _FightState:
     def __init__(self) -> None:
+        self.formations = False  # $g_b_MsnFormations: a mission's choice (Msn_MissionStart: off)
+        self.form_range = 0.0  # $g_i_MsnFormRange: foe range for the first flagging (0: FORM_ENGAGE)
         self.formed = False
         self.held = False
         self.on_us = False  # $g_b_MsnFormOnUs: the formation was set round us by a fight, not at a mission's spot
@@ -545,6 +564,14 @@ def set_at(label: str) -> None:
     _fight.at_label = label
 
 
+def set_formations(on: bool, form_range: float = 0.0) -> None:
+    """A mission's $g_b_MsnFormations and $g_i_MsnFormRange: heroes fanned out in fights, first flagged once a
+    foe is within `form_range` (0: FORM_ENGAGE; too far leaves the heroes behind the group). Set after
+    reset_fight_state, which turns them off."""
+    _fight.formations = on
+    _fight.form_range = form_range
+
+
 def set_leash(fn: Callable[[], Leash | None] | None) -> None:
     """The mission's leash: `fn` (a port of its $g_s_MsnFightTick) returns (spot, radius), or None for no leash."""
     _fight.leash_fn = fn
@@ -590,7 +617,8 @@ def _form_fight(rng: float) -> None:
     if _fight.formed and (_fight.held or dist_to(*_fight.at) <= FORM_REAIM):
         return
     px, py = player_xy()
-    if not _fight.formed and foes_near(px, py, min(FORM_ENGAGE, rng)) < FORM_FOES:
+    first = _fight.form_range if _fight.form_range > 0 else FORM_ENGAGE
+    if not _fight.formed and foes_near(px, py, min(first, rng)) < FORM_FOES:
         return
     xs: list[float] = []
     ys: list[float] = []
@@ -692,7 +720,8 @@ def _start_fight(rng: float, anchor: Point | None, foes: int, now: int) -> None:
     _fight.back_since = 0
     _fight.last_follow_ms = 0
     _set_looting(rng >= FIGHT_RANGE)
-    _form_fight(rng)
+    if _fight.formations:
+        _form_fight(rng)
 
 
 def _end_fight() -> None:
@@ -724,7 +753,8 @@ def fighting(rng: float = FIGHT_RANGE, anchor: Point | None = None, skip_given_u
             _end_fight()
             _fight.last_fight_ms = 0  # no release wait: the walk goes straight on
             return False if skip_given_up else True
-        _form_follow(now)
+        if _fight.formations:
+            _form_follow(now)
         if _leashed_back(now):
             return True
         # Foes in our fight range but outside HeroAI's aggro scan (Earshot): close in so HeroAI takes them on,

@@ -148,6 +148,16 @@ The rest of `Msn_MissionFight` and its exit callback must come along too
 - **One log line per place** (`$g_s_MsnMAt`): "Fighting N foes near <place>",
   so the log shows which hold or waypoint a fight was at.
 
+**Per-mission engine switches** (source: Missions.au3 `Msn_MissionStart`):
+`Msn_MissionStart` resets the engine's mission choices (formations off, form
+range 0, no leash, no fight tick) and each mission sets its own afterwards:
+Vizunah turns formations on; a mission can also set `$g_i_MsnFormRange` so
+heroes are first flagged at a longer range than 600. Port them as settings
+the mission applies after `reset_fight_state` (`set_formations`,
+`set_leash`), never as engine defaults:
+the Vizunah port first hard-coded formations on, which would have been wrong
+for every mission that leaves them off.
+
 The combat itself (`UAI_Fight`: targeting, skills) is replaced by HeroAI and is
 not ported. Mission options that steer UAI targeting (priority and ignored
 models, monk boss first) need a HeroAI-side owner before a mission that sets
@@ -275,3 +285,6 @@ and the hero-name catalogue in `Py4GWCoreLib/modular/hero_setup_model.py`.
     GwAu3 `Missions/Notes.ini` entry into it, and add what a user needs before
     Start: outpost, party and required builds or heroes, quests, Hard Mode, and
     recommended consumables.
+12. Port each `Msn_MissionStart` setting the mission changes (formations, form
+    range, leash, fight tick) as a call after `reset_fight_state`; add an engine
+    setting if one is missing rather than changing the engine's default.

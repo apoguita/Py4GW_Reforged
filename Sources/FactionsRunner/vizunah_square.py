@@ -188,6 +188,7 @@ def mission() -> Gen:
     E.reset_fight_state()
     yield from E.mission_consumables()
     S.leg = 0
+    E.set_formations(True)  # the Afflicted burst on death: heroes spread
     E.set_leash(fight_tick)
     done = yield from steps()
     E.set_leash(None)
@@ -681,16 +682,4 @@ def end() -> Gen:
             yield from E.wait(500)  # all dead: the mission's ending
     if ended() or E.is_cinematic():
         return True
-    # Msn_MissionAwaitEnd(MAP, 60000): up to 60 s more for the cinematic or map change, fighting what comes
-    E.log("Waiting up to 60 s for the mission to end.")
-    deadline = E.now_ms() + 60000
-    while E.now_ms() < deadline:
-        if E.is_cinematic() or ended():
-            return True
-        if (yield from E.mission_down()):
-            return False
-        if E.fighting():
-            yield
-        else:
-            yield from E.wait(500)
-    return False
+    return (yield from E.mission_await_end(MAP, 60000))

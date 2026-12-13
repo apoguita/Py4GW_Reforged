@@ -35,7 +35,7 @@ unless the user turns it on; that branch does not run in a default go.
 Live runs confirmed by the user:
 
 - Normal Mode, full mission (before the consumables moved to library owners).
-- Hard Mode, full mission with the bonus (2026-12-13, after the library
+- Hard Mode, full mission (2026-12-13, after the library
   consumables, res-scroll lease, chest-prompt and campaign-listener changes).
   Confirmed in it: the closing cinematic skip, and the consumables option (the
   library upkeep services fired). Did not come up: res-scroll read (nobody
@@ -51,10 +51,11 @@ Ported (live-unverified unless the user has confirmed it):
 | `Msn_MissionWalk` (unstick, ahead, no-progress, stale-position check, reverse paths, aggro range, consumables per point) | `mission_walk` (kept as a port, see below) |
 | `Msn_MissionFight`, `Msn_MissionFightExit` (give-up, form follow, leash), `Msn_BackToParty`, `_Vanquisher_BackToFightAnchor`, `Msn_HeroesWithUs`, `Msn_GiveUpFoes`, `Msn_FoesToFight`, `Msn_FoeActing`, `_Vanquisher_FightStillProgressing`, `_Vanquisher_FoeHPInRange` | `fighting` and helpers |
 | `Msn_FormFight`, `Msn_FormFollow`, `Msn_FormSet` (Wide), `Msn_FormClear`, `Msn_FormHold` | `_form_fight`, `_form_follow`, `form_set`, `form_clear`, `form_hold` |
+| `$g_b_MsnFormations` (a mission's choice, off in `Msn_MissionStart`), `$g_i_MsnFormRange` | `set_formations(on, form_range)`; Vizunah turns formations on |
 | `Msn_MissionConsumables` -> `Msn_ResScroll` gates, walk into earshot, 20 s hold; `Msn_ResSkillStanding`, dead-member helpers | `mission_consumables`, `res_scroll` (HeroAI reads the scroll, see below) |
 | `CheckForChest` after each waypoint | `consumables.check_for_chest`; `Ui_OpenChest(True)` became interact, wait for the lockpick prompt, answer it until it closes (up to 3 interacts) |
 | LegendaryGuardian's mission options (`LG_Settings.au3`, `Msn_ApplyEngineOptions`), `Msn_Attempts` | `settings.py`, `vizunah_square.run(tries=...)` |
-| `Msn_MissionAwaitEnd` | end of `vizunah_square.end` |
+| `Msn_MissionAwaitEnd` | `mission_await_end`, called at the end of `vizunah_square.end` |
 | `Msn_RunMission` -> `Msn_AwaitMissionEnd`, `Msn_MissionOut` (closing cinematic skipped, loaded into the outpost) | `run_mission`, `await_mission_end`, `mission_out` |
 | Talk, walk-up, enter, leave, travel, mission mode, cinematics, mission down | engine helpers of the same names |
 | `Msn_EnterMission`'s other-campaign confirm (after 4 s, re-enter with 0 = Yes) | `enter_mission` turns on `Listeners.SkipCampaignPrompt` for the entry (restored after) and keeps the 4 s log; the re-enter is dropped because from script the prompt never shows and the listener answers it |
