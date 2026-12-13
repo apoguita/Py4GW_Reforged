@@ -270,3 +270,8 @@ and the hero-name catalogue in `Py4GWCoreLib/modular/hero_setup_model.py`.
    before leaving anything out.
 10. Use library owners (upkeep services, HeroAI) for consumables and res scrolls;
     extend the owner when GwAu3 needs a rule it lacks, and list the differences.
+11. Give the mission module a `NOTES: MissionNotes` and the widget a `tooltip()`
+    that draws it (`Sources/FactionsRunner/tooltip.py`). Port the mission's
+    GwAu3 `Missions/Notes.ini` entry into it, and add what a user needs before
+    Start: outpost, party and required builds or heroes, quests, Hard Mode, and
+    recommended consumables.

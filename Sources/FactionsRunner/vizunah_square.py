@@ -10,7 +10,7 @@ From the Local Quarter (291), when the Foreign Quarter isn't unlocked:
 - Start by Togo in the south behind a gate (~85 s shut); Togo sets off north, we go to the square,
   hold till Mhenlo's party arrives, then as above.
 
-Not ported: reconnect resume (Msn_Step), the fight leash (Msn_VsFightTick).
+Not ported: reconnect resume (Msn_Step).
 """
 from __future__ import annotations
 
@@ -20,6 +20,32 @@ from Py4GWCoreLib.Map import Map
 
 from . import engine as E
 from .engine import Gen, Point
+from .tooltip import MissionNotes
+
+# The widget's tooltip; GwAu3's Notes.ini entry is the Tested line (it had Hard Mode: 2 runs, Normal Mode: not yet)
+NOTES = MissionNotes(
+    description=(
+        "Plays the Vizunah Square mission with BottingTree and HeroAI: through the gate with Mhenlo, the "
+        "Afflicted waves in the square, then Togo's escort past the door and the ground beyond to Shiro's "
+        "Construct. Tries again from the outpost if a go fails."
+    ),
+    requirements=(
+        "Vizunah Square unlocked: Foreign Quarter, or Local Quarter for Canthan characters. The bot travels there.",
+        "Your party set up before Start (heroes and builds); team setup isn't ported yet.",
+        "Hard Mode unlocked on the character to tick Hard Mode.",
+    ),
+    notes=(
+        "Consets are recommended for Hard Mode (Mission Options > Consumables).",
+        "Mhenlo and Togo must both survive; if either dies the go fails.",
+        "No bonus objective: the reward goes by completion time.",
+        "Heroes from another campaign are accepted at entry.",
+        "Doesn't resume after a disconnect.",
+    ),
+    status=(
+        "Normal Mode: completed.",
+        "Hard Mode: completed, consets on.",
+    ),
+)
 
 OUTPOST = 292  # the Foreign Quarter
 LOCAL = 291  # the Local Quarter

@@ -3,6 +3,8 @@
 Ports of the GwAu3 ZaishenRunner / LegendaryGuardian Factions missions to
 BottingTree.
 
+Ported by ig354sell.
+
 - `engine.py` - the ported `Msn_*` mission engine (walk, fight ordering, hero
   formation, NPC talk, enter/leave) and `GeneratorStep`, which runs a ported
   GwAu3 loop as one behavior-tree node.
@@ -14,6 +16,9 @@ BottingTree.
   scrolls, chests), saved per account in
   `Widgets/Automation/Bots/Missions/Factions/FactionsRunner.ini`. Loot uses the
   account's shared loot filter.
+- `tooltip.py` - the hover tooltip every mission widget draws from its
+  mission module's `NOTES` (the port of GwAu3 `Missions/Notes.ini`, plus what a
+  user needs before Start).
 - `vizunah_square.py` - Vizunah Square, the pilot mission.
 - Widget: `Widgets/Automation/Bots/Missions/Factions/Vizunah Square.py`.
 

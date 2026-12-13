@@ -9,10 +9,11 @@ from Py4GWCoreLib.py4gwcorelib_src.Settings import Settings
 from Sources.FactionsRunner import consumables
 from Sources.FactionsRunner import engine
 from Sources.FactionsRunner import settings
+from Sources.FactionsRunner import tooltip as mission_tooltip
 from Sources.FactionsRunner import vizunah_square
 
 # Pilot of the Factions Mainland Campaign Runner: one mission, ported from GwAu3 ZaishenRunner.
-# Set up the party (heroes, builds) yourself before starting; team setup isn't ported yet.
+# What a user needs before Start is in vizunah_square.NOTES, shown as this widget's tooltip.
 
 MODULE_NAME = 'Vizunah Square (Factions Runner)'
 INI_PATH = 'Widgets/Automation/Bots/Missions/Factions'
@@ -62,6 +63,10 @@ def apply_options(tree: BottingTree) -> None:
         consumables.configure(tree, options)
         applied_options = options
     consumables.renew_leases(tree)
+
+
+def tooltip() -> None:
+    mission_tooltip.draw('Vizunah Square', vizunah_square.NOTES)
 
 
 def main() -> None:
