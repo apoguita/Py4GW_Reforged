@@ -63,7 +63,9 @@ class LaunchBarManager:
         self._confirm_ok_label = ""
         self._confirm_action = None
         self._add_bar_menu_pending = False   # "+" tab / toolbar add button -> open the template menu
+        self._tab_id = ""                    # bar whose editor tab is showing
         self.assign_tile_id = None           # tile whose inline binding picker is open
+        self.assign_bar_id = ""              # that tile's bar: tile ids repeat across bars
         self.assign_mode = "widget"          # which picker is open: "widget" | "function" | "icon"
         self.assign_search = ""              # search text in the widget/function picker
         self.icon_search = ""                # search text in the Font Awesome icon picker
@@ -253,7 +255,16 @@ class LaunchBarManager:
         sig = (model_revision(), self.runtime.revision())
         if sig == self._window_buttons_sig:
             return
-        self._window_buttons_sig = sig
+        # A widget that needs a show/hide tile (a BottingTree bot) gets one wherever it is placed.
+        # Preset bars rebuild their tiles from the widget set, so only manual bars are converted.
+        needs = {m.id for m in self.runtime.list_widgets() if m.needs_window_button}
+        for bar in self.bar_set.bars:
+            if bar.source != "manual":
+                continue
+            for tile in bar.tiles:
+                if tile.widget_id in needs and not tile.toggles_window:
+                    tile.toggles_window = True
+        self._window_buttons_sig = (model_revision(), self.runtime.revision())
         self.runtime.set_window_buttons(
             {t.widget_id for bar in self.bar_set.bars for t in bar.tiles if t.toggles_window and t.widget_id}
         )
@@ -410,14 +421,21 @@ class LaunchBarManager:
                 self.editor_open = False
             PyImGui.separator()
             if PyImGui.begin_tab_bar("launchbar_tabs"):
+                # A bar can be selected from outside the tabs (new bar, "Editor...", strip click).
+                # ImGui shows a requested tab one frame later, so the old tab must not win meanwhile.
+                requested = self.selected_id if self.selected_id != self._tab_id else ""
                 for bar in list(self.bar_set.bars):
+                    tab_flags = PyImGui.TabItemFlags.SetSelected if bar.id == requested else PyImGui.TabItemFlags.NoFlag
+                    tab_label = "%s##tab_%s" % (bar.name, bar.id)
                     # System bar: no close X. Every other bar: closable tab -> X asks to delete.
                     if bar.system:
-                        visible, still_open = PyImGui.begin_tab_item("%s##tab_%s" % (bar.name, bar.id)), True
+                        visible, still_open = PyImGui.begin_tab_item(tab_label, True, tab_flags), True
                     else:
-                        visible, still_open = PyImGui.begin_tab_item_closable("%s##tab_%s" % (bar.name, bar.id), True, 0)
+                        visible, still_open = PyImGui.begin_tab_item_closable(tab_label, True, tab_flags)
                     if visible:
-                        self.selected_id = bar.id
+                        self._tab_id = bar.id
+                        if not requested:
+                            self.selected_id = bar.id
                         self._draw_bar_tab(bar)
                         PyImGui.end_tab_item()
                     if not still_open:   # the tab's X was clicked
@@ -643,17 +661,15 @@ class LaunchBarManager:
         # seed the tile's icon from the catalog default (user can override via the icon picker)
         tile.icon = fmeta.icon if fmeta is not None else None
 
-    def _find_tile(self, tile_id):
-        for bar in self.bar_set.bars:
-            t = bar.get_tile(tile_id)
-            if t is not None:
-                return t
-        return None
+    def _find_tile(self, bar_id: str, tile_id: str) -> Tile | None:
+        bar = self.bar_set.get(bar_id)
+        return bar.get_tile(tile_id) if bar is not None else None
 
     def start_assign(self, tile_id, mode="widget") -> None:
-        """Open an inline picker for this tile. ``mode`` = "widget" | "function" | "icon"."""
+        """Open an inline picker for this tile of the selected bar. ``mode`` = "widget" | "function" | "icon"."""
 
         self.assign_tile_id = tile_id
+        self.assign_bar_id = self.selected_id
         self.assign_mode = mode
         self.assign_search = ""
         self.icon_search = ""
@@ -664,7 +680,7 @@ class LaunchBarManager:
     def assign_widget(self, widget_id) -> None:
         """Bind the picked widget to the tile whose picker is open, then close it."""
 
-        tile = self._find_tile(self.assign_tile_id) if self.assign_tile_id else None
+        tile = self._find_tile(self.assign_bar_id, self.assign_tile_id) if self.assign_tile_id else None
         if tile is not None:
             self._bind_tile(tile, widget_id)
             self.selected_tile_id = tile.id
@@ -674,7 +690,7 @@ class LaunchBarManager:
     def assign_function(self, function_id) -> None:
         """Bind the picked catalog function to the tile whose picker is open, then close it."""
 
-        tile = self._find_tile(self.assign_tile_id) if self.assign_tile_id else None
+        tile = self._find_tile(self.assign_bar_id, self.assign_tile_id) if self.assign_tile_id else None
         if tile is not None:
             self._bind_function(tile, function_id)
             self.selected_tile_id = tile.id
@@ -706,7 +722,7 @@ class LaunchBarManager:
         if tile.action:
             PyImGui.text_disabled("System action: %s" % tile.action)
             return
-        assigning = self.assign_tile_id == tile.id
+        assigning = self.assign_tile_id == tile.id and self.assign_bar_id == self.selected_id
         if not assigning:
             if tile.widget_id:
                 PyImGui.text("Widget: %s" % (tile.name or tile.widget_id))

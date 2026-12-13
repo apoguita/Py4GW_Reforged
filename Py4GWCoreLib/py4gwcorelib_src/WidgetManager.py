@@ -347,6 +347,7 @@ class Widget:
     ini_filename: str = ""        # "script_name.ini"
         
     has_window_button: bool = field(default=False, init=False)  # a launch bar tile hides/shows its windows
+    needs_window_button: bool = field(default=False, init=False)  # its windows have no other way back (BottingTree)
 
     # Extracted callbacks (will be populated in __post_init__)
     main: Optional[Callable] = field(default=None, init=False)
@@ -395,11 +396,19 @@ class Widget:
     def set_windows_hidden(self, hidden: bool) -> None:
         """Hide or show the widget's windows while its callbacks keep running.
 
-        Session state only: starting the widget always shows its windows again, so a
-        widget can never come up invisible with no button left to bring it back.
+        Saved with the widget's enabled state, so a game restart keeps it hidden. Enabling the
+        widget again shows its windows, and the launch bar shows those of any widget left
+        without a show/hide tile, so a widget never stays invisible with no button to bring it back.
         """
         if self.__windows_hidden != hidden:
             self.__windows_hidden = hidden
+            _bump_widgets_revision()
+        get_widget_handler().save_windows_hidden(self, hidden)
+
+    def request_window_button(self) -> None:
+        """Ask for a launch bar show/hide tile: every tile of this widget on a manual bar becomes one."""
+        if not self.needs_window_button:
+            self.needs_window_button = True
             _bump_widgets_revision()
 
     def load_module(self) -> bool:
@@ -823,6 +832,24 @@ class WidgetHandler:
 
         if cv:
             self._manager_cfg().set(cv.section, "enabled", state)
+            if state:
+                # enable() shows the windows again; the saved state must agree
+                self._manager_cfg().set(cv.section, "windows_hidden", False)
+
+    def save_windows_hidden(self, widget: Widget, hidden: bool) -> None:
+        """Persist whether a widget runs with its windows hidden, restored at the next start."""
+        try:
+            self._manager_cfg().set(f"Widget:{widget.folder_script_name}", "windows_hidden", hidden)
+        except Exception as e:
+            self._log_error(f"Failed to save windows_hidden for {widget.folder_script_name}: {e}")
+
+    def _restore_windows_hidden(self, widget: Widget, section: str, cfg: Settings) -> None:
+        """Re-hide a widget that was hidden when the game closed.
+
+        Safe without a show/hide tile: the launch bar shows the windows of any widget that has none.
+        """
+        if widget.enabled and bool(cfg.get_bool(section, "windows_hidden", False)):
+            widget.set_windows_hidden(True)
 
     def _request_disable_widget(self, widget: Widget, broadcast: bool = False):
         if widget.category == "System":
@@ -980,8 +1007,9 @@ class WidgetHandler:
 
             _mgr_cfg = self._manager_cfg()
             enabled = bool(_mgr_cfg.get_bool(cv.section, "enabled", False)) if cv else False
-            if enabled:
+            if enabled and cv:
                 widget.enable()
+                self._restore_windows_hidden(widget, cv.section, _mgr_cfg)
                 
             #keep logging minimal
             #self._log_success(f"Discovered: {widget_id}")
@@ -1018,6 +1046,7 @@ class WidgetHandler:
                 # 3. Final Activation
                 if enabled:
                     w.enable()
+                    self._restore_windows_hidden(w, section, _mgr_cfg)
         except Exception as e:
             self._log_error(f"Failed to apply INI configuration: {e}")
         

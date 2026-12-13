@@ -353,7 +353,8 @@ class LaunchBarHost:
         PyImGui.separator()
 
         # ---- the item / empty cell under the cursor ----
-        widget_tile = tile is not None and editable and bool(tile.widget_id)
+        # a bot window has no other way back, so its tile cannot be switched to start/stop
+        widget_tile = tile is not None and editable and bool(tile.widget_id) and not (meta and meta.needs_window_button)
         if PyImGui.menu_item("Click hides the window", "", hides, widget_tile) and tile:
             tile.toggles_window = not hides
         sizable = tile is not None and editable
