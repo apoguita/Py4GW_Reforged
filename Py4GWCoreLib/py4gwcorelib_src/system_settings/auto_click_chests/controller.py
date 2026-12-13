@@ -398,6 +398,8 @@ class AutoClickChestsController:
         from Py4GWCoreLib.UIManager import UIManager
         from Py4GWCoreLib.py4gwcorelib_src.Utils import Utils
 
+        if self._paused_bots:
+            BotRegistry.hold(self._paused_bots)
         # The listener answers the lock window within a frame, so the window itself is often never
         # seen here; a lockpick or key leaving the bags is the reliable sign the chest was used.
         if not self._saw_lock_window and _opener_count() < self._openers_before:

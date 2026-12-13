@@ -94,7 +94,7 @@ class BotRegistryTests(unittest.TestCase):
         bot.Pause()
         self.assertEqual(self.reg.reserved_gadgets(), set())
 
-    def test_bot_stopped_while_paused_is_not_resumed(self):
+    def test_bot_stopped_while_paused_can_start_again(self):
         fsm_bot, tree_bot = FsmBot(), TreeBot()
         self.reg.register(fsm_bot)
         self.reg.register(tree_bot)
@@ -104,8 +104,27 @@ class BotRegistryTests(unittest.TestCase):
         tree_bot.started = False
         self.reg.resume(paused)
 
-        self.assertTrue(fsm_bot.config.FSM.is_paused())
+        # FSM.start() keeps the paused flag, so a stopped FSM bot is still unpaused here or it
+        # would stay frozen after its next start. BottingTree.Start() clears its own flag.
+        self.assertFalse(fsm_bot.config.FSM.is_paused())
         self.assertTrue(tree_bot.IsPaused())
+
+    def test_hold_repauses_a_bot_that_resumed_itself(self):
+        fsm_bot, user_bot = FsmBot(), FsmBot()
+        self.reg.register(fsm_bot)
+        paused = self.reg.pause_running()
+        self.reg.register(user_bot)
+
+        # The bot's own event coroutine ends with FSM.resume() during the hold.
+        fsm_bot.config.FSM.resume()
+        self.reg.hold(paused)
+
+        self.assertTrue(fsm_bot.config.FSM.is_paused())
+        # Only bots this module paused are held.
+        self.assertFalse(user_bot.config.FSM.is_paused())
+
+        self.reg.resume(paused)
+        self.assertFalse(fsm_bot.config.FSM.is_paused())
 
     def test_finished_fsm_is_not_running(self):
         bot = FsmBot()

@@ -70,14 +70,32 @@ def pause_running() -> list[Any]:
     return paused
 
 
+def hold(bots: list[Any]) -> None:
+    """Re-pause bots from ``pause_running`` that were resumed meanwhile.
+
+    An FSM bot's own event coroutines (party member behind, in danger) end with
+    ``FSM.resume()`` and run while the FSM is paused, so they can lift this module's pause.
+    """
+    for bot in bots:
+        try:
+            if _is_running(bot):
+                _set_paused(bot, True)
+        except Exception:
+            continue
+
+
 def resume(bots: list[Any]) -> None:
-    """Resume bots previously returned by ``pause_running`` that are still started."""
+    """Resume bots previously returned by ``pause_running``.
+
+    An FSM bot is resumed even once stopped: ``FSM.start()`` does not clear the paused flag,
+    so a bot stopped while paused here would otherwise stay frozen after its next start.
+    A stopped behaviour-tree bot is skipped: its ``Stop()`` and ``Start()`` clear the flag.
+    """
     for bot in bots:
         try:
             config = getattr(bot, "config", None)
-            if config is not None and hasattr(config, "fsm_running") and not config.fsm_running:
-                continue
-            if hasattr(bot, "IsStarted") and not bot.IsStarted():
+            is_fsm = config is not None and hasattr(config, "fsm_running")
+            if not is_fsm and hasattr(bot, "IsStarted") and not bot.IsStarted():
                 continue
             _set_paused(bot, False)
         except Exception:
