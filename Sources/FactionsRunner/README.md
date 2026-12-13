@@ -38,8 +38,14 @@ Live runs confirmed by the user:
 - Hard Mode, full mission (2026-12-13, after the library
   consumables, res-scroll lease, chest-prompt and campaign-listener changes).
   Confirmed in it: the closing cinematic skip, and the consumables option (the
-  library upkeep services fired). Did not come up: res-scroll read (nobody
-  died), chests, other-campaign heroes; those stay live-unverified.
+  library upkeep services fired).
+- Re-run on the final branch (2026-12-13, after formations became a
+  per-mission setting and the res-scroll lease gating): full mission.
+  Confirmed in it: heroes still form up in fights (`set_formations`), and
+  chests along the route were opened (the lockpick prompt answered).
+- Not exercised live: res-scroll read (including the fewer-than-4-foes rule
+  and the lease gating; the user chose not to test it, as it only applies
+  while a bot holds the lease) and other-campaign heroes at entry.
 
 Ported (live-unverified unless the user has confirmed it):
 
@@ -53,7 +59,7 @@ Ported (live-unverified unless the user has confirmed it):
 | `Msn_FormFight`, `Msn_FormFollow`, `Msn_FormSet` (Wide), `Msn_FormClear`, `Msn_FormHold` | `_form_fight`, `_form_follow`, `form_set`, `form_clear`, `form_hold` |
 | `$g_b_MsnFormations` (a mission's choice, off in `Msn_MissionStart`), `$g_i_MsnFormRange` | `set_formations(on, form_range)`; Vizunah turns formations on |
 | `Msn_MissionConsumables` -> `Msn_ResScroll` gates, walk into earshot, 20 s hold; `Msn_ResSkillStanding`, dead-member helpers | `mission_consumables`, `res_scroll` (HeroAI reads the scroll, see below) |
-| `CheckForChest` after each waypoint | `consumables.check_for_chest`; `Ui_OpenChest(True)` became interact, wait for the lockpick prompt, answer it until it closes (up to 3 interacts) |
+| `CheckForChest` after each waypoint | `consumables.check_for_chest`; `Ui_OpenChest(True)` became interact, wait for the lockpick prompt, answer it until it closes (up to 3 interacts); confirmed live |
 | LegendaryGuardian's mission options (`LG_Settings.au3`, `Msn_ApplyEngineOptions`), `Msn_Attempts` | `settings.py`, `vizunah_square.run(tries=...)` |
 | `Msn_MissionAwaitEnd` | `mission_await_end`, called at the end of `vizunah_square.end` |
 | `Msn_RunMission` -> `Msn_AwaitMissionEnd`, `Msn_MissionOut` (closing cinematic skipped, loaded into the outpost) | `run_mission`, `await_mission_end`, `mission_out` |
