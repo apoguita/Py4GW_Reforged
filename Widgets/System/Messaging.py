@@ -1869,6 +1869,7 @@ def UseSummoningStone(index: int, message: SharedMessageStruct):
         ModelID.Automaton_Summon.value,
         ModelID.Celestial_Summon.value,
         ModelID.Chitinous_Summon.value,
+        ModelID.Cracked_Ascalonian_War_Horn.value,
         ModelID.Demonic_Summon.value,
         ModelID.Fossilized_Summon.value,
         ModelID.Frosty_Summon.value,
