@@ -1107,6 +1107,7 @@ class ModelID(IntEnum):
     Copper_Zaishen_Coin = 31202
     Corrosive_Spider_Leg = 518
     Cottontail_Tonic = 31142
+    Cracked_Ascalonian_War_Horn = 38369
     Crate_Of_Fireworks = 29436
     Creme_Brulee = 15528
     Crystal_Flame_Staff = 2366
