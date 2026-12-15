@@ -931,15 +931,71 @@ def TravelToMap(index: int, message: SharedMessageStruct):
 # endregion
 
 # region Resign
+def _is_resign_sender_in_local_party(sender_email: str, local_email: str) -> bool:
+    party = GLOBAL_CACHE.Party
+    if not sender_email or not party.IsPartyLoaded():
+        return False
+
+    local_agent_id = Player.GetAgentID()
+    if local_agent_id <= 0:
+        return False
+
+    roster = {
+        party.Players.GetAgentIDByLoginNumber(member.login_number): member.login_number
+        for member in party.GetPlayers()
+    }
+    if local_agent_id not in roster:
+        return False
+    if sender_email == local_email:
+        return True
+
+    sender = GLOBAL_CACHE.ShMem.GetAccountDataFromEmail(sender_email)
+    if sender is None or not sender.IsSlotActive or not sender.IsAccount:
+        return False
+
+    party_id = party.GetPartyID()
+    if party_id <= 0 or sender.AgentPartyData.PartyID != party_id:
+        return False
+
+    sender_map = sender.AgentData.Map
+    if (sender_map.MapID, sender_map.Region, sender_map.District, sender_map.Language) != (
+        Map.GetMapID(), Map.GetRegion()[0], Map.GetDistrict(), Map.GetLanguage()[0],
+    ):
+        return False
+
+    agent_id = sender.AgentData.AgentID
+    character_name = sender.AgentData.CharacterName
+    if agent_id <= 0 or agent_id == local_agent_id or not character_name:
+        return False
+
+    # Numeric IDs can agree across instances. Confirm the sender against the
+    # receiver's current player roster before issuing /resign.
+    return (
+        agent_id in roster
+        and party.Players.GetPlayerNameByLoginNumber(roster[agent_id]) == character_name
+    )
+
+
 def Resign(index: int, message: SharedMessageStruct):
     if not Routines.Checks.Map.MapValid():
         ConsoleLog(MODULE_NAME, "Map is not valid, cannot process resign message.", Console.MessageType.Warning)
         GLOBAL_CACHE.ShMem.MarkMessageAsFinished(message.ReceiverEmail, index)
         return
 
+    receiver_email = str(message.ReceiverEmail or "").strip()
+    sender_email = str(message.SenderEmail or "").strip()
+    local_email = str(Player.GetAccountEmail() or "").strip()
+    if (
+        not local_email
+        or receiver_email != local_email
+        or not _is_resign_sender_in_local_party(sender_email, local_email)
+    ):
+        GLOBAL_CACHE.ShMem.MarkMessageAsFinished(message.ReceiverEmail, index)
+        ConsoleLog(MODULE_NAME, "Ignored shared Resign: sender is not confirmed in the local party.", Console.MessageType.Warning)
+        return
+
     GLOBAL_CACHE.ShMem.MarkMessageAsRunning(message.ReceiverEmail, index)
 
-    receiver_email = str(message.ReceiverEmail or "").strip()
     now_ms = int(time.monotonic() * 1000.0)
     last_ms = int(_last_resign_ms_by_email.get(receiver_email, 0) or 0)
 
