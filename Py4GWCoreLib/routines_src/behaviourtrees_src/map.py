@@ -47,6 +47,7 @@ from __future__ import annotations
 
 import random
 
+from ...Agent import Agent
 from ...GlobalCache import GLOBAL_CACHE
 from ...Map import Map
 from ...Player import Player
@@ -497,7 +498,14 @@ class BTMap:
 
 
     @staticmethod
-    def TravelGH(log: bool = False, wait_time: int = 1000, timeout: int = 15000) -> BehaviorTree:
+    def TravelGH(
+        log: bool = False,
+        wait_time: int = 1000,
+        timeout: int = 15000,
+        *,
+        skip_without_guild: bool = False,
+        fail_on_timeout: bool = True,
+    ) -> BehaviorTree:
         """
         Build a tree that travels to the guild hall and waits until it is loaded.
 
@@ -508,7 +516,30 @@ class BTMap:
           Purpose: Travel to the guild hall and wait for a ready guild hall outpost.
           UserDescription: Use this when the current route needs to enter the guild hall and continue only after loading is complete.
           Notes: Succeeds early when already in a loaded guild hall.
+
+        `skip_without_guild` and `fail_on_timeout` exist for callers whose own
+        sequence has to survive the trip instead of depending on it: the first
+        treats "this account has no guild, so there is no hall to travel to" as a
+        skip, and the second lets a trip that does not complete inside `timeout`
+        succeed instead of failing the caller's sequence. Both default to the
+        behaviour this routine had before they existed.
         """
+        def account_has_guild() -> bool:
+            try:
+                return int(Agent.GetGuildID(Player.GetAgentID())) > 0
+            except Exception:
+                return False
+
+        def skip_without_guild_requested() -> bool:
+            if not skip_without_guild or account_has_guild():
+                return False
+            _log(
+                "TravelGH",
+                "This account has no guild; there is no guild hall to travel to.",
+                log=log,
+            )
+            return True
+
         def already_in_guild_hall() -> bool:
             if Map.IsMapReady() and Map.IsOutpost() and Map.IsGuildHall() and GLOBAL_CACHE.Party.IsPartyLoaded():
                 _log("TravelGH", "Already in a loaded guild hall.", log=log)
@@ -544,10 +575,32 @@ class BTMap:
                 return BehaviorTree.NodeState.SUCCESS
             return BehaviorTree.NodeState.RUNNING
 
+        wait_for_load: BehaviorTree.Node = BehaviorTree.WaitUntilNode(
+            name="WaitForGuildHallLoad",
+            condition_fn=lambda node: guild_hall_loaded(),
+            throttle_interval_ms=500,
+            timeout_ms=timeout,
+        )
+        if not fail_on_timeout:
+            # A SelectorNode resumes a RUNNING child, so the wait still holds the
+            # sequence until the hall loads or the timeout expires. On expiry the
+            # wait fails, the selector moves on, and the trip counts as done.
+            wait_for_load = BehaviorTree.SelectorNode(
+                name="WaitForGuildHallLoadOrContinue",
+                children=[
+                    wait_for_load,
+                    BehaviorTree.SucceederNode(name="GuildHallTravelTimedOut"),
+                ],
+            )
+
         return BehaviorTree(
             BehaviorTree.SelectorNode(
                 name="TravelGH",
                 children=[
+                    BehaviorTree.ConditionNode(
+                        name="SkipWithoutGuild",
+                        condition_fn=skip_without_guild_requested,
+                    ),
                     BehaviorTree.ConditionNode(
                         name="AlreadyInGuildHall",
                         condition_fn=already_in_guild_hall,
@@ -560,12 +613,7 @@ class BTMap:
                                 action_fn=travel_gh_action,
                                 aftercast_ms=wait_time,
                             ),
-                            BehaviorTree.WaitUntilNode(
-                                name="WaitForGuildHallLoad",
-                                condition_fn=lambda node: guild_hall_loaded(),
-                                throttle_interval_ms=500,
-                                timeout_ms=timeout,
-                            ),
+                            wait_for_load,
                         ],
                     ),
                 ],
