@@ -113,6 +113,8 @@ class BottingTree(
         pause_planner_on_looting: bool = False,
     ):
         self.bot_name = bot_name
+        from .py4gwcorelib_src import BotRegistry
+        BotRegistry.register(self)
         self._previous_isolation_state: bool | None = None
         self._previous_isolation_group_id: int | None = None
         self.headless_heroai = HeroAIHeadlessTree()
