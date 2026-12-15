@@ -140,7 +140,7 @@ class LaunchBarBindingTests(unittest.TestCase):
 
 
 class WindowButtonTests(unittest.TestCase):
-    """A tile starts and stops its widget until the user makes it a show/hide tile."""
+    """New tiles of a BottingTree bot hide its window by default; existing tiles stay as the user set them up."""
 
     BOT = "Bots/MyBot.py"
 
@@ -158,8 +158,43 @@ class WindowButtonTests(unittest.TestCase):
         tile.widget_id = widget_id
         return tile
 
-    def test_tiles_placed_by_hand_keep_starting_and_stopping(self) -> None:
+    def _bots(self, *widget_ids: str) -> None:
+        self.runtime.list_widgets.return_value = [
+            MagicMock(id=widget_id, needs_window_button=True) for widget_id in widget_ids
+        ]
+        self.runtime.revision.return_value += 1
+
+    def _assign(self, widget_id: str) -> Any:
+        tile = self.manual.add_tile()
+        self.manager.start_assign(self.manual.id, tile.id, "widget")
+        self.manager.assign_widget(widget_id)
+        return tile
+
+    def test_new_tile_of_a_bot_hides_its_window_once_the_bot_has_drawn(self) -> None:
+        bot_tile = self._assign(self.BOT)
+        other_tile = self._assign("Other.py")
+        self.manager._sync_window_buttons()
+        self.assertFalse(bot_tile.toggles_window)
+
+        self._bots(self.BOT)
+        self.manager._sync_window_buttons()
+
+        self.assertTrue(bot_tile.toggles_window)
+        self.assertFalse(other_tile.toggles_window)
+        self.runtime.set_window_buttons.assert_called_with({self.BOT})
+
+    def test_new_tile_waits_for_the_bot_across_a_restart(self) -> None:
+        tile = self._assign(self.BOT)
+        self.assertTrue(model.Tile.from_dict(tile.to_dict()).click_undecided)
+
+    def test_tile_saved_before_this_option_is_not_undecided(self) -> None:
+        saved = self._place(self.manual, self.BOT).to_dict()
+        del saved["click_undecided"], saved["toggles_window"]
+        self.assertFalse(model.Tile.from_dict(saved).click_undecided)
+
+    def test_existing_tiles_keep_starting_and_stopping(self) -> None:
         self._place(self.manual, self.BOT)
+        self._bots(self.BOT)
         before = self.manual.to_dict()
 
         self.manager._sync_window_buttons()
@@ -168,8 +203,8 @@ class WindowButtonTests(unittest.TestCase):
         self.runtime.set_window_buttons.assert_called_with(set())
 
     def test_show_hide_tile_can_be_switched_back(self) -> None:
-        tile = self._place(self.manual, self.BOT)
-        tile.toggles_window = True
+        tile = self._assign(self.BOT)
+        self._bots(self.BOT)
         self.manager._sync_window_buttons()
         self.runtime.set_window_buttons.assert_called_with({self.BOT})
 
@@ -181,6 +216,7 @@ class WindowButtonTests(unittest.TestCase):
 
     def test_preset_bar_tiles_are_left_alone(self) -> None:
         tile = self._place(self.preset, self.BOT)
+        self._bots(self.BOT)
 
         self.manager._sync_window_buttons()
 

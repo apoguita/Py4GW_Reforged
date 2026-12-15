@@ -103,6 +103,7 @@ class Tile:
     function_id: Optional[str] = None  # catalog function id (functions_catalog.py)
     icon: Optional[str] = None         # chosen Font Awesome constant NAME, e.g. "ICON_BOLT"
     toggles_window: bool = False       # widget tile: click hides/shows its windows instead of stopping it
+    click_undecided: bool = False      # just bound: a BottingTree bot makes it a show/hide tile, once
     deletable: bool = True             # False for fixed system buttons; everything else True
 
     def __setattr__(self, name, value):
@@ -136,6 +137,7 @@ class Tile:
             function_id=str(fid) if fid else None,
             icon=str(icon) if icon else None,
             toggles_window=bool(data.get("toggles_window", False)),
+            click_undecided=bool(data.get("click_undecided", False)),
             deletable=bool(data.get("deletable", True)),
         )
 

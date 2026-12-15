@@ -356,6 +356,7 @@ class LaunchBarHost:
         widget_tile = tile is not None and editable and bool(tile.widget_id)
         if PyImGui.menu_item("Click hides the window", "", hides, widget_tile) and tile:
             tile.toggles_window = not hides
+            tile.click_undecided = False
         sizable = tile is not None and editable
         if PyImGui.menu_item("Grow width", "", False, sizable) and tile:
             bar.resize_tile(tile.id, tile.w + 1, tile.h)

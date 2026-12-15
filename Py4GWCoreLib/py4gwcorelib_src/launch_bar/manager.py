@@ -255,7 +255,15 @@ class LaunchBarManager:
         sig = (model_revision(), self.runtime.revision())
         if sig == self._window_buttons_sig:
             return
-        self._window_buttons_sig = sig
+        # A bot is only known as one once it has drawn, so a new tile waits for that to get its default.
+        # Tiles saved before, or set by the user, are never undecided and stay as they are.
+        bots = {m.id for m in self.runtime.list_widgets() if m.needs_window_button}
+        for bar in self.bar_set.bars:
+            for tile in bar.tiles:
+                if tile.click_undecided and tile.widget_id in bots:
+                    tile.toggles_window = True
+                    tile.click_undecided = False
+        self._window_buttons_sig = (model_revision(), self.runtime.revision())
         self.runtime.set_window_buttons(
             {t.widget_id for bar in self.bar_set.bars for t in bar.tiles if t.toggles_window and t.widget_id}
         )
@@ -641,6 +649,7 @@ class LaunchBarManager:
         tile.function_id = None
         tile.icon = None
         tile.widget_id = widget_id
+        tile.click_undecided = not tile.toggles_window
         meta = self.runtime.get(widget_id)
         tile.name = meta.name if meta is not None else widget_id
 

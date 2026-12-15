@@ -86,6 +86,7 @@ class WidgetMeta:
     folder: str = ""       # normalized "/"-separated folder path (from widget_path) for the tree
     configuring: bool = False   # is its configure panel currently open
     windows_hidden: bool = False   # running with its windows hidden
+    needs_window_button: bool = False   # a new tile hides/shows its windows by default (BottingTree bots)
 
 
 def _handler():
@@ -117,6 +118,7 @@ class WidgetRuntime:
             folder=folder,
             configuring=bool(getattr(w, "configuring", False)),
             windows_hidden=bool(getattr(w, "windows_hidden", False)),
+            needs_window_button=bool(getattr(w, "needs_window_button", False)),
         )
 
     def list_widgets(self) -> list[WidgetMeta]:
