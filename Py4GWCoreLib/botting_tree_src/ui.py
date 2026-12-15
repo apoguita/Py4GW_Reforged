@@ -407,16 +407,12 @@ class _BottingTreeUI:
     def _launch_bar_owner(self) -> 'Widget | None':
         """The widget drawing this bot, when a launch bar tile shows and hides its windows.
 
-        A bot window must not depend on its floating icon once it sits on a launch bar, so the
-        widget asks for its tiles to become show/hide tiles, however they were added.
+        A tile that starts and stops the bot does not count: the floating icon stays with it.
         """
         from ..py4gwcorelib_src.WidgetManager import get_running_widget
 
         widget = get_running_widget()
-        if widget is None:
-            return None
-        widget.request_window_button()
-        return widget if widget.has_window_button else None
+        return widget if widget is not None and widget.has_window_button else None
 
     def _draw_managed_window(self, owner: 'Widget | None' = None) -> None:
         """Draw the bot window.

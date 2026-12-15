@@ -347,7 +347,6 @@ class Widget:
     ini_filename: str = ""        # "script_name.ini"
         
     has_window_button: bool = field(default=False, init=False)  # a launch bar tile hides/shows its windows
-    needs_window_button: bool = field(default=False, init=False)  # its windows have no other way back (BottingTree)
 
     # Extracted callbacks (will be populated in __post_init__)
     main: Optional[Callable] = field(default=None, init=False)
@@ -404,12 +403,6 @@ class Widget:
             self.__windows_hidden = hidden
             _bump_widgets_revision()
         get_widget_handler().save_windows_hidden(self, hidden)
-
-    def request_window_button(self) -> None:
-        """Ask for a launch bar show/hide tile: every tile of this widget on a manual bar becomes one."""
-        if not self.needs_window_button:
-            self.needs_window_button = True
-            _bump_widgets_revision()
 
     def load_module(self) -> bool:
         """Load the module if not already loaded"""

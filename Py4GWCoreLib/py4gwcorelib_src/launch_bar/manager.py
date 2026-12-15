@@ -255,16 +255,7 @@ class LaunchBarManager:
         sig = (model_revision(), self.runtime.revision())
         if sig == self._window_buttons_sig:
             return
-        # A widget that needs a show/hide tile (a BottingTree bot) gets one wherever it is placed.
-        # Preset bars rebuild their tiles from the widget set, so only manual bars are converted.
-        needs = {m.id for m in self.runtime.list_widgets() if m.needs_window_button}
-        for bar in self.bar_set.bars:
-            if bar.source != "manual":
-                continue
-            for tile in bar.tiles:
-                if tile.widget_id in needs and not tile.toggles_window:
-                    tile.toggles_window = True
-        self._window_buttons_sig = (model_revision(), self.runtime.revision())
+        self._window_buttons_sig = sig
         self.runtime.set_window_buttons(
             {t.widget_id for bar in self.bar_set.bars for t in bar.tiles if t.toggles_window and t.widget_id}
         )

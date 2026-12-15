@@ -22,8 +22,10 @@ def _load(name: str) -> Any:
         return importlib.import_module(f"{PACKAGE}.{name}")
 
 
-manager_module = _load("manager")
+# Registered again because `_load` drops it: with a copy of its own, the manager would miss the changes made here.
 model = _load("model")
+sys.modules[f"{PACKAGE}.model"] = model
+manager_module = _load("manager")
 widget_runtime = _load("widget_runtime")
 
 
@@ -138,7 +140,7 @@ class LaunchBarBindingTests(unittest.TestCase):
 
 
 class WindowButtonTests(unittest.TestCase):
-    """A BottingTree bot placed on a launch bar by hand gets a show/hide tile, like one added from the Widget Manager."""
+    """A tile starts and stops its widget until the user makes it a show/hide tile."""
 
     BOT = "Bots/MyBot.py"
 
@@ -156,34 +158,37 @@ class WindowButtonTests(unittest.TestCase):
         tile.widget_id = widget_id
         return tile
 
-    def _widgets(self, *needing: str) -> None:
-        self.runtime.list_widgets.return_value = [
-            MagicMock(id=widget_id, needs_window_button=True) for widget_id in needing
-        ]
-
-    def test_manual_tile_of_a_bot_becomes_a_show_hide_tile(self) -> None:
-        bot_tile = self._place(self.manual, self.BOT)
-        other_tile = self._place(self.manual, "Other.py")
-        self._widgets(self.BOT)
+    def test_tiles_placed_by_hand_keep_starting_and_stopping(self) -> None:
+        self._place(self.manual, self.BOT)
+        before = self.manual.to_dict()
 
         self.manager._sync_window_buttons()
 
-        self.assertTrue(bot_tile.toggles_window)
-        self.assertFalse(other_tile.toggles_window)
+        self.assertEqual(self.manual.to_dict(), before)
+        self.runtime.set_window_buttons.assert_called_with(set())
+
+    def test_show_hide_tile_can_be_switched_back(self) -> None:
+        tile = self._place(self.manual, self.BOT)
+        tile.toggles_window = True
+        self.manager._sync_window_buttons()
         self.runtime.set_window_buttons.assert_called_with({self.BOT})
+
+        tile.toggles_window = False
+        self.manager._sync_window_buttons()
+
+        self.assertFalse(tile.toggles_window)
+        self.runtime.set_window_buttons.assert_called_with(set())
 
     def test_preset_bar_tiles_are_left_alone(self) -> None:
         tile = self._place(self.preset, self.BOT)
-        self._widgets(self.BOT)
 
         self.manager._sync_window_buttons()
 
         self.assertFalse(tile.toggles_window)
         self.runtime.set_window_buttons.assert_called_with(set())
 
-    def test_conversion_does_not_rerun_on_the_next_frame(self) -> None:
+    def test_sync_does_not_rerun_on_the_next_frame(self) -> None:
         self._place(self.manual, self.BOT)
-        self._widgets(self.BOT)
         self.manager._sync_window_buttons()
         self.runtime.set_window_buttons.reset_mock()
 
