@@ -338,6 +338,7 @@ class BottingTreeUIMovePathMixin:
 class _BottingTreeUI:
     def __init__(self, parent: 'BottingTree'):
         self.parent = parent
+        self.draw_main_fn: Callable[[], None] | None = None
         self.draw_texture_fn: Callable[[], None] | None = None
         self.draw_config_fn: Callable[[], None] | None = None
         self.draw_help_fn: Callable[[], None] | None = None
@@ -464,6 +465,10 @@ class _BottingTreeUI:
 
         ImGui.end()
 
+    def override_draw_main(self, draw_fn: Callable[[], None] | None = None) -> None:
+        """Replace the content of the Main tab, start and stop controls included."""
+        self.draw_main_fn = draw_fn
+
     def override_draw_texture(self, draw_fn: Callable[[], None] | None = None) -> None:
         self.draw_texture_fn = draw_fn
 
@@ -588,6 +593,10 @@ class _BottingTreeUI:
         icon_path: str = '',
         iconwidth: int = 96,
     ) -> None:
+        if self.draw_main_fn is not None:
+            self.draw_main_fn()
+            return
+
         status = self._main_status_snapshot()
         if PyImGui.begin_table('botting_tree_header_table', 2, PyImGui.TableFlags.RowBg | PyImGui.TableFlags.BordersOuterH):
             PyImGui.table_setup_column('Icon', PyImGui.TableColumnFlags.WidthFixed, iconwidth)
