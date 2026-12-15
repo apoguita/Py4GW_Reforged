@@ -88,6 +88,13 @@ def draw() -> None:
                 PySystem.Console.Log(MODULE_NAME, "Title On Map Load boot failed: %s" % title_error,
                                      PySystem.Console.MessageType.Error)
             try:
+                from Py4GWCoreLib.py4gwcorelib_src.system_settings.auto_click_chests import get_controller as _chests_get
+
+                _chests_get().register()
+            except Exception as chests_error:
+                PySystem.Console.Log(MODULE_NAME, "Auto-click chests boot failed: %s" % chests_error,
+                                     PySystem.Console.MessageType.Error)
+            try:
                 from Py4GWCoreLib.py4gwcorelib_src.system_settings.travel_on_character_load import get_controller as _travel_get
 
                 _travel_get().register()

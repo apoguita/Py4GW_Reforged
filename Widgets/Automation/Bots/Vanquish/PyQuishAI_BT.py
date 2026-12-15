@@ -1,4 +1,5 @@
 from __future__ import annotations
+from typing import cast
 
 import importlib
 import os
@@ -88,6 +89,10 @@ CONSUMABLE_RESTOCK_ITEMS: tuple[tuple[int, int], ...] = tuple(
     (int(model_id), CONSUMABLE_RESTOCK_QUANTITY) for model_id in CONSUMABLE_UPKEEPS
 )
 
+# Party forming budget: how long each account gets to answer the summon and the
+# invite before the step moves on.
+REMOTE_PARTY_TIMEOUT_MS = 15_000
+
 _SETTINGS_SECTION = 'Settings'
 _KEY_RESTOCK_CONSET = 'RestockConset'
 _KEY_ACTIVATE_CONSET = 'ActivateConset'
@@ -101,176 +106,52 @@ Coordinate: TypeAlias = tuple[float, float]
 
 # Static discovery avoids scanning the source tree every frame. The map modules remain
 # the source of truth for paths and map identifiers.
-MAP_CATALOG: dict[str, tuple[str, ...]] = {
-    'EOTN_Charr_Homelands': (
-        'Dalada_Uplands',
-    ),
-    'EOTN_Far_Silverpeaks': (
-        'Drakkar_Lake',
-        'Ice_Cliff_Chasms',
-        'Norrhart_Domains',
-        'Varajar_Fells',
-    ),
-    'EOTN_Tarnished_Coast': (
-        'AlcaziaTangle',
-        'ArborBay',
-        'MagusStones',
-        'RivenEarth',
-        'VerdantCascades',
-    ),
-    'Factions_EchovaldForest': (
-        'Arborstone',
-        'DrazachThicket',
-        'Ferndale',
-        'MelandrusHope',
-        'MorostavTrail',
-        'MourningVeilFalls',
-        'TheEternalGrove',
-    ),
-    'Factions_KainengCity': (
-        'BukdekByway',
-        'NahpuiQuarter',
-        'PongmeiValley',
-        'RaisuPalace',
-        'ShadowsPassage',
-        'ShenzunTunnels',
-        'SunjiangDistrict',
-        'TahnnakiTemple',
-        'WajjunBazaar',
-        'XaquangSkyway',
-    ),
-    'Factions_ShingJeaIsland': (
-        'HaijuLagoon',
-        'JayaBluffs',
-        'KinyaProvince',
-        'MinisterChosEstate',
-        'PanjiangPeninsula',
-        'SaoshangTrail',
-        'SunquaVale',
-        'ZenDaijun',
-    ),
-    'Factions_TheJadeSea': (
-        'Archipelagos',
-        'BoreasSeabed',
-        'GyalaHatchery',
-        'MaishangHills',
-        'MountQinkai',
-        'RheasCrater',
-        'SilentSurf',
-        'UnwakingWaters',
-    ),
-    'NF_Desolation': (
-        'CrystalOverlook',
-        'JokosDomain',
-        'PoisonedOutcrops',
-        'TheAlkaliPan',
-        'TheRupturedHeart',
-        'TheShatteredRavines',
-        'TheSulfurousWastes',
-    ),
-    'NF_Istan': (
-        'CliffsOfDohjok',
-        'FahranurTheFirstCity',
-        'IssnurIsles',
-        'LahtendaBog',
-        'MehtaniKeys',
-        'PlainsofJarin',
-        'ZehlonReach',
-    ),
-    'NF_Kourna': (
-        'ArkjokWard',
-        'BahdokCaverns',
-        'BarbarousShore',
-        'DejarinEstate',
-        'GandaraTheMoonFortress',
-        'JahaiBluffs',
-        'MargaCoast',
-        'SunwardMarches',
-        'TheFloodplainOfMahnkelon',
-        'TuraisProcession',
-    ),
-    'NF_Vabbi': (
-        'ForumHighlands',
-        'GardenOfSeborhin',
-        'HoldingsOfChokhin',
-        'ResplendentMakuun',
-        'TheHiddenCityOfAhdashim',
-        'TheMirrorOfLyss',
-        'VehjinMines',
-        'VehtendiValley',
-        'WildernessOfBahdza',
-        'YatendiCanyons',
-    ),
-    'Proph_Ascalon': (
-        'AscalonFoothills',
-        'DiessaLowlands',
-        'DragonsGullet',
-        'EasternFrontier',
-        'FlameTempleCorridor',
-        'OldAscalon',
-        'PockmarkFlats',
-        'RegentValley',
-        'TheBreach',
-    ),
-    'Proph_CrystalDesert': (
-        'DivinersAscent',
-        'ProphetsPath',
-        'SaltFlats',
-        'SkywardReach',
-        'TheAridSea',
-        'TheScar',
-        'VultureDrifts',
-    ),
-    'Proph_Kryta': (
-        'CursedLands',
-        'KessexPeak',
-        'NeboTerrace',
-        'NorthKrytaProvince',
-        'ScoundrelsRise',
-        'StingrayStrand',
-        'TalmarkWilderness',
-        'TearsOfTheFallen',
-        'TheBlackCurtain',
-        'TwinSerpentLakes',
-        'WatchtowerCoast',
-    ),
-    'Proph_Maguuma': (
-        'DryTop',
-        'EttinsBack',
-        'MajestysRest',
-        'MamnoonLagoon',
-        'ReedBog',
-        'SageLands',
-        'Silverwood',
-        'TangleRoot',
-        'TheFalls',
-    ),
-    'Proph_NorthernShiverpeaks': (
-        'AnvilRock',
-        'DeldrimorBowl',
-        'GriffonsMouth',
-        'IronHorseMine',
-        'TravelersVale',
-    ),
-    'Proph_RingOfFireIsland': (
-        'PerditionRock',
-    ),
-    'Proph_SouthernShiverpeaks': (
-        'DeldrimorBowl',
-        'DreadnoughtsDrift',
-        'FrozenForest',
-        'GrenthsFootprint',
-        'IceDome',
-        'IceFloe',
-        'LornarsPass',
-        'MineralSprings',
-        'SnakeDance',
-        'SpearheadPeak',
-        'TalusChute',
-        'TascasDemise',
-        'WitmansFolly',
-    ),
-}
+MAP_ROOT = os.path.join(
+    PySystem.Console.get_projects_path(),
+    'Sources',
+    'aC_Scripts',
+    'PyQuishAI_maps',
+)
+
+
+def _scan_map_catalog() -> dict[str, tuple[str, ...]]:
+    """Build the region -> map catalog from the map pack on disk.
+
+    Runs once per widget load, so adding or removing a map file only needs a
+    widget reload. Regions are the subfolders, maps are their `.py` files;
+    `__init__.py`, private files and `__pycache__` are skipped. An empty region
+    folder is dropped so the map combo never resolves to nothing.
+    """
+    catalog: dict[str, tuple[str, ...]] = {}
+    try:
+        with os.scandir(MAP_ROOT) as region_entries:
+            regions = sorted(region_entries, key=lambda entry: entry.name)
+    except OSError:
+        return catalog
+
+    for region_entry in regions:
+        if not region_entry.is_dir() or region_entry.name == '__pycache__':
+            continue
+        try:
+            with os.scandir(region_entry.path) as file_entries:
+                files = sorted(file_entries, key=lambda entry: entry.name)
+        except OSError:
+            continue
+        maps = tuple(
+            os.path.splitext(entry.name)[0]
+            for entry in files
+            if entry.is_file()
+            and entry.name.endswith('.py')
+            and not entry.name.startswith('_')
+        )
+        if maps:
+            catalog[region_entry.name] = maps
+    return catalog
+
+
+# The map modules stay the source of truth for paths and identifiers; this index
+# is only the discovery layer the UI walks.
+MAP_CATALOG: dict[str, tuple[str, ...]] = _scan_map_catalog()
 
 
 class VanquishDefinition:
@@ -294,6 +175,8 @@ class VanquishDefinition:
         'vanquish_path',
         'transit_ids',
         'transit_paths',
+        'reverse_cleanup_passes',
+        'outpost_exit_timeout_ms',
     )
 
     def __init__(
@@ -306,6 +189,8 @@ class VanquishDefinition:
         vanquish_path: Sequence[object],
         transit_ids: Sequence[int],
         transit_paths: Sequence[Sequence[object]],
+        reverse_cleanup_passes: int = 2,
+        outpost_exit_timeout_ms: int | None = None,
     ) -> None:
         self.region = region
         self.map_name = map_name
@@ -315,6 +200,10 @@ class VanquishDefinition:
         self.vanquish_path: list[object] = list(vanquish_path)
         self.transit_ids: tuple[int, ...] = tuple(transit_ids)
         self.transit_paths: tuple[list[object], ...] = tuple(list(path) for path in transit_paths)
+        self.reverse_cleanup_passes = max(0, min(2, int(reverse_cleanup_passes)))
+        if outpost_exit_timeout_ms is not None and outpost_exit_timeout_ms <= 0:
+            raise ValueError("outpost_exit_timeout_ms must be positive")
+        self.outpost_exit_timeout_ms = outpost_exit_timeout_ms
 
     @property
     def display_name(self) -> str:
@@ -372,9 +261,9 @@ loaded_region_index = 0
 loaded_map_index = 0
 loop_runs = False
 auto_loot = True
-forward_clear_radius = 2500
-reverse_clear_radius_1 = 3500
-reverse_clear_radius_2 = 5000
+forward_clear_radius = 3000
+reverse_clear_radius_1 = 10000
+reverse_clear_radius_2 = 10000
 
 # Consumable upkeep state (persisted per account, same keys as the other BTs).
 _settings = Settings(f'{INI_PATH}/{INI_FILENAME}', 'account')
@@ -654,6 +543,8 @@ def load_selected_definition() -> VanquishDefinition:
         vanquish_path=vanquish_path,
         transit_ids=transit_ids,
         transit_paths=transit_paths,
+        reverse_cleanup_passes=_integer(cast(Mapping[str, object], ids).get('reverse_cleanup_passes', 2), 'reverse_cleanup_passes'),
+        outpost_exit_timeout_ms=_integer(cast(Mapping[str, object], ids)['outpost_exit_timeout_ms'], 'outpost_exit_timeout_ms') if 'outpost_exit_timeout_ms' in ids else None,
     )
 
 
@@ -767,6 +658,12 @@ def _follow_model_parameters(value: object) -> tuple[int | str, float, int]:
     return model_id, float(follow_range), _integer(timeout_ms, 'followmodel timeout')
 
 
+def _route_number(value: object, field_name: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f'{field_name} must be numeric.')
+    return float(value)
+
+
 def _build_keyword_action(
     definition: VanquishDefinition,
     key: str,
@@ -795,7 +692,29 @@ def _build_keyword_action(
             children.append(BT.Move(path, pause_on_combat=True, log=False))
         return children
 
-    if key == 'bless':
+    if key == 'literal_path':
+        path = _coordinate_path(value, 'literal_path')
+        if not path:
+            return children
+        child = BT.MoveDirect(path, pause_on_combat=True, strict_path=True, log=False)
+    elif key in ('face_hold', 'boundary_face_hold'):
+        if not isinstance(value, Mapping):
+            raise ValueError(f'{key} requires a mapping.')
+        data = cast(Mapping[str, object], value)
+        position = _coordinate(data.get('xy'), f'{key}.xy')
+        hold_ms = _integer(data.get('hold_ms', 1000), f'{key}.hold_ms')
+        position_tolerance = _route_number(data.get('position_tolerance', 25.0), f'{key}.position_tolerance')
+        angle_tolerance = _route_number(data.get('angle_tolerance', 0.08), f'{key}.angle_tolerance')
+        child = BT.FaceAndHold(
+            position,
+            facing_angle=_route_number(data.get('facing_angle'), 'face_hold.facing_angle') if key == 'face_hold' else None,
+            facing_move_position=_coordinate(data.get('facing_move_xy'), 'boundary_face_hold.facing_move_xy') if key == 'boundary_face_hold' else None,
+            hold_ms=hold_ms, position_tolerance=position_tolerance,
+            angle_tolerance=angle_tolerance,
+        )
+    elif key == 'vanquish_status':
+        child = _action(f'VanquishStatus:{value}', lambda: _log_vanquish_status(value))
+    elif key == 'bless':
         faction, dialog_id = _blessing_parameters(definition.region)
         child = BT.TakeBlessing(
             pos=_coordinate(value, 'bless'),
@@ -909,6 +828,10 @@ def _build_path_tree(
     return BT.Sequence(name=name, children=children)
 
 
+def _hold_is_forward_only(key: str, value: object) -> bool:
+    return key in ('face_hold', 'boundary_face_hold') and isinstance(value, Mapping) and bool(cast(Mapping[str, object], value).get('forward_only', False))
+
+
 def _reverse_path(path: Sequence[object]) -> list[object]:
     if _is_plain_path(path):
         return list(reversed(path))
@@ -917,8 +840,9 @@ def _reverse_path(path: Sequence[object]) -> list[object]:
     for segment in reversed(path):
         items = list(reversed(_iter_segment_items(segment)))
         reversed_items = [
-            (key, list(reversed(value)) if key == 'path' and isinstance(value, Sequence) else value)
+            (key, list(reversed(value)) if key in ('path', 'literal_path') and isinstance(value, Sequence) else value)
             for key, value in items
+            if not _hold_is_forward_only(key, value)
         ]
         reversed_segments.append(reversed_items)
     return reversed_segments
@@ -937,7 +861,7 @@ def _build_transit_tree(definition: VanquishDefinition) -> BehaviorTree:
             BT.MoveAndExitMap(
                 definition.outpost_path,
                 target_map_id=first_target,
-                timeout_ms=45_000,
+                timeout_ms=definition.outpost_exit_timeout_ms if definition.outpost_exit_timeout_ms is not None else 45_000,
                 log=True,
             )
         )
@@ -1003,7 +927,7 @@ def _build_completion_fallback() -> BehaviorTree:
         children=[
             BT.LogMessage(
                 message=(
-                    'The vanquish is still incomplete after both cleanup sweeps. '
+                    'The vanquish is still incomplete after the configured cleanup sweeps. '
                     'Restarting the cleanup step from the current map.'
                 ),
                 module_name=MODULE_NAME,
@@ -1016,7 +940,11 @@ def _build_completion_fallback() -> BehaviorTree:
 def _build_run_preparation(definition: VanquishDefinition) -> BehaviorTree:
     children: list[BehaviorTree] = [
         ensure_botting_tree().Config.Aggressive(
-            multi_account=False,
+            # Multi-account, because `AggressiveTree` reads this flag backwards
+            # for isolation: with `multi_account=False` it turns Account
+            # Isolation on, and `_build_form_party` then skips itself. Forming
+            # the party over the shared bus needs the isolation gate open.
+            multi_account=True,
             auto_loot=auto_loot,
             resurrection_scroll=False,
         ),
@@ -1077,52 +1005,40 @@ def _build_forward_action(
     )
 
 
-def _build_cleanup_sweeps(definition: VanquishDefinition) -> BehaviorTree:
-    reverse_path = _reverse_path(definition.vanquish_path)
-    reverse_1 = _build_path_tree(
-        definition,
-        reverse_path,
-        name='ReverseVanquishPass1',
-        clear_radius=float(reverse_clear_radius_1),
-        combat_path=True,
-        skip_when_completed=True,
+def _log_vanquish_status(label: object) -> BehaviorTree.NodeState:
+    PySystem.Console.Log(
+        MODULE_NAME,
+        f'VQ_CLEANUP_CHECKPOINT label={str(label)!r}; '
+        f'foes_killed={int(Map.GetFoesKilled() or 0)}; '
+        f'foes_remaining={int(Map.GetFoesToKill() or 0)}',
+        PySystem.Console.MessageType.Info,
     )
-    reverse_2 = _build_path_tree(
-        definition,
-        reverse_path,
-        name='ReverseVanquishPass2',
-        clear_radius=float(reverse_clear_radius_2),
-        combat_path=True,
-        skip_when_completed=True,
-    )
+    return BehaviorTree.NodeState.SUCCESS
 
-    completion = BT.Selector(
-        name='CompleteOrSweepAgain',
-        children=[
-            _completed_condition('CompletedAfterForwardPass'),
-            BT.Sequence(
-                name='FirstReverseSweep',
-                children=[
-                    reverse_1,
-                    _completed_condition('CompletedAfterReversePass1'),
-                ],
-            ),
-            BT.Sequence(
-                name='SecondReverseSweep',
-                children=[
-                    reverse_2,
-                    BT.Selector(
-                        name='ValidateFinalSweep',
-                        children=[
-                            _completed_condition('CompletedAfterReversePass2'),
-                            _build_completion_fallback(),
-                        ],
-                    ),
-                ],
-            ),
-        ],
-    )
-    return completion
+
+def _build_cleanup_sweeps(definition: VanquishDefinition) -> BehaviorTree:
+    children: list[BehaviorTree] = [_completed_condition('CompletedAfterForwardPass')]
+    reverse_path = _reverse_path(definition.vanquish_path)
+    radii = (reverse_clear_radius_1, reverse_clear_radius_2)
+    for index in range(definition.reverse_cleanup_passes):
+        number = index + 1
+        sweep = _build_path_tree(
+            definition, reverse_path, name=f'ReverseVanquishPass{number}',
+            clear_radius=float(radii[index]), combat_path=True,
+            skip_when_completed=True,
+        )
+        result = _completed_condition(f'CompletedAfterReversePass{number}')
+        if number == definition.reverse_cleanup_passes:
+            result = BT.Selector(
+                name='ValidateFinalSweep',
+                children=[result, _build_completion_fallback()],
+            )
+        children.append(BT.Sequence(
+            name=f'ReverseSweep{number}', children=[sweep, result],
+        ))
+    if definition.reverse_cleanup_passes == 0:
+        children.append(_build_completion_fallback())
+    return BT.Selector(name='CompleteOrSweepAgain', children=children)
 
 
 def _build_run_completion(definition: VanquishDefinition) -> BehaviorTree:
@@ -1140,8 +1056,57 @@ def _build_run_completion(definition: VanquishDefinition) -> BehaviorTree:
     )
 
 
+def _isolation_enabled() -> bool:
+    """Whether the botting tree isolates this account from the wider group.
+
+    Mirrors the `Account Isolation` checkbox of the botting tree UI. While it is
+    on, the shared-memory gate only delivers messages between accounts that share
+    a party or an isolation group, so a party that does not exist yet cannot be
+    formed over the bus.
+    """
+    tree = botting_tree
+    if tree is None:
+        return False
+    try:
+        return bool(tree.IsIsolationEnabled())
+    except Exception:
+        return False
+
+
+def _build_form_party() -> BehaviorTree:
+    """Disband, gather the group on the leader's map and invite everyone back.
+
+    `BT.CreateParty(multibox_invite=True)` is the owning wrapper for this flow:
+    `LeaveParty` first, then `SummonAllAccounts` for the accounts that are on a
+    different map (it travels them to the leader's outpost, or to the guild hall
+    when the leader is in one), and finally `InviteAllAccounts`. Running it as the
+    first step means every run starts from a known party state instead of
+    inheriting whatever the previous run left behind.
+
+    Skipped when `Account Isolation` is enabled: the shared-memory gate refuses
+    messages between accounts that are not in the same party or isolation group,
+    so with no party yet the summon and invite would be dropped (each refusal
+    logs a warning and returns -1, so the step would silently do nothing) while
+    the local `LeaveParty` still disbanded whatever was left.
+    """
+
+    def _build(_node: BehaviorTree.Node) -> BehaviorTree:
+        if _isolation_enabled():
+            return BT.Succeeder('Form Party Skipped: Account Isolation')
+        return BT.CreateParty(
+            multibox_invite=True,
+            timeout_ms=REMOTE_PARTY_TIMEOUT_MS,
+            poll_interval_ms=100,
+            log=True,
+        )
+
+    return BT.Subtree(name='Form Party', subtree_fn=_build)
+
+
 def get_execution_steps(definition: VanquishDefinition) -> list[tuple[str, Callable[[], BehaviorTree]]]:
     steps: list[tuple[str, Callable[[], BehaviorTree]]] = [
+        # Party first: staging and preparation both assume the group is formed.
+        ('Form Party', _build_form_party),
         (
             f'Prepare {definition.map_name}',
             lambda definition=definition: _build_run_preparation(definition),
@@ -1335,9 +1300,9 @@ def _draw_config() -> None:
 
     PyImGui.separator()
     PyImGui.text('Enemy sweep radii')
-    new_forward = max(1200, min(5000, PyImGui.input_int('Forward pass', forward_clear_radius)))
-    new_reverse_1 = max(1200, min(5000, PyImGui.input_int('Reverse pass 1', reverse_clear_radius_1)))
-    new_reverse_2 = max(1200, min(5000, PyImGui.input_int('Reverse pass 2', reverse_clear_radius_2)))
+    new_forward = max(1200, min(10000, PyImGui.input_int('Forward pass', forward_clear_radius)))
+    new_reverse_1 = max(1200, min(10000, PyImGui.input_int('Reverse pass 1', reverse_clear_radius_1)))
+    new_reverse_2 = max(1200, min(10000, PyImGui.input_int('Reverse pass 2', reverse_clear_radius_2)))
     if (new_forward, new_reverse_1, new_reverse_2) != (
         forward_clear_radius,
         reverse_clear_radius_1,
