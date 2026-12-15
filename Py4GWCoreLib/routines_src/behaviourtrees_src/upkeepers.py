@@ -590,6 +590,8 @@ class BTUpkeepers:
             "fallback_duration_ms": PARTY_ITEM_DEFAULT_COOLDOWN_MS,
         },
     }
+
+    @staticmethod
     def _service_tick_due(node: BehaviorTree.Node, state_key: str, check_interval_ms: int) -> bool:
         from ...Py4GWcorelib import Utils
 
