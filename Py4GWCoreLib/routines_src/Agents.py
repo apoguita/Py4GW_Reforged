@@ -175,7 +175,7 @@ class Agents:
 
         
     @staticmethod
-    def GetFilteredEnemyArray(x, y, max_distance=4500.0, aggressive_only = False):
+    def GetFilteredEnemyArray(x: float, y: float, max_distance: float = 4500.0, aggressive_only: bool = False):
         from ..AgentArray import AgentArray
         from ..Py4GWcorelib import Utils
         from ..Agent import Agent
