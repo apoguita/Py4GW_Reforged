@@ -106,176 +106,52 @@ Coordinate: TypeAlias = tuple[float, float]
 
 # Static discovery avoids scanning the source tree every frame. The map modules remain
 # the source of truth for paths and map identifiers.
-MAP_CATALOG: dict[str, tuple[str, ...]] = {
-    'EOTN_Charr_Homelands': (
-        'Dalada_Uplands',
-    ),
-    'EOTN_Far_Silverpeaks': (
-        'Drakkar_Lake',
-        'Ice_Cliff_Chasms',
-        'Norrhart_Domains',
-        'Varajar_Fells',
-    ),
-    'EOTN_Tarnished_Coast': (
-        'AlcaziaTangle',
-        'ArborBay',
-        'MagusStones',
-        'RivenEarth',
-        'VerdantCascades',
-    ),
-    'Factions_EchovaldForest': (
-        'Arborstone',
-        'DrazachThicket',
-        'Ferndale',
-        'MelandrusHope',
-        'MorostavTrail',
-        'MourningVeilFalls',
-        'TheEternalGrove',
-    ),
-    'Factions_KainengCity': (
-        'BukdekByway',
-        'NahpuiQuarter',
-        'PongmeiValley',
-        'RaisuPalace',
-        'ShadowsPassage',
-        'ShenzunTunnels',
-        'SunjiangDistrict',
-        'TahnnakiTemple',
-        'WajjunBazaar',
-        'XaquangSkyway',
-    ),
-    'Factions_ShingJeaIsland': (
-        'HaijuLagoon',
-        'JayaBluffs',
-        'KinyaProvince',
-        'MinisterChosEstate',
-        'PanjiangPeninsula',
-        'SaoshangTrail',
-        'SunquaVale',
-        'ZenDaijun',
-    ),
-    'Factions_TheJadeSea': (
-        'Archipelagos',
-        'BoreasSeabed',
-        'GyalaHatchery',
-        'MaishangHills',
-        'MountQinkai',
-        'RheasCrater',
-        'SilentSurf',
-        'UnwakingWaters',
-    ),
-    'NF_Desolation': (
-        'CrystalOverlook',
-        'JokosDomain',
-        'PoisonedOutcrops',
-        'TheAlkaliPan',
-        'TheRupturedHeart',
-        'TheShatteredRavines',
-        'TheSulfurousWastes',
-    ),
-    'NF_Istan': (
-        'CliffsOfDohjok',
-        'FahranurTheFirstCity',
-        'IssnurIsles',
-        'LahtendaBog',
-        'MehtaniKeys',
-        'PlainsofJarin',
-        'ZehlonReach',
-    ),
-    'NF_Kourna': (
-        'ArkjokWard',
-        'BahdokCaverns',
-        'BarbarousShore',
-        'DejarinEstate',
-        'GandaraTheMoonFortress',
-        'JahaiBluffs',
-        'MargaCoast',
-        'SunwardMarches',
-        'TheFloodplainOfMahnkelon',
-        'TuraisProcession',
-    ),
-    'NF_Vabbi': (
-        'ForumHighlands',
-        'GardenOfSeborhin',
-        'HoldingsOfChokhin',
-        'ResplendentMakuun',
-        'TheHiddenCityOfAhdashim',
-        'TheMirrorOfLyss',
-        'VehjinMines',
-        'VehtendiValley',
-        'WildernessOfBahdza',
-        'YatendiCanyons',
-    ),
-    'Proph_Ascalon': (
-        'AscalonFoothills',
-        'DiessaLowlands',
-        'DragonsGullet',
-        'EasternFrontier',
-        'FlameTempleCorridor',
-        'OldAscalon',
-        'PockmarkFlats',
-        'RegentValley',
-        'TheBreach',
-    ),
-    'Proph_CrystalDesert': (
-        'DivinersAscent',
-        'ProphetsPath',
-        'SaltFlats',
-        'SkywardReach',
-        'TheAridSea',
-        'TheScar',
-        'VultureDrifts',
-    ),
-    'Proph_Kryta': (
-        'CursedLands',
-        'KessexPeak',
-        'NeboTerrace',
-        'NorthKrytaProvince',
-        'ScoundrelsRise',
-        'StingrayStrand',
-        'TalmarkWilderness',
-        'TearsOfTheFallen',
-        'TheBlackCurtain',
-        'TwinSerpentLakes',
-        'WatchtowerCoast',
-    ),
-    'Proph_Maguuma': (
-        'DryTop',
-        'EttinsBack',
-        'MajestysRest',
-        'MamnoonLagoon',
-        'ReedBog',
-        'SageLands',
-        'Silverwood',
-        'TangleRoot',
-        'TheFalls',
-    ),
-    'Proph_NorthernShiverpeaks': (
-        'AnvilRock',
-        'DeldrimorBowl',
-        'GriffonsMouth',
-        'IronHorseMine',
-        'TravelersVale',
-    ),
-    'Proph_RingOfFireIsland': (
-        'PerditionRock',
-    ),
-    'Proph_SouthernShiverpeaks': (
-        'DeldrimorBowl',
-        'DreadnoughtsDrift',
-        'FrozenForest',
-        'GrenthsFootprint',
-        'IceDome',
-        'IceFloe',
-        'LornarsPass',
-        'MineralSprings',
-        'SnakeDance',
-        'SpearheadPeak',
-        'TalusChute',
-        'TascasDemise',
-        'WitmansFolly',
-    ),
-}
+MAP_ROOT = os.path.join(
+    PySystem.Console.get_projects_path(),
+    'Sources',
+    'aC_Scripts',
+    'PyQuishAI_maps',
+)
+
+
+def _scan_map_catalog() -> dict[str, tuple[str, ...]]:
+    """Build the region -> map catalog from the map pack on disk.
+
+    Runs once per widget load, so adding or removing a map file only needs a
+    widget reload. Regions are the subfolders, maps are their `.py` files;
+    `__init__.py`, private files and `__pycache__` are skipped. An empty region
+    folder is dropped so the map combo never resolves to nothing.
+    """
+    catalog: dict[str, tuple[str, ...]] = {}
+    try:
+        with os.scandir(MAP_ROOT) as region_entries:
+            regions = sorted(region_entries, key=lambda entry: entry.name)
+    except OSError:
+        return catalog
+
+    for region_entry in regions:
+        if not region_entry.is_dir() or region_entry.name == '__pycache__':
+            continue
+        try:
+            with os.scandir(region_entry.path) as file_entries:
+                files = sorted(file_entries, key=lambda entry: entry.name)
+        except OSError:
+            continue
+        maps = tuple(
+            os.path.splitext(entry.name)[0]
+            for entry in files
+            if entry.is_file()
+            and entry.name.endswith('.py')
+            and not entry.name.startswith('_')
+        )
+        if maps:
+            catalog[region_entry.name] = maps
+    return catalog
+
+
+# The map modules stay the source of truth for paths and identifiers; this index
+# is only the discovery layer the UI walks.
+MAP_CATALOG: dict[str, tuple[str, ...]] = _scan_map_catalog()
 
 
 class VanquishDefinition:
