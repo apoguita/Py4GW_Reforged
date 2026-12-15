@@ -12,7 +12,6 @@ failure, the *current named step* is restarted. Two rules follow for dungeons:
 from __future__ import annotations
 
 import math
-import random
 from collections.abc import Callable
 from collections.abc import Sequence
 
@@ -33,6 +32,7 @@ from Py4GWCoreLib.py4gwcorelib_src.BehaviorTree import BehaviorTree
 from Py4GWCoreLib.py4gwcorelib_src.system_settings.loot_filters import LootFilters
 from Py4GWCoreLib.py4gwcorelib_src.Utils import Utils
 from Py4GWCoreLib.Routines import Routines
+from Py4GWCoreLib.routines_src.BehaviourTrees import BT as RoutinesBT
 from Sources.ApoSource.ApoBottingLib import wrappers as BT
 
 from .model import CONTEXT
@@ -78,7 +78,13 @@ FROZEN_SOIL_RADIUS = Range.Spirit.value
 CALL_SPIRIT_INTERVAL_MS = 2_000
 PASSAGE_RADIUS = 300.0
 PASSAGE_TIMEOUT_MS = 10_000
+# After a fight, BTMovement allows three times the timeout above without progress; this bounds it.
+PASSAGE_LIMIT_MS = 20_000
 MOVE_JITTER = 50.0
+# A straight walk that gains no ground for this long is ordered again.
+MOVE_REPEAT_MS = 300
+# BTMovement never stops closer than this to its target while it ignores fights.
+BAIT_RADIUS = 125.0
 DROP_INTERVAL_MS = 1_000
 GEARBOX_ATTEMPTS = 3
 # The player walks the last steps after a click; whatever moves them before the gadget is used cancels it.
@@ -562,29 +568,54 @@ def fight_along(
     )
 
 
+def _walk_straight(
+    point: Point,
+    *,
+    tolerance: float,
+    pause_on_combat: bool = False,
+    timeout_ms: int = 15_000,
+    active_limit_ms: int = 0,
+    deadline_ms: int = 0,
+    jitter: float = 10.0,
+    stop_when: Callable[[BehaviorTree.Node], bool] | None = None,
+    destination: Callable[[], Point | None] | None = None,
+) -> BehaviorTree:
+    """Walk straight to `point` with `BTMovement`, without a path or a detour around what stands in the way.
+
+    `timeout_ms` is the time without progress, `active_limit_ms` the time spent walking. Both skip
+    pauses and only apply with `pause_on_combat`; `deadline_ms` always applies and counts everything.
+    """
+    return RoutinesBT.Movement.Move(
+        x=point[0],
+        y=point[1],
+        tolerance=tolerance,
+        timeout_ms=timeout_ms,
+        stall_threshold_ms=MOVE_REPEAT_MS,
+        pause_on_combat=pause_on_combat,
+        path_points_override=[point],
+        avoid_obstacles=False,
+        allow_strafe_recovery=False,
+        progress_timeout=True,
+        progress_hard_timeout_ms=active_limit_ms or None,
+        deadline_ms=deadline_ms,
+        waypoint_jitter=jitter,
+        stop_when=stop_when,
+        destination=destination,
+    )
+
+
 def _dash_to(landing: Point) -> BehaviorTree:
     """Run straight to `landing`, failing after the time a straight run should take.
 
     Fighting is off during the run: a run left going towards a spot it never reached
     kept the party from fighting back until it died (live, Kathandrax Level 1).
     """
-    deadline_ms: int | None = None
 
-    def _run() -> BehaviorTree.NodeState:
-        nonlocal deadline_ms
-        now = int(Utils.GetBaseTimestamp())
-        if near(landing, 150.0):
-            deadline_ms = None
-            return _State.SUCCESS
-        if deadline_ms is None:
-            deadline_ms = now + int(Utils.Distance(Player.GetXY(), landing) / DASH_SPEED * 1000) + DASH_SLACK_MS
-        elif now >= deadline_ms:
-            deadline_ms = None
-            return _State.FAILURE
-        Player.Move(landing[0], landing[1])
-        return _State.RUNNING
+    def _build(_node: BehaviorTree.Node) -> BehaviorTree:
+        run_ms = int(Utils.Distance(Player.GetXY(), landing) / DASH_SPEED * 1000)
+        return _walk_straight(landing, tolerance=150.0, deadline_ms=run_ms + DASH_SLACK_MS)
 
-    return BehaviorTree(BehaviorTree.WaitUntilNode(name='DashTo', condition_fn=_run, throttle_interval_ms=300))
+    return BT.Subtree('Dash To', _build)
 
 
 def cross_trap(path: Sequence[Point], label: str = 'Trap') -> BehaviorTree:
@@ -1143,28 +1174,14 @@ def walk_through(beyond: Point) -> BehaviorTree:
     Each order aims at a slightly different point: one repeated unchanged left the player
     standing before a spider web that was already burnt.
     """
-    started_ms: int | None = None
-
-    def _go(node: BehaviorTree.Node) -> BehaviorTree.NodeState:
-        nonlocal started_ms
-        now = int(Utils.GetBaseTimestamp())
-        if _dead_or_fighting(node):
-            started_ms = None
-            return _State.RUNNING
-        if near(beyond, PASSAGE_RADIUS):
-            started_ms = None
-            return _State.SUCCESS
-        if started_ms is None:
-            started_ms = now
-        elif now - started_ms >= PASSAGE_TIMEOUT_MS:
-            started_ms = None
-            return _State.FAILURE
-        Player.Move(
-            beyond[0] + random.uniform(-MOVE_JITTER, MOVE_JITTER), beyond[1] + random.uniform(-MOVE_JITTER, MOVE_JITTER)
-        )
-        return _State.RUNNING
-
-    return BehaviorTree(BehaviorTree.WaitUntilNode(name='WalkThrough', condition_fn=_go, throttle_interval_ms=500))
+    return _walk_straight(
+        beyond,
+        tolerance=PASSAGE_RADIUS,
+        pause_on_combat=True,
+        timeout_ms=PASSAGE_TIMEOUT_MS,
+        active_limit_ms=PASSAGE_LIMIT_MS,
+        jitter=MOVE_JITTER,
+    )
 
 
 def _take_keg(stand: Point, find_keg: Callable[[], int]) -> BehaviorTree:
@@ -1230,34 +1247,26 @@ def _press_against_wall(beyond: Point) -> BehaviorTree:
 
     A keg dropped even 150 units short leaves the wall standing.
     """
-    stopped_at: Point | None = None
-    stopped_ms = 0
 
-    def _press(node: BehaviorTree.Node) -> BehaviorTree.NodeState:
-        nonlocal stopped_at, stopped_ms
-        now = int(Utils.GetBaseTimestamp())
-        if _dead_or_fighting(node) or stopped_at is None or not near(stopped_at, WALL_STOPPED_RADIUS):
-            stopped_at = Player.GetXY()
-            stopped_ms = now
-        elif now - stopped_ms >= WALL_STOPPED_MS:
-            stopped_at = None
-            return _State.SUCCESS
-        if near(beyond, PASSAGE_RADIUS):
-            stopped_at = None
-            return _State.SUCCESS
-        Player.Move(beyond[0], beyond[1])
-        return _State.RUNNING
+    def _build(_node: BehaviorTree.Node) -> BehaviorTree:
+        stopped_at: Point | None = None
+        stopped_ms = 0
+
+        def _stopped(node: BehaviorTree.Node) -> bool:
+            nonlocal stopped_at, stopped_ms
+            now = int(Utils.GetBaseTimestamp())
+            if _dead_or_fighting(node) or stopped_at is None or not near(stopped_at, WALL_STOPPED_RADIUS):
+                stopped_at = Player.GetXY()
+                stopped_ms = now
+            return now - stopped_ms >= WALL_STOPPED_MS
+
+        return _walk_straight(
+            beyond, tolerance=PASSAGE_RADIUS, deadline_ms=WALL_PRESS_TIMEOUT_MS, stop_when=_stopped
+        )
 
     return best_effort(
         'Press Against Wall',
-        BehaviorTree(
-            BehaviorTree.WaitUntilNode(
-                name='PressAgainstWall',
-                condition_fn=_press,
-                throttle_interval_ms=250,
-                timeout_ms=WALL_PRESS_TIMEOUT_MS,
-            )
-        ),
+        BT.Subtree('Press Against Wall', _build),
         'The wall was not reached; dropping the keg here.',
     )
 
@@ -1405,23 +1414,39 @@ def fight_until_gadget(points: Sequence[Point], gadget_id: int, radius: float, t
 def walk_to_bait(bait: Callable[[], Point | None], timeout_ms: int = PULL_TIMEOUT_MS) -> BehaviorTree:
     """Walk towards `bait` until enemies are close; it returns None when there is nothing left to pull."""
 
-    def _approach() -> BehaviorTree.NodeState:
-        target = bait()
+    def _pulled(_node: BehaviorTree.Node | None = None) -> bool:
         enemies = AgentArray.Filter.ByDistance(AgentArray.GetEnemyArray(), Player.GetXY(), PULL_RADIUS)
-        if target is None or any(Agent.IsAlive(enemy) for enemy in enemies):
-            return _State.SUCCESS
-        Player.Move(target[0], target[1])
-        return _State.RUNNING
+        return any(Agent.IsAlive(enemy) for enemy in enemies) or bait() is None
 
-    return best_effort(
-        'Approach',
-        BehaviorTree(
-            BehaviorTree.WaitUntilNode(
-                name='WalkToBait', condition_fn=_approach, throttle_interval_ms=250, timeout_ms=timeout_ms
+    def _build(_node: BehaviorTree.Node) -> BehaviorTree:
+        target = bait()
+        if target is None:
+            return BT.Succeeder('NothingToPull')
+        started_ms = int(Utils.GetBaseTimestamp())
+
+        def _wait_at_bait(_node: BehaviorTree.Node) -> BehaviorTree:
+            # The group can still be on its way when the player reaches the bait.
+            left_ms = max(1, timeout_ms - (int(Utils.GetBaseTimestamp()) - started_ms))
+            return BehaviorTree(
+                BehaviorTree.WaitUntilNode(
+                    name='WaitAtBait',
+                    condition_fn=lambda: _State.SUCCESS if _pulled() else _State.RUNNING,
+                    throttle_interval_ms=250,
+                    timeout_ms=left_ms,
+                )
             )
-        ),
-        'No enemy came close; fighting from here.',
-    )
+
+        return BT.Sequence(
+            name='Walk To Bait',
+            children=[
+                _walk_straight(
+                    target, tolerance=BAIT_RADIUS, deadline_ms=timeout_ms, stop_when=_pulled, destination=bait
+                ),
+                BT.Subtree('Wait At Bait', _wait_at_bait),
+            ],
+        )
+
+    return best_effort('Approach', BT.Subtree('Approach', _build), 'No enemy came close; fighting from here.')
 
 
 def bait_and_return(
