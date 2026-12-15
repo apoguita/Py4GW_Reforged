@@ -86,7 +86,6 @@ class WidgetMeta:
     folder: str = ""       # normalized "/"-separated folder path (from widget_path) for the tree
     configuring: bool = False   # is its configure panel currently open
     windows_hidden: bool = False   # running with its windows hidden
-    needs_window_button: bool = False   # a new tile hides/shows its windows by default (BottingTree bots)
 
 
 def _handler():
@@ -118,7 +117,6 @@ class WidgetRuntime:
             folder=folder,
             configuring=bool(getattr(w, "configuring", False)),
             windows_hidden=bool(getattr(w, "windows_hidden", False)),
-            needs_window_button=bool(getattr(w, "needs_window_button", False)),
         )
 
     def list_widgets(self) -> list[WidgetMeta]:
@@ -239,7 +237,7 @@ class WidgetRuntime:
             w.set_windows_hidden(hidden)
 
     def set_window_buttons(self, widget_ids: set[str]) -> None:
-        """Tell each widget whether a tile hides and shows its windows.
+        """Tell each widget whether a tile can bring its hidden windows back.
 
         A hidden widget without such a tile gets its windows back, however the tile went away
         or whatever restored it hidden at startup.
@@ -262,6 +260,15 @@ class WidgetRuntime:
             return
         if w.enabled:
             w.set_windows_hidden(not w.windows_hidden)
+        else:
+            self.toggle(widget_id)
+
+    def show_or_toggle(self, widget_id: str) -> None:
+        """Start or stop a widget, but show the windows of a running one first when they are hidden."""
+
+        w = self._widget(widget_id)
+        if w is not None and w.enabled and w.windows_hidden:
+            w.set_windows_hidden(False)
         else:
             self.toggle(widget_id)
 
