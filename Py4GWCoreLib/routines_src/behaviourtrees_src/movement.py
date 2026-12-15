@@ -201,6 +201,7 @@ class BTMovement:
         pause_on_nearby_enemy_range: float = 0.0,
         allow_strafe_recovery: bool = True,
         allow_waypoint_jitter: bool = True,
+        log_avoidance: bool = True,
         *,
         progress_timeout: bool = False,
         progress_hard_timeout_ms: int | None = None,
@@ -209,6 +210,8 @@ class BTMovement:
         """
         Build a tree that moves the player to target coordinates using autopathing, proactive local avoidance, and runtime recovery logic.
 
+        Set log_avoidance=False to suppress routine local-avoidance messages
+        while retaining other movement logs and failure diagnostics.
         By default the legacy waypoint timeout remains unchanged. Set
         progress_timeout=True to track meaningful progress toward the waypoint
         or a temporary detour. The inactivity budget is timeout_ms (with the
@@ -778,7 +781,7 @@ class BTMovement:
                 ):
                     node.blackboard["move_avoidance_ignored_target_id"] = agent_id
                     logged_ignored_target_ids = state["avoidance_logged_ignored_target_ids"]
-                    if log and agent_id not in logged_ignored_target_ids:
+                    if log and log_avoidance and agent_id not in logged_ignored_target_ids:
                         _log(
                             "Move",
                             (
@@ -869,7 +872,7 @@ class BTMovement:
                         now,
                         flag_target=waypoint,
                     )
-                    if log:
+                    if log and log_avoidance:
                         _log(
                             "Move",
                             f"Local path is clear after avoiding obstacle {previous_blocker_id}; resuming waypoint {waypoint}.",
@@ -916,7 +919,7 @@ class BTMovement:
                     or last_log_ms is None
                     or now - last_log_ms >= 2_000
                 )
-                if log and log_due:
+                if log and log_avoidance and log_due:
                     _log(
                         "Move",
                         (
@@ -962,7 +965,7 @@ class BTMovement:
                 ):
                     state["avoidance_last_command_ms"] = now
 
-            if log and (not was_active or previous_blocker_id != int(decision.blocker_id)):
+            if log and log_avoidance and (not was_active or previous_blocker_id != int(decision.blocker_id)):
                 side_name = "left" if decision.side > 0 else "right"
                 _log(
                     "Move",
