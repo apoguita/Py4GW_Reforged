@@ -261,9 +261,9 @@ loaded_region_index = 0
 loaded_map_index = 0
 loop_runs = False
 auto_loot = True
-forward_clear_radius = 2500
-reverse_clear_radius_1 = 3500
-reverse_clear_radius_2 = 5000
+forward_clear_radius = 3000
+reverse_clear_radius_1 = 10000
+reverse_clear_radius_2 = 10000
 
 # Consumable upkeep state (persisted per account, same keys as the other BTs).
 _settings = Settings(f'{INI_PATH}/{INI_FILENAME}', 'account')
@@ -1300,9 +1300,9 @@ def _draw_config() -> None:
 
     PyImGui.separator()
     PyImGui.text('Enemy sweep radii')
-    new_forward = max(1200, min(5000, PyImGui.input_int('Forward pass', forward_clear_radius)))
-    new_reverse_1 = max(1200, min(5000, PyImGui.input_int('Reverse pass 1', reverse_clear_radius_1)))
-    new_reverse_2 = max(1200, min(5000, PyImGui.input_int('Reverse pass 2', reverse_clear_radius_2)))
+    new_forward = max(1200, min(10000, PyImGui.input_int('Forward pass', forward_clear_radius)))
+    new_reverse_1 = max(1200, min(10000, PyImGui.input_int('Reverse pass 1', reverse_clear_radius_1)))
+    new_reverse_2 = max(1200, min(10000, PyImGui.input_int('Reverse pass 2', reverse_clear_radius_2)))
     if (new_forward, new_reverse_1, new_reverse_2) != (
         forward_clear_radius,
         reverse_clear_radius_1,
