@@ -1106,8 +1106,21 @@ def Travel(
         name="TravelAndSetHardMode",
     )
 
-def TravelGH() -> BehaviorTree:
-    return RoutinesBT.Map.TravelGH()
+def TravelGH(
+    log: bool = False,
+    wait_time: int = 1000,
+    timeout: int = 15000,
+    *,
+    skip_without_guild: bool = False,
+    fail_on_timeout: bool = True,
+) -> BehaviorTree:
+    return RoutinesBT.Map.TravelGH(
+        log=log,
+        wait_time=wait_time,
+        timeout=timeout,
+        skip_without_guild=skip_without_guild,
+        fail_on_timeout=fail_on_timeout,
+    )
 
 def LeaveGH() -> BehaviorTree:
     return RoutinesBT.Map.LeaveGH()
