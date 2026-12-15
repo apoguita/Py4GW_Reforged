@@ -50,7 +50,7 @@ from ...GlobalCache import GLOBAL_CACHE
 from ...Map import Map
 from ...Player import Player
 from ...Py4GWcorelib import ConsoleLog, Console
-from ...Item import Bag, has_active_party_summon, has_summoning_sickness
+from ...Item import Bag
 from ...enums import CONSUMABLE_MODELID_TO_EFFECT_NAME
 from ...enums import SharedCommandType
 from ...enums_src.Model_enums import ModelID
@@ -1164,71 +1164,6 @@ class BTUpkeepers:
             BehaviorTree.ConditionNode(
                 name="ExplorableImpService",
                 condition_fn=_tick_explorable_imp_service,
-            )
-        )
-
-    @staticmethod
-    def SummoningStoneService(
-        retry_ms: int = 120000,
-        check_interval_ms: int = 1000,
-        log: bool = False,
-    ) -> BehaviorTree:
-        """
-        Build a service tree that keeps a summoning-stone ally up in explorable maps.
-
-        Meta:
-          Expose: true
-          Audience: advanced
-          Display: Summoning Stone Service
-          Purpose: Run a background service that uses a summoning stone whenever no summon is alive.
-          UserDescription: Use this as a service tree when you want any summoning stone in the bags used automatically while exploring.
-          Notes: Sends the local account the UseSummoningStone shared command, whose handler picks the stone (Legionnaire first, Igneous below level 20 only). Skips while loading, outside explorable maps, when dead, during summoning sickness, or while a party summon is alive, and waits retry_ms after each request because a refused use leaves no sickness to wait on.
-        """
-        state_key = "upkeep_service:summoning_stone"
-
-        def _tick_summoning_stone_service(node: BehaviorTree.Node) -> BehaviorTree.NodeState:
-            if not BTUpkeepers._can_run_local_consumable_service() or not Map.IsExplorable():
-                return BehaviorTree.NodeState.RUNNING
-            if not BTUpkeepers._service_tick_due(node, f"{state_key}:tick", check_interval_ms):
-                return BehaviorTree.NodeState.RUNNING
-            if has_summoning_sickness(Player.GetAgentID()):
-                return BehaviorTree.NodeState.RUNNING
-            if has_active_party_summon(GLOBAL_CACHE.Party.GetOthers()):
-                return BehaviorTree.NodeState.RUNNING
-
-            from typing import cast
-
-            from ...Py4GWcorelib import Utils
-
-            state = cast("dict[str, int]", node.blackboard.setdefault(state_key, {}))
-            now = int(Utils.GetBaseTimestamp())
-            last_request_ms = int(state.get("last_request_ms", 0) or 0)
-            if last_request_ms > 0 and now - last_request_ms < int(retry_ms):
-                return BehaviorTree.NodeState.RUNNING
-
-            account_email = str(Player.GetAccountEmail() or "")
-            if not account_email:
-                return BehaviorTree.NodeState.RUNNING
-            GLOBAL_CACHE.ShMem.SendMessage(
-                account_email,
-                account_email,
-                SharedCommandType.UseSummoningStone,
-                (0, 0, 0, 0),
-            )
-            state["last_request_ms"] = now
-            if log:
-                _log(
-                    "SummoningStoneService",
-                    f"Requested a summoning stone in explorable map {Map.GetMapID()}.",
-                    message_type=Console.MessageType.Info,
-                    log=log,
-                )
-            return BehaviorTree.NodeState.RUNNING
-
-        return BehaviorTree(
-            BehaviorTree.ConditionNode(
-                name="SummoningStoneService",
-                condition_fn=_tick_summoning_stone_service,
             )
         )
 
