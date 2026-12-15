@@ -85,6 +85,7 @@ class WidgetMeta:
     configurable: bool
     folder: str = ""       # normalized "/"-separated folder path (from widget_path) for the tree
     configuring: bool = False   # is its configure panel currently open
+    windows_hidden: bool = False   # running with its windows hidden
 
 
 def _handler():
@@ -115,6 +116,7 @@ class WidgetRuntime:
             configurable=configurable,
             folder=folder,
             configuring=bool(getattr(w, "configuring", False)),
+            windows_hidden=bool(getattr(w, "windows_hidden", False)),
         )
 
     def list_widgets(self) -> list[WidgetMeta]:
@@ -226,6 +228,49 @@ class WidgetRuntime:
                 h.enable_widget(w.plain_name)
             except Exception:
                 pass
+
+    def set_windows_hidden(self, widget_id: str, hidden: bool) -> None:
+        """Hide or show a widget's windows; the widget keeps running."""
+
+        w = self._widget(widget_id)
+        if w is not None:
+            w.set_windows_hidden(hidden)
+
+    def set_window_buttons(self, widget_ids: set[str]) -> None:
+        """Tell each widget whether a tile can bring its hidden windows back.
+
+        A hidden widget without such a tile gets its windows back, however the tile went away
+        or whatever restored it hidden at startup.
+        """
+
+        h = _handler()
+        if h is None:
+            return
+        for widget_id, w in h.widgets.items():
+            has_button = widget_id in widget_ids
+            if not has_button and w.windows_hidden:
+                w.set_windows_hidden(False)
+            w.has_window_button = has_button
+
+    def toggle_window(self, widget_id: str) -> None:
+        """Start a stopped widget; hide or show the windows of a running one."""
+
+        w = self._widget(widget_id)
+        if w is None:
+            return
+        if w.enabled:
+            w.set_windows_hidden(not w.windows_hidden)
+        else:
+            self.toggle(widget_id)
+
+    def show_or_toggle(self, widget_id: str) -> None:
+        """Start or stop a widget, but show the windows of a running one first when they are hidden."""
+
+        w = self._widget(widget_id)
+        if w is not None and w.enabled and w.windows_hidden:
+            w.set_windows_hidden(False)
+        else:
+            self.toggle(widget_id)
 
     # ---- global widget-manager actions (browser toolbar) ---------------------------
     def is_optional_paused(self) -> bool:
