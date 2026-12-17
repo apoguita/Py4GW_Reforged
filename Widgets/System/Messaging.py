@@ -1231,37 +1231,8 @@ def InteractWithTarget(index: int, message: SharedMessageStruct):
     try:
         DisableHeroAIOptions(message.ReceiverEmail)
         yield from Routines.Yield.wait(100)
-        x, y = Agent.GetXY(target)
-        if Agent.IsGadget(target):
-            # A solid gadget may prevent reaching a tight FollowPath tolerance.
-            # Approach within interaction range, then use bounded direct movement.
-            interaction_range = float(Range.Nearby.value)
-            approach_tolerance = interaction_range + 90.0
-            if Utils.Distance(Player.GetXY(), (x, y)) > approach_tolerance:
-                yield from Routines.Yield.Movement.FollowPath(
-                    [(x, y)], tolerance=approach_tolerance, timeout=12_000
-                )
-            close_deadline = time.monotonic() + 4.0
-            while (Agent.IsValid(target)
-                   and Utils.Distance(Player.GetXY(), (x, y)) > interaction_range - 15.0
-                   and time.monotonic() < close_deadline):
-                # Direct final approach towards the interaction target.
-                Player.Move(float(x), float(y))
-                yield from Routines.Yield.wait(250)
-            # Cancel any outstanding detour / move before clicking the gadget.
-            stop_x, stop_y = Player.GetXY()
-            Player.Move(float(stop_x), float(stop_y))
-            distance = Utils.Distance(Player.GetXY(), (x, y))
-            if distance > interaction_range:
-                ConsoleLog(
-                    MODULE_NAME,
-                    f"Gadget interaction: target {target} still {distance:.0f} units away; trying interact anyway.",
-                    Console.MessageType.Warning,
-                    log=True,
-                )
-        else:
-            # NPC/dialogue interactions keep the existing behavior.
-            yield from Routines.Yield.Movement.FollowPath([(x, y)])
+        if not (yield from _follow_interaction_target(target)):
+            return
         yield from Routines.Yield.wait(100)
         yield from Routines.Yield.Player.InteractAgent(target)
 
@@ -1274,60 +1245,29 @@ def InteractWithTarget(index: int, message: SharedMessageStruct):
 
 
 # endregion
-def _approach_multibox_dialog_target(target: int):
-    """Approach a dialog NPC with bounded movement and distance checks.
-
-    FollowPath handles the route; direct Player.Move handles the short final
-    approach. This is shared by dialog and blessing commands and does not
-    depend on an optional proactive steering implementation.
-    """
+def _follow_interaction_target(target: int):
+    """Use the common FollowPath routine, then validate the live target range."""
     if not Agent.IsValid(target):
-        ConsoleLog(MODULE_NAME, f"Dialog target {target} is no longer valid.", Console.MessageType.Warning, True)
-        return False
-    nearby = float(Range.Nearby.value)
-    approach_tolerance = nearby + 90.0
-    x, y = Agent.GetXY(target)
-    if Utils.Distance(Player.GetXY(), (x, y)) > approach_tolerance:
-        yield from Routines.Yield.Movement.FollowPath(
-            [(x, y)], tolerance=approach_tolerance, timeout=18_000
-        )
-
-    if not Agent.IsValid(target):
-        ConsoleLog(MODULE_NAME, f"Dialog target {target} disappeared during approach.", Console.MessageType.Warning, True)
-        return False
-    x, y = Agent.GetXY(target)
-    distance = Utils.Distance(Player.GetXY(), (x, y))
-    if distance > approach_tolerance + 60.0:
-        ConsoleLog(
-            MODULE_NAME,
-            f"Dialog target {target}: approach failed, distance={distance:.0f}; skipping dialog.",
-            Console.MessageType.Warning, True,
-        )
+        ConsoleLog(MODULE_NAME, f"Interaction target {target} is no longer valid.", Console.MessageType.Warning, True)
         return False
 
-    deadline = time.monotonic() + 4.0
-    while Agent.IsValid(target) and time.monotonic() < deadline:
-        x, y = Agent.GetXY(target)
-        if Utils.Distance(Player.GetXY(), (x, y)) <= nearby - 15.0:
-            break
-        # Use the normal direct movement API for the final approach.
-        Player.Move(float(x), float(y))
-        yield from Routines.Yield.wait(250)
-
-    # Cancel the current direct movement before interaction.
-    x0, y0 = Player.GetXY()
-    Player.Move(float(x0), float(y0))
-    if not Agent.IsValid(target):
-        ConsoleLog(MODULE_NAME, f"Dialog target {target} disappeared.", Console.MessageType.Warning, True)
-        return False
+    interaction_range = float(Range.Nearby.value)
     x, y = Agent.GetXY(target)
-    distance = Utils.Distance(Player.GetXY(), (x, y))
-    if distance > nearby:
-        ConsoleLog(
-            MODULE_NAME,
-            f"Dialog target {target}: still {distance:.0f} units away (nearby={nearby:.0f}); skipping dialog.",
-            Console.MessageType.Warning, True,
-        )
+    deadline = time.monotonic() + 12.0
+    reached = yield from Routines.Yield.Movement.FollowPath(
+        [(x, y)],
+        tolerance=interaction_range - 15.0,
+        timeout=12_000,
+        custom_exit_condition=lambda: not Agent.IsValid(target) or time.monotonic() >= deadline,
+        stop_at_tolerance=True,
+    )
+    if not reached or not Agent.IsValid(target):
+        ConsoleLog(MODULE_NAME, f"Interaction target {target}: approach failed; skipping interaction.", Console.MessageType.Warning, True)
+        return False
+
+    distance = Utils.Distance(Player.GetXY(), Agent.GetXY(target))
+    if distance > interaction_range:
+        ConsoleLog(MODULE_NAME, f"Interaction target {target}: still {distance:.0f} units away; skipping interaction.", Console.MessageType.Warning, True)
         return False
     return True
 
@@ -1354,7 +1294,7 @@ def TakeDialogWithTarget(index: int, message: SharedMessageStruct):
     try:
         DisableHeroAIOptions(message.ReceiverEmail)
         yield from Routines.Yield.wait(100)
-        if not (yield from _approach_multibox_dialog_target(target)):
+        if not (yield from _follow_interaction_target(target)):
             return
         yield from Routines.Yield.wait(100)
         yield from Routines.Yield.Player.InteractAgent(target)
@@ -1394,7 +1334,7 @@ def SendDialogToTarget(index: int, message: SharedMessageStruct):
     try:
         DisableHeroAIOptions(message.ReceiverEmail)
         yield from Routines.Yield.wait(100)
-        if not (yield from _approach_multibox_dialog_target(target)):
+        if not (yield from _follow_interaction_target(target)):
             return
         yield from Routines.Yield.wait(100)
         yield from Routines.Yield.Player.InteractAgent(target)
@@ -1484,7 +1424,7 @@ def GetBlessing(index: int, message: SharedMessageStruct):
     try:
         DisableHeroAIOptions(message.ReceiverEmail)
         yield from Routines.Yield.wait(100)
-        if not (yield from _approach_multibox_dialog_target(target)):
+        if not (yield from _follow_interaction_target(target)):
             return
         yield from Routines.Yield.wait(100)
         yield from Routines.Yield.Player.InteractAgent(target)
