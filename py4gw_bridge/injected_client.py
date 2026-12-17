@@ -504,27 +504,32 @@ def _widget_config_functions(widget: Any) -> tuple[Any, Any]:
     )
 
 
-def _resolve_botting_tree(module: Any) -> "BottingTree | None":
-    """Return the tree a widget owns, typed as `BottingTree`.
+def _resolve_botting_tree(module: Any) -> tuple["BottingTree | None", str]:
+    """Return the tree a widget owns, and why it could not when the factory raised.
 
-    `ensure_botting_tree` is the widget's own factory and the only supported way
-    to obtain the tree; reading the attribute is the fallback for a widget that
-    builds it once at import. Casting here keeps the start/stop path below from
-    poking an untyped `object`.
+    `ensure_botting_tree` is the widget's own factory and the only supported way to
+    obtain the tree; reading the attribute is the fallback for a widget that builds it
+    once at import. A factory that raises is not allowed to take the caller down with
+    it: `widgets.list`, `widgets.reload` and the start/stop path all resolve every
+    widget's tree, so one broken widget would otherwise fail the whole command.
     """
-    factory = getattr(module, "ensure_botting_tree", None)
-    tree = factory() if callable(factory) else getattr(module, "botting_tree", None)
-    return cast("BottingTree | None", tree)
+    try:
+        factory = getattr(module, "ensure_botting_tree", None)
+        tree = factory() if callable(factory) else getattr(module, "botting_tree", None)
+    except Exception as exc:
+        return None, f'{type(exc).__name__}: {exc}'
+    return cast("BottingTree | None", tree), ""
 
 
 def _widget_payload(widget: Any) -> dict[str, Any]:
     """Report one widget without changing its state.
 
     `botting_tree` is null until the widget has built one, which is what a caller
-    needs to know before asking to start or stop it.
+    needs to know before asking to start or stop it. A widget whose factory raises
+    reports `tree_error` and keeps the rest of the listing intact.
     """
     module = getattr(widget, "module", None)
-    tree = _resolve_botting_tree(module) if module is not None else None
+    tree, tree_error = _resolve_botting_tree(module) if module is not None else (None, "")
     payload: dict[str, Any] = {
         "id": str(getattr(widget, "folder_script_name", "") or ""),
         "name": str(getattr(widget, "plain_name", "") or ""),
@@ -532,6 +537,8 @@ def _widget_payload(widget: Any) -> dict[str, Any]:
         "module_loaded": module is not None,
         "botting_tree": None,
     }
+    if tree_error:
+        payload["tree_error"] = tree_error
     if tree is not None:
         try:
             payload["botting_tree"] = {
@@ -1111,8 +1118,14 @@ def _handle_command(request: dict[str, Any]) -> dict[str, Any]:
                     "widget_module_missing",
                     f"{plain_name} has no loaded module; enable it first",
                 )
-            tree = _resolve_botting_tree(module)
+            tree, tree_error = _resolve_botting_tree(module)
             if tree is None:
+                if tree_error:
+                    return make_error_response(
+                        request_id,
+                        "widget_tree_failed",
+                        f"{plain_name}: {tree_error}",
+                    )
                 return make_error_response(
                     request_id,
                     "widget_has_no_botting_tree",
