@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 import time
-from typing import Callable
+from typing import Callable, TypedDict
 
 import Py4GW
 import PySystem
@@ -506,6 +506,13 @@ def _apply_inventory_capture(
     )
 
 
+class _GemstoneInventoryState(TypedDict):
+    started: bool
+    counts: dict[str, dict[int, int]]
+    pending: dict[tuple[str, int], tuple[str, int]]
+    request_started_at: float
+
+
 def CaptureGemstoneInventory(*, after_run: bool) -> BehaviorTree:
     node_name = (
         "Capture Gemstones After Run"
@@ -513,7 +520,7 @@ def CaptureGemstoneInventory(*, after_run: bool) -> BehaviorTree:
         else "Snapshot Gemstones Before Run"
     )
 
-    state: dict[str, object] = {
+    state: _GemstoneInventoryState = {
         "started": False,
         "counts": {},
         "pending": {},
@@ -1296,13 +1303,22 @@ def UseAvailableSummoningStone() -> BehaviorTree:
     )
 
 
+class _SummoningRecoveryState(TypedDict):
+    map_id: int
+    saw_active_summon: bool
+    recovering: bool
+    targets: list[tuple[str, str]]
+    target_index: int
+    next_attempt_ms: float
+
+
 def SummoningStoneRecoveryService() -> BehaviorTree:
     """Replace a lost summon during the defense using the Forsaken pattern."""
 
     ATTEMPT_INTERVAL_MS = 3_000.0
     RETRY_CYCLE_DELAY_MS = 15_000.0
 
-    state: dict[str, object] = {
+    state: _SummoningRecoveryState = {
         "map_id": 0,
         "saw_active_summon": False,
         "recovering": False,
@@ -1658,9 +1674,15 @@ def _mission_objective_signature() -> tuple[tuple[int, int, str], ...]:
     return tuple(sorted(signature))
 
 
+class _MissionObjectiveBaselineState(TypedDict):
+    started_at: float
+    last_signature: tuple[tuple[int, int, str], ...]
+    stable_since: float
+
+
 def CaptureMissionObjectiveBaseline() -> BehaviorTree:
     """Capture a non-empty objective snapshot once it has been stable for 1s."""
-    state: dict[str, object] = {
+    state: _MissionObjectiveBaselineState = {
         "started_at": 0.0,
         "last_signature": (),
         "stable_since": 0.0,
