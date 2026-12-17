@@ -130,6 +130,7 @@ class BTMovement:
         best_distance: float | None
         last_avoidance_target: Point2D | None
         best_avoidance_distance: float | None
+        planner_pause_epoch: int
 
     class _MoveState(TypedDict):
         path_gen: Any | None
@@ -1332,6 +1333,7 @@ class BTMovement:
             "best_distance": None,
             "last_avoidance_target": None,
             "best_avoidance_distance": None,
+            "planner_pause_epoch": 0,
         }
 
         def _reset_timeout() -> None:
@@ -1354,6 +1356,14 @@ class BTMovement:
             timeout_state["best_distance"] = None
             timeout_state["last_avoidance_target"] = None
             timeout_state["best_avoidance_distance"] = None
+
+        def _reset_after_planner_pause(node: BehaviorTree.Node) -> bool:
+            epoch = int(node.blackboard.get("MOVE_WATCHDOG_PAUSE_EPOCH", 0) or 0)
+            if timeout_state["planner_pause_epoch"] == epoch:
+                return False
+            _reset_timeout()
+            timeout_state["planner_pause_epoch"] = epoch
+            return True
 
         def _timeout_legacy(node: BehaviorTree.Node) -> BehaviorTree.NodeState:
             """
@@ -1389,6 +1399,8 @@ class BTMovement:
             is_paused: bool = bool(pause_reason)
 
             now: int = Utils.GetBaseTimestamp()
+            if _reset_after_planner_pause(node):
+                return BehaviorTree.NodeState.RUNNING
 
             if is_paused:
                 _reset_timeout()
@@ -1481,6 +1493,8 @@ class BTMovement:
                 return BehaviorTree.NodeState.RUNNING
 
             now: int = Utils.GetBaseTimestamp()
+            if _reset_after_planner_pause(node):
+                return BehaviorTree.NodeState.RUNNING
             if state["path_points"] is None or state["path_index"] >= len(state["path_points"]):
                 _reset_timeout()
                 return BehaviorTree.NodeState.RUNNING
