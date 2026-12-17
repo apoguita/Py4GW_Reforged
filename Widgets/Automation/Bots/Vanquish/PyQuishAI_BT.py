@@ -489,8 +489,9 @@ def _stored_bool(section: str, key: str, default: bool) -> bool:
     """Read a stored boolean from the text it was written as.
 
     `Settings.set` persists `str(value)`, so a stored `False` reads back as the string
-    "False", and `Settings.get_bool` answers `bool("False")` -- True. That turns every
-    switch back on after a reload. The text is parsed here until the library does it.
+    "False", and `Settings.get_bool` answers `bool("False")` -- True. The automatic ZQuest
+    switch reads its own value this way so a reload keeps it off; the rest of the widget's
+    switches keep the library behaviour until that is fixed upstream.
     """
     raw = str(_settings.get_str(section, key, '')).strip().lower()
     if not raw:
@@ -562,13 +563,13 @@ def _load_settings() -> None:
 
     if _settings_loaded:
         return
-    _restock_conset = _stored_bool(_SETTINGS_SECTION, _KEY_RESTOCK_CONSET, True)
-    _activate_conset = _stored_bool(_SETTINGS_SECTION, _KEY_ACTIVATE_CONSET, True)
-    _restock_pcons = _stored_bool(_SETTINGS_SECTION, _KEY_RESTOCK_PCONS, True)
-    _activate_pcons = _stored_bool(_SETTINGS_SECTION, _KEY_ACTIVATE_PCONS, True)
-    _restock_scroll_of_resurrection = _stored_bool(_SETTINGS_SECTION, _KEY_RESTOCK_SCROLL_OF_RESURRECTION, True)
-    _restock_multi_account = _stored_bool(_SETTINGS_SECTION, _KEY_RESTOCK_MULTI_ACCOUNT, True)
-    _keep_gold_on_accounts = _stored_bool(_SETTINGS_SECTION, _KEY_KEEP_GOLD_ON_ACCOUNTS, True)
+    _restock_conset = _settings.get_bool(_SETTINGS_SECTION, _KEY_RESTOCK_CONSET, True)
+    _activate_conset = _settings.get_bool(_SETTINGS_SECTION, _KEY_ACTIVATE_CONSET, True)
+    _restock_pcons = _settings.get_bool(_SETTINGS_SECTION, _KEY_RESTOCK_PCONS, True)
+    _activate_pcons = _settings.get_bool(_SETTINGS_SECTION, _KEY_ACTIVATE_PCONS, True)
+    _restock_scroll_of_resurrection = _settings.get_bool(_SETTINGS_SECTION, _KEY_RESTOCK_SCROLL_OF_RESURRECTION, True)
+    _restock_multi_account = _settings.get_bool(_SETTINGS_SECTION, _KEY_RESTOCK_MULTI_ACCOUNT, True)
+    _keep_gold_on_accounts = _settings.get_bool(_SETTINGS_SECTION, _KEY_KEEP_GOLD_ON_ACCOUNTS, True)
 
     stored_conset = _settings.get_str(_SETTINGS_SECTION, _KEY_SELECTED_CONSET, '')
     if stored_conset.strip():
