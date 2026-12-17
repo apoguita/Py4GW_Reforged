@@ -335,8 +335,8 @@ vanquish_queue: list[tuple[str, str]] = []
 auto_loot = True
 # Staging flow: take the Zaishen vanquish at Embark Beach before running the map.
 take_zquest = True
-forward_clear_radius = 3000
-reverse_clear_radius_1 = 10000
+forward_clear_radius = 2500
+reverse_clear_radius_1 = 5000
 reverse_clear_radius_2 = 10000
 _party_plans: dict[int, list[str]] = {size: [] for size in PARTY_SIZES}
 _plan_account_index: dict[int, int] = {size: 0 for size in PARTY_SIZES}
