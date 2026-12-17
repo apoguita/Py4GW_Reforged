@@ -1207,13 +1207,32 @@ def _build_keyword_action(
         child = _action(f'VanquishStatus:{value}', lambda: _log_vanquish_status(value))
     elif key == 'bless':
         faction, dialog_id = _blessing_parameters(definition.region)
-        child = BT.TakeBlessing(
-            pos=_coordinate(value, 'bless'),
-            faction=faction,
-            blessing_dialog_id=dialog_id,
-            multi_account=True,
-            log=True,
-        )
+        pos = _coordinate(value, 'bless')
+        if faction:
+            child = BT.TakeBlessing(
+                pos=pos,
+                faction=faction,
+                blessing_dialog_id=dialog_id,
+                multi_account=True,
+                log=True,
+            )
+        else:
+            # `TakeBlessing`'s no-faction multibox fan-out sends `GetBlessing`, whose
+            # receiver walks to the target but takes the dialog through code paths the
+            # faction branch owns; the shrine instead is taken with the fan-out command
+            # that is wired for dialogs. Same shape the widget used before the rebuild.
+            child = BT.Sequence(
+                name='BlessShrine',
+                children=[
+                    BT.Move(pos, tolerance=150.0, log=True),
+                    BT.TargetNearestAndAutoDialog(
+                        pos,
+                        buttons=0,
+                        multi_account=True,
+                        log=True,
+                    ),
+                ],
+            )
     elif key == 'gadget':
         child = BT.MoveAndInteractWithGadget(
             pos=_coordinate(value, 'gadget'),
