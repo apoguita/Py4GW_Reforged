@@ -2,6 +2,7 @@ from __future__ import annotations
 from typing import cast
 
 import importlib
+import inspect
 import os
 import time
 from collections.abc import Callable
@@ -15,10 +16,13 @@ import PySystem
 from Py4GWCoreLib import GLOBAL_CACHE
 from Py4GWCoreLib.BottingTree import BottingTree
 from Py4GWCoreLib.Map import Map
+from Py4GWCoreLib.Player import Player
 from Py4GWCoreLib.enums import Range
+from Py4GWCoreLib.enums_src.Hero_enums import HeroType
 from Py4GWCoreLib.enums_src.Model_enums import ModelID
 from Py4GWCoreLib.py4gwcorelib_src.BehaviorTree import BehaviorTree
 from Py4GWCoreLib.py4gwcorelib_src.Settings import Settings
+from Py4GWCoreLib.routines_src.BehaviourTrees import BT as RoutinesBT
 from Py4GWCoreLib.routines_src.behaviourtrees_src.constants.lists import (
     CONSET_UPKEEPS,
     CONSUMABLE_UPKEEPS,
@@ -100,6 +104,20 @@ _KEY_RESTOCK_PCONS = 'RestockPcons'
 _KEY_ACTIVATE_PCONS = 'ActivatePcons'
 _KEY_SELECTED_CONSET = 'SelectedConsets'
 _KEY_SELECTED_PCONS = 'SelectedPcons'
+_KEY_PARTY_PLAN_4 = 'PartyPlan4'
+_KEY_PARTY_PLAN_6 = 'PartyPlan6'
+_KEY_PARTY_PLAN_8 = 'PartyPlan8'
+
+# Party plans: one list per outpost size. An entry is an account email or
+# `hero:<id>`, and the plan decides who is summoned, who is invited and which heroes
+# this account loads. An empty plan keeps the plain "invite everyone" behaviour.
+PARTY_SIZES: tuple[int, ...] = (4, 6, 8)
+HERO_PREFIX = 'hero:'
+_PLAN_KEYS: dict[int, str] = {
+    4: _KEY_PARTY_PLAN_4,
+    6: _KEY_PARTY_PLAN_6,
+    8: _KEY_PARTY_PLAN_8,
+}
 
 Coordinate: TypeAlias = tuple[float, float]
 
@@ -264,6 +282,7 @@ auto_loot = True
 forward_clear_radius = 3000
 reverse_clear_radius_1 = 10000
 reverse_clear_radius_2 = 10000
+_party_plans: dict[int, list[str]] = {size: [] for size in PARTY_SIZES}
 
 # Consumable upkeep state (persisted per account, same keys as the other BTs).
 _settings = Settings(f'{INI_PATH}/{INI_FILENAME}', 'account')
@@ -306,11 +325,71 @@ def _serialize_model_id_list(model_ids: set[int]) -> str:
     return ','.join(str(model_id) for model_id in sorted(int(value) for value in model_ids))
 
 
+def _parse_plan_entries(raw: str) -> list[str]:
+    """A stored per-size party plan: one entry per `;`, blanks and repeats dropped.
+
+    An entry is an account email or `hero:<id>`. Repeats are dropped here as well as in
+    the UI, so a hand-edited INI cannot ask one party to hold the same alt or the same
+    hero twice.
+    """
+    entries: list[str] = []
+    for chunk in str(raw or '').split(';'):
+        entry = chunk.strip()
+        if entry and entry not in entries:
+            entries.append(entry)
+    return entries
+
+
+def _serialize_plan_entries(entries: Sequence[str]) -> str:
+    return ';'.join(entry for entry in entries if entry)
+
+
+def _hero_label(hero_id: int) -> str:
+    """Display name for a hero id: MasterOfWhispers -> Master Of Whispers."""
+    try:
+        name = HeroType(int(hero_id)).name
+    except ValueError:
+        return f'Hero {hero_id}'
+    if name.isupper():
+        return name
+    parts: list[str] = []
+    for character in name:
+        if character.isupper() and parts:
+            parts.append(' ')
+        parts.append(character)
+    return ''.join(parts)
+
+
+def _split_plan(plan: Sequence[str]) -> tuple[list[int], list[str]]:
+    """Separate one plan into (hero ids, account emails).
+
+    The halves have different owners: accounts are summoned and invited over shared
+    memory, heroes are added locally by the party leader.
+    """
+    hero_ids: list[int] = []
+    emails: list[str] = []
+    for entry in plan:
+        value = str(entry or '').strip()
+        if not value:
+            continue
+        if value.startswith(HERO_PREFIX):
+            try:
+                hero_id = int(value[len(HERO_PREFIX):])
+            except ValueError:
+                continue
+            if hero_id > 0 and hero_id not in hero_ids:
+                hero_ids.append(hero_id)
+        elif value not in emails:
+            emails.append(value)
+    return hero_ids, emails
+
+
 def _load_settings() -> None:
     global _settings_loaded
     global _restock_conset, _activate_conset
     global _restock_pcons, _activate_pcons
     global _selected_conset, _selected_pcons
+    global _party_plans
 
     if _settings_loaded:
         return
@@ -327,6 +406,11 @@ def _load_settings() -> None:
     if stored_pcons.strip():
         _selected_pcons = _parse_model_id_list(stored_pcons, PCON_UPKEEPS)
 
+    for size in PARTY_SIZES:
+        _party_plans[size] = _parse_plan_entries(
+            _settings.get_str(_SETTINGS_SECTION, _PLAN_KEYS[size], ''),
+        )
+
     _settings_loaded = True
 
 
@@ -337,6 +421,12 @@ def _save_settings() -> None:
     _settings.set(_SETTINGS_SECTION, _KEY_ACTIVATE_PCONS, _activate_pcons)
     _settings.set(_SETTINGS_SECTION, _KEY_SELECTED_CONSET, _serialize_model_id_list(_selected_conset))
     _settings.set(_SETTINGS_SECTION, _KEY_SELECTED_PCONS, _serialize_model_id_list(_selected_pcons))
+    for size in PARTY_SIZES:
+        _settings.set(
+            _SETTINGS_SECTION,
+            _PLAN_KEYS[size],
+            _serialize_plan_entries(_party_plans[size]),
+        )
 
 
 def _enabled_consumable_upkeeps() -> tuple[int, ...]:
@@ -940,10 +1030,9 @@ def _build_completion_fallback() -> BehaviorTree:
 def _build_run_preparation(definition: VanquishDefinition) -> BehaviorTree:
     children: list[BehaviorTree] = [
         ensure_botting_tree().Config.Aggressive(
-            # Multi-account, because `AggressiveTree` reads this flag backwards
-            # for isolation: with `multi_account=False` it turns Account
-            # Isolation on, and `_build_form_party` then skips itself. Forming
-            # the party over the shared bus needs the isolation gate open.
+            # `AggressiveTree` resolves isolation as `not multi_account`: with
+            # `multi_account=False` Account Isolation turns on, the shared-memory gate
+            # drops the party traffic and the party steps skip themselves.
             multi_account=True,
             auto_loot=auto_loot,
             resurrection_scroll=False,
@@ -956,6 +1045,9 @@ def _build_run_preparation(definition: VanquishDefinition) -> BehaviorTree:
     children.extend(
         [
             _action('RecordRunStart', _mark_run_started),
+            # Rebuild here, in the outpost, and walk out afterwards: an explorable accepts
+            # no summons, so a rebuild placed after the transit always timed out.
+            _build_party_rebuild(),
             _build_transit_tree(definition),
         ]
     )
@@ -963,6 +1055,10 @@ def _build_run_preparation(definition: VanquishDefinition) -> BehaviorTree:
     return BT.Sequence(
         name=f'Prepare:{definition.map_name}',
         map_id_or_name=definition.outpost_id,
+        # The wrapper prepends `BT.Travel(..., random_travel=True)`: it skips the trip when
+        # the map is current and otherwise picks a district from the quiet pool.
+        random_travel=True,
+        region_pool='eu',
         hard_mode=True,
         children=children,
     )
@@ -1073,26 +1169,111 @@ def _isolation_enabled() -> bool:
         return False
 
 
-def _build_form_party() -> BehaviorTree:
-    """Disband, gather the group on the leader's map and invite everyone back.
+def _party_plan_for_current_map() -> list[str]:
+    """The configured invite list for the outpost the party is standing in.
 
-    `BT.CreateParty(multibox_invite=True)` is the owning wrapper for this flow:
-    `LeaveParty` first, then `SummonAllAccounts` for the accounts that are on a
-    different map (it travels them to the leader's outpost, or to the guild hall
-    when the leader is in one), and finally `InviteAllAccounts`. Running it as the
-    first step means every run starts from a known party state instead of
-    inheriting whatever the previous run left behind.
-
-    Skipped when `Account Isolation` is enabled: the shared-memory gate refuses
-    messages between accounts that are not in the same party or isolation group,
-    so with no party yet the summon and invite would be dropped (each refusal
-    logs a warning and returns -1, so the step would silently do nothing) while
-    the local `LeaveParty` still disbanded whatever was left.
+    The outpost decides the party size, and the run only learns which outpost that is
+    after it travels, so this is read when the node executes rather than when the planner
+    is built. A size with no configured plan returns nothing, and the caller falls back to
+    inviting every account on the map.
     """
+    try:
+        limit = int(Map.GetMaxPartySize() or 0)
+    except Exception:
+        return []
+    return [entry for entry in _party_plans.get(limit, []) if entry]
 
-    def _build(_node: BehaviorTree.Node) -> BehaviorTree:
-        if _isolation_enabled():
-            return BT.Succeeder('Form Party Skipped: Account Isolation')
+
+def _build_hero_load(hero_ids: Sequence[int]) -> BehaviorTree:
+    """Fill the plan's hero slots with this account's own heroes.
+
+    `LoadParty` is the owner: leader-only, outpost-only, and it skips heroes the party
+    already holds. `clear_existing` is not optional here -- the run's own `LeaveParty`
+    kicks players, not heroes, so without it a queue would carry the previous map's
+    heroes into the next outpost and eat the free slots.
+
+    There is no unlock query, so the step verifies what the party actually received and
+    logs the difference instead of assuming the add worked.
+    """
+    expected = list(dict.fromkeys(int(hero_id) for hero_id in hero_ids if int(hero_id) > 0))
+
+    def _verify() -> BehaviorTree.NodeState:
+        present: set[int] = set()
+        for hero in GLOBAL_CACHE.Party.GetHeroes() or []:
+            raw_id = getattr(hero, 'hero_id', 0)
+            get_id = getattr(raw_id, 'GetID', None)
+            raw_value: object = get_id() if callable(get_id) else raw_id
+            if not isinstance(raw_value, (int, float, str)):
+                continue
+            try:
+                hero_id = int(raw_value)
+            except (TypeError, ValueError):
+                continue
+            if hero_id > 0:
+                present.add(hero_id)
+        missing = [hero_id for hero_id in expected if hero_id not in present]
+        if missing:
+            names = ', '.join(f'{_hero_label(hero_id)} ({hero_id})' for hero_id in missing)
+            PySystem.Console.Log(
+                MODULE_NAME,
+                f'Party heroes not added: {names}. Not unlocked on this account, or the '
+                'party had no free slot for them.',
+                PySystem.Console.MessageType.Warning,
+            )
+        return BehaviorTree.NodeState.SUCCESS
+
+    return BT.Sequence(
+        name='LoadPlanHeroes',
+        children=[
+            RoutinesBT.Party.LoadParty(
+                hero_ids=expected,
+                clear_existing=True,
+                require_outpost=True,
+                log=True,
+            ),
+            _action('VerifyPlanHeroes', _verify),
+        ],
+    )
+
+
+def _invite_accepts_only_emails() -> bool:
+    """Whether the loaded library's invite takes a recipient list.
+
+    `InviteAllAccounts` gained `only_emails` for the party plans. A client keeps the
+    library it imported at injection, so a widget reload can find the older signature;
+    the plan then stands down instead of raising inside the tree, where a failure would
+    make the planner restart the step on every tick.
+    """
+    try:
+        parameters = inspect.signature(RoutinesBT.Multibox.InviteAllAccounts).parameters
+    except (TypeError, ValueError):
+        return False
+    return 'only_emails' in parameters
+
+
+_INVITE_ACCEPTS_ONLY_EMAILS = _invite_accepts_only_emails()
+_PLAN_FALLBACK_LOGGED = False
+
+
+def _build_party_from_plan_or_all(_node: BehaviorTree.Node) -> BehaviorTree:
+    """The party tree for this outpost, shared by the form and the rebuild steps.
+
+    With a plan for this outpost's size, the same three owners the plain flow uses are
+    narrowed to it: `CreateParty` still leaves the group (multibox_invite=False), the
+    summon and the invite take `only_emails`, and this account loads the heroes. Without
+    a plan the original `CreateParty(multibox_invite=True)` runs, so an untouched tab
+    behaves exactly as before.
+
+    Skipped when `Account Isolation` is enabled: the shared-memory gate refuses messages
+    between accounts that are not in the same party or isolation group, so with no party
+    yet the summon and invite would be dropped while the local `LeaveParty` still
+    disbanded whatever was left.
+    """
+    if _isolation_enabled():
+        return BT.Succeeder('Party Skipped: Account Isolation')
+
+    plan = _party_plan_for_current_map()
+    if not plan:
         return BT.CreateParty(
             multibox_invite=True,
             timeout_ms=REMOTE_PARTY_TIMEOUT_MS,
@@ -1100,13 +1281,69 @@ def _build_form_party() -> BehaviorTree:
             log=True,
         )
 
-    return BT.Subtree(name='Form Party', subtree_fn=_build)
+    hero_ids, plan_emails = _split_plan(plan)
+
+    global _PLAN_FALLBACK_LOGGED
+    if plan_emails and not _INVITE_ACCEPTS_ONLY_EMAILS:
+        if not _PLAN_FALLBACK_LOGGED:
+            _PLAN_FALLBACK_LOGGED = True
+            PySystem.Console.Log(
+                MODULE_NAME,
+                'The loaded library predates InviteAllAccounts(only_emails): the party '
+                'plan stands down and every account on the map is invited, as before. '
+                'Restart the client to apply the plan.',
+                PySystem.Console.MessageType.Warning,
+            )
+        return BT.CreateParty(
+            multibox_invite=True,
+            timeout_ms=REMOTE_PARTY_TIMEOUT_MS,
+            poll_interval_ms=100,
+            log=True,
+        )
+
+    children: list[BehaviorTree] = [
+        BT.CreateParty(multibox_invite=False, log=True),
+    ]
+    if plan_emails:
+        children.append(
+            RoutinesBT.Multibox.SummonAllAccounts(
+                only_emails=plan_emails,
+                timeout_ms=REMOTE_PARTY_TIMEOUT_MS,
+                poll_interval_ms=100,
+                log=True,
+            )
+        )
+        children.append(
+            RoutinesBT.Multibox.InviteAllAccounts(
+                only_emails=plan_emails,
+                timeout_ms=REMOTE_PARTY_TIMEOUT_MS,
+                poll_interval_ms=100,
+                log=True,
+            )
+        )
+    if hero_ids:
+        children.append(_build_hero_load(hero_ids))
+    return BT.Sequence(name='Party From Plan', children=children)
+
+
+
+
+
+
+def _build_party_rebuild() -> BehaviorTree:
+    """Rebuild the group at the outpost the run just travelled to.
+
+    The plan belongs to the outpost's party size and the planner was built before the run
+    knew which outpost that is, so it is resolved when this node executes. Same owners
+    and same fallback as `Form Party`.
+    """
+    return BT.Subtree(name='Party Rebuild', subtree_fn=_build_party_from_plan_or_all)
 
 
 def get_execution_steps(definition: VanquishDefinition) -> list[tuple[str, Callable[[], BehaviorTree]]]:
     steps: list[tuple[str, Callable[[], BehaviorTree]]] = [
-        # Party first: staging and preparation both assume the group is formed.
-        ('Form Party', _build_form_party),
+        # Nothing to gather first: the preparation travels alone and its rebuild forms the
+        # party at the outpost.
         (
             f'Prepare {definition.map_name}',
             lambda definition=definition: _build_run_preparation(definition),
@@ -1255,6 +1492,148 @@ def _apply_pending_rebuild() -> None:
             ),
             PySystem.Console.MessageType.Error,
         )
+
+
+HERO_CHOICES: tuple[int, ...] = tuple(int(hero) for hero in HeroType if int(hero) > 0)
+
+
+def _party_plan_candidates() -> list[tuple[str, str]]:
+    """(email, label) for every other account this client can reach.
+
+    Same shared-memory source the summon and invite nodes use, so the tab can only
+    offer accounts the run is actually able to invite.
+    """
+    sender = str(Player.GetAccountEmail() or '')
+    candidates: list[tuple[str, str]] = []
+    try:
+        accounts = GLOBAL_CACHE.ShMem.GetAllAccountData()
+    except Exception:
+        return candidates
+    for account in accounts:
+        email = str(getattr(account, 'AccountEmail', '') or '')
+        if not email or email == sender:
+            continue
+        name = str(
+            getattr(account, 'CharacterName', '')
+            or getattr(getattr(account, 'AgentData', None), 'CharacterName', '')
+            or ''
+        )
+        candidates.append((email, f'{name} ({email})' if name else email))
+    candidates.sort(key=lambda entry: entry[1].lower())
+    return candidates
+
+
+def _draw_party_plan_column(size: int, options: Sequence[tuple[str, str]]) -> bool:
+    """One party-size column: a dropdown per slot. Returns True when it changed.
+
+    An entry already held by another slot of this column is not offered again: one party
+    cannot hold the same alt or the same hero twice, and filtering the list is where that
+    rule belongs -- the stored side drops repeats too, so a hand-edited INI cannot
+    smuggle one in.
+    """
+    slots = max(0, size - 1)
+    plan = _party_plans.setdefault(size, [])
+    while len(plan) < slots:
+        plan.append('')
+    del plan[slots:]
+
+    changed = False
+    # A duplicate that got past the stored side could not be shown at all (the combo
+    # refuses to offer it), so it is dropped instead of left invisible.
+    seen: set[str] = set()
+    for index in range(slots):
+        entry = plan[index]
+        if not entry:
+            continue
+        if entry in seen:
+            plan[index] = ''
+            changed = True
+        else:
+            seen.add(entry)
+
+    for slot in range(slots):
+        selected = plan[slot]
+        taken = {entry for index, entry in enumerate(plan) if index != slot and entry}
+        values: list[str] = ['']
+        labels: list[str] = ['(none)']
+        for value, label in options:
+            if value in taken:
+                continue
+            values.append(value)
+            labels.append(label)
+        index = values.index(selected) if selected in values else 0
+        new_index = PyImGui.combo(f'Slot {slot + 1}##partyplan{size}_{slot}', index, labels)
+        if new_index != index:
+            plan[slot] = values[new_index]
+            changed = True
+    return changed
+
+
+def _draw_party_plan_tab() -> None:
+    """Party tab: which alts and heroes each party size brings.
+
+    Three columns, one per size the vanquish outposts offer. The run reads the column
+    matching the outpost it travelled to, at run time, so the same config works for 4, 6
+    and 8 player maps without switching anything. Heroes come from this account's own
+    roster; an alt's heroes are never used.
+    """
+    tree = botting_tree
+    locked = bool(tree is not None and tree.IsStarted())
+    if locked:
+        PyImGui.text_colored(
+            'Stop the bot before changing the party plans.',
+            (255, 190, 80, 255),
+        )
+    PyImGui.begin_disabled(locked)
+
+    candidates = _party_plan_candidates()
+    options: list[tuple[str, str]] = list(candidates)
+    for hero_id in HERO_CHOICES:
+        options.append((f'{HERO_PREFIX}{hero_id}', f'{_hero_label(hero_id)} (hero)'))
+
+    # A stored account that is not visible right now (offline, or not sharing memory
+    # yet) still belongs in the list: dropping it would leave the slot showing "(none)"
+    # while the config keeps the value the run would use. Heroes are always listed, so
+    # this only ever adds stale emails.
+    known = {value for value, _label in options}
+    for plan in _party_plans.values():
+        for entry in plan:
+            if entry and entry not in known:
+                known.add(entry)
+                options.append((entry, f'{entry} (not visible)'))
+
+    PyImGui.text_wrapped(
+        'Pick which alts and heroes each party size brings. The size comes from the '
+        'vanquish outpost the run travels to: 4, 6 or 8. Heroes are added by this '
+        'account, not by the alts. A size with every slot on "(none)" keeps the previous '
+        'behaviour and invites every account already on the map.'
+    )
+    if not candidates:
+        PyImGui.text_colored(
+            'No other accounts visible in shared memory: only heroes are offered.',
+            (255, 190, 80, 255),
+        )
+    PyImGui.separator()
+
+    changed = False
+    if PyImGui.begin_table(
+        'pyquishai_party_plan',
+        len(PARTY_SIZES),
+        PyImGui.TableFlags.Borders | PyImGui.TableFlags.RowBg | PyImGui.TableFlags.SizingStretchSame,
+    ):
+        for size in PARTY_SIZES:
+            PyImGui.table_setup_column(f'{size} Man')
+        PyImGui.table_next_row()
+        for column, size in enumerate(PARTY_SIZES):
+            PyImGui.table_set_column_index(column)
+            PyImGui.text(f'{size} Man')
+            changed = _draw_party_plan_column(size, options) or changed
+        PyImGui.end_table()
+
+    if changed:
+        _save_settings()
+        _request_rebuild()
+    PyImGui.end_disabled()
 
 
 def _draw_config() -> None:
@@ -1549,6 +1928,7 @@ def main() -> None:
         additional_ui=_draw_run_status,
         extra_tabs=[
             ('Config', _draw_config),
+            ('Party', _draw_party_plan_tab),
             ('Consumables', _draw_consumables),
         ],
     )
