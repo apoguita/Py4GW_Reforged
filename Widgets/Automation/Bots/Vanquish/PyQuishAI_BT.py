@@ -155,6 +155,7 @@ _KEY_RESTOCK_SCROLL_OF_RESURRECTION = 'RestockScrollOfResurrection'
 _KEY_RESTOCK_MULTI_ACCOUNT = 'RestockMultiAccount'
 _KEY_KEEP_GOLD_ON_ACCOUNTS = 'KeepGoldOnAccounts'
 _KEY_QUEUE_ITEMS = 'VanquishQueue'
+_KEY_AUTOMATIC_ZQUEST = 'AutomaticZQuestHandling'
 _KEY_PARTY_PLAN_4 = 'PartyPlan4'
 _KEY_PARTY_PLAN_6 = 'PartyPlan6'
 _KEY_PARTY_PLAN_8 = 'PartyPlan8'
@@ -329,12 +330,16 @@ map_index = 0
 loaded_region_index = 0
 loaded_map_index = 0
 loop_runs = False
+# Automatic ZQuest handling: take the signpost quest at Embark Beach and let it name the
+# map. `take_zquest` is derived from this switch and from the queue by
+# `_sync_take_zquest`, and has no switch of its own.
+automatic_zquest = False
 # Vanquish queue: (region, map name) entries walked one after another. Every entry
 # repeats Prepare, route, sweeps and completion; a filled queue owns the plan shape and
 # an empty one runs the map selected in the combos.
 vanquish_queue: list[tuple[str, str]] = []
-# Staging flow: take the Zaishen vanquish at Embark Beach before running the map.
-take_zquest = True
+# Derived: automatic handling on and no queue to walk. Never set by hand.
+take_zquest = False
 forward_clear_radius = 2500
 reverse_clear_radius_1 = 5000
 reverse_clear_radius_2 = 10000
@@ -481,6 +486,41 @@ def _stored_bool(section: str, key: str, default: bool) -> bool:
     return raw in ('1', 'true', 'yes', 'on')
 
 
+def _sync_take_zquest() -> None:
+    """Taking the signpost quest only makes sense with automatic handling.
+
+    The map comes from the quest the signpost hands over, so taking it without reading it
+    would stage the party for a quest the plan is not going to walk. A queued run picks its
+    maps from the list, so it never takes one either.
+    """
+    global take_zquest
+    take_zquest = automatic_zquest and not vanquish_queue
+
+
+def _set_automatic_zquest(value: bool) -> None:
+    """Flip Automatic ZQuest handling the way the Config tab does.
+
+    Turning it on clears `loop_runs`, since a repeated pass would have nothing left to
+    accept. `take_zquest` is derived from the switch, and every path that flips it comes
+    through here, so the checkbox and the bridge cannot drift.
+    """
+    global automatic_zquest
+    global loop_runs
+    automatic_zquest = bool(value)
+    if automatic_zquest:
+        loop_runs = False
+    _sync_take_zquest()
+    _save_settings()
+    _request_rebuild()
+
+
+def _queue_changed() -> None:
+    """Bring the derived switch and the plan back in step after the queue moves."""
+    _sync_take_zquest()
+    _save_settings()
+    _request_rebuild()
+
+
 def _load_settings() -> None:
     global _settings_loaded
     global _restock_conset, _activate_conset
@@ -490,6 +530,7 @@ def _load_settings() -> None:
     global _keep_gold_on_accounts
     global _selected_conset, _selected_pcons
     global vanquish_queue
+    global automatic_zquest
     global _party_plans
 
     if _settings_loaded:
@@ -511,6 +552,8 @@ def _load_settings() -> None:
         _selected_pcons = _parse_model_id_list(stored_pcons, PCON_UPKEEPS)
 
     vanquish_queue = _parse_queue(_settings.get_str(_SETTINGS_SECTION, _KEY_QUEUE_ITEMS, ''))
+    automatic_zquest = _stored_bool(_SETTINGS_SECTION, _KEY_AUTOMATIC_ZQUEST, False)
+    _sync_take_zquest()
     for size in PARTY_SIZES:
         _party_plans[size] = _parse_plan_entries(
             _settings.get_str(_SETTINGS_SECTION, _PLAN_KEYS[size], ''),
@@ -530,6 +573,7 @@ def _save_settings() -> None:
     _settings.set(_SETTINGS_SECTION, _KEY_SELECTED_CONSET, _serialize_model_id_list(_selected_conset))
     _settings.set(_SETTINGS_SECTION, _KEY_SELECTED_PCONS, _serialize_model_id_list(_selected_pcons))
     _settings.set(_SETTINGS_SECTION, _KEY_QUEUE_ITEMS, _serialize_queue(vanquish_queue))
+    _settings.set(_SETTINGS_SECTION, _KEY_AUTOMATIC_ZQUEST, automatic_zquest)
     for size in PARTY_SIZES:
         _settings.set(
             _SETTINGS_SECTION,
@@ -831,7 +875,7 @@ _BRIDGE_CONFIG_WRITABLE: tuple[str, ...] = (
     'region',
     'map',
     'loop_runs',
-    'take_zquest',
+    'automatic_zquest',
     'forward_clear_radius',
     'reverse_clear_radius_1',
     'reverse_clear_radius_2',
@@ -861,6 +905,7 @@ def bridge_config_get() -> dict[str, Any]:
         'region': _selected_region(),
         'map': _selected_map(),
         'loop_runs': bool(loop_runs),
+        'automatic_zquest': bool(automatic_zquest),
         'take_zquest': bool(take_zquest),
         'forward_clear_radius': int(forward_clear_radius),
         'reverse_clear_radius_1': int(reverse_clear_radius_1),
@@ -884,7 +929,6 @@ def bridge_config_set(values: dict[str, Any] | None) -> dict[str, Any]:
     global region_index
     global map_index
     global loop_runs
-    global take_zquest
     global forward_clear_radius
     global reverse_clear_radius_1
     global reverse_clear_radius_2
@@ -936,8 +980,8 @@ def bridge_config_set(values: dict[str, Any] | None) -> dict[str, Any]:
         map_index = 0
     if map_name:
         map_index = maps.index(map_name)
-    if 'take_zquest' in changes:
-        take_zquest = bool(changes['take_zquest'])
+    if 'automatic_zquest' in changes:
+        _set_automatic_zquest(bool(changes['automatic_zquest']))
     if 'loop_runs' in changes:
         loop_runs = bool(changes['loop_runs'])
     for key, value in radii.items():
@@ -2563,7 +2607,6 @@ def _draw_config() -> None:
     global region_index
     global map_index
     global loop_runs
-    global take_zquest
     global forward_clear_radius
     global reverse_clear_radius_1
     global reverse_clear_radius_2
@@ -2590,6 +2633,12 @@ def _draw_config() -> None:
         _request_rebuild()
     PyImGui.separator()
     PyImGui.text('Vanquish queue')
+    PyImGui.begin_disabled(automatic_zquest)
+    if automatic_zquest:
+        PyImGui.text_colored(
+            'Automatic ZQuest names the maps; turn it off to queue them.',
+            (255, 190, 80, 255),
+        )
     if not vanquish_queue:
         PyImGui.text_disabled('Empty: the run uses the map above.')
     remove_index = -1
@@ -2600,39 +2649,38 @@ def _draw_config() -> None:
             remove_index = index
     if remove_index >= 0:
         del vanquish_queue[remove_index]
-        _save_settings()
-        _request_rebuild()
+        _queue_changed()
     if PyImGui.button('Add the selected map'):
         entry = (_selected_region(), _selected_map())
         if entry not in vanquish_queue:
             vanquish_queue.append(entry)
-            _save_settings()
-            _request_rebuild()
+            _queue_changed()
     PyImGui.same_line(0, 8)
     if PyImGui.button('Clear the queue'):
         if vanquish_queue:
             vanquish_queue.clear()
-            _save_settings()
-            _request_rebuild()
+            _queue_changed()
     PyImGui.text_disabled(
         f'{len(vanquish_queue)} queued. While the queue has entries it owns the plan.'
     )
+    PyImGui.end_disabled()
 
     PyImGui.separator()
+    PyImGui.begin_disabled(automatic_zquest)
     new_loop_runs = PyImGui.checkbox('Loop vanquish', loop_runs)
     if new_loop_runs != loop_runs:
         loop_runs = new_loop_runs
-        _request_rebuild()
-
-    PyImGui.begin_disabled(loop_runs)
-    new_take_zquest = PyImGui.checkbox('Take ZQuest', take_zquest)
-    if new_take_zquest != take_zquest:
-        take_zquest = new_take_zquest
+        if loop_runs:
+            _set_automatic_zquest(False)
         _request_rebuild()
     PyImGui.end_disabled()
-    if loop_runs:
+
+    new_automatic_zquest = PyImGui.checkbox('Automatic ZQuest', automatic_zquest)
+    if new_automatic_zquest != automatic_zquest:
+        _set_automatic_zquest(new_automatic_zquest)
+    if automatic_zquest:
         PyImGui.text_colored(
-            'Take ZQuest is off while Loop vanquish is enabled.',
+            'Loop vanquish is off while Automatic ZQuest is enabled.',
             (160, 160, 160, 255),
         )
 
