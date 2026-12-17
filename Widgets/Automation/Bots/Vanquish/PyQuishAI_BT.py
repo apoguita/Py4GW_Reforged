@@ -720,14 +720,14 @@ def _build_keyword_action(
             pos=_coordinate(value, 'bless'),
             faction=faction,
             blessing_dialog_id=dialog_id,
-            multi_account=False,
+            multi_account=True,
             log=True,
         )
     elif key == 'gadget':
         child = BT.MoveAndInteractWithGadget(
             pos=_coordinate(value, 'gadget'),
             interaction_count=1,
-            multi_account=False,
+            multi_account=True,
             log=True,
         )
     elif key == 'npc':
@@ -737,7 +737,7 @@ def _build_keyword_action(
             log=True,
         )
     elif key == 'dialog':
-        child = BT.SendDialog(dialog_id=_dialog_id(value), multi_account=False, log=True)
+        child = BT.SendDialog(dialog_id=_dialog_id(value), multi_account=True, log=True)
     elif key == 'wait':
         child = BT.Wait(duration_ms=_integer(value, 'wait'), log=False)
     elif key == 'map':
@@ -940,10 +940,11 @@ def _build_completion_fallback() -> BehaviorTree:
 def _build_run_preparation(definition: VanquishDefinition) -> BehaviorTree:
     children: list[BehaviorTree] = [
         ensure_botting_tree().Config.Aggressive(
-            # Multi-account, because `AggressiveTree` reads this flag backwards
-            # for isolation: with `multi_account=False` it turns Account
-            # Isolation on, and `_build_form_party` then skips itself. Forming
-            # the party over the shared bus needs the isolation gate open.
+            # `AggressiveTree` resolves isolation as `not multi_account`, so the flag has
+            # to stay True here and in every node that acts on the whole party: with
+            # `multi_account=False` Account Isolation turns on, the shared-memory gate
+            # drops the party traffic and `_build_form_party` skips itself, leaving the
+            # run working the map with the leader alone.
             multi_account=True,
             auto_loot=auto_loot,
             resurrection_scroll=False,
@@ -1049,7 +1050,7 @@ def _build_run_completion(definition: VanquishDefinition) -> BehaviorTree:
             BT.Resign(
                 wait_for_map_load=True,
                 target_map_id=definition.outpost_id,
-                multi_account=False,
+                multi_account=True,
                 log=True,
             ),
         ],
@@ -1202,7 +1203,7 @@ def ensure_botting_tree() -> BottingTree:
             routine_name='PyQuishAISequence',
             repeat=loop_runs,
             reset=False,
-            multi_account=False,
+            multi_account=True,
             auto_loot=auto_loot,
             configure_fn=_configure_upkeep,
         )
