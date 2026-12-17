@@ -96,6 +96,38 @@ CONSUMABLE_RESTOCK_ITEMS: tuple[tuple[int, int], ...] = tuple(
 # Party forming budget: how long each account gets to answer the summon and the
 # invite before the step moves on.
 REMOTE_PARTY_TIMEOUT_MS = 15_000
+# Vanquish staging: Embark Beach is where the vanquish signposts live. In an
+# outpost the followers do not walk after the leader, so the dialog fan-out is
+# what moves them. Travel itself stays local: a formed party travels with its
+# leader.
+EMBARK_BEACH_MAP_ID = 857
+GREAT_TEMPLE_MAP_ID = 248
+# Anchor for the vanquish signpost in Embark Beach. It ranks the named signposts
+# and doubles as the fallback point when the name cannot be resolved.
+VANQUISH_SIGNPOST: tuple[float, float] = (-428.0, -3439.0)
+# Embark Beach holds several signposts, so the target is resolved by name and
+# then narrowed to the one nearest the player instead of using a fixed spot.
+ZQUEST_SIGNPOST_NAME = 'vanquish'
+# The quest reward NPC in the Great Temple of Balthazar is "Zehnchu [Zaishen
+# Challenge]". Its agent id changes between maps and sessions and it stands among
+# other NPCs, so it is resolved by that unique name; the coordinate is kept only
+# as the fallback point for the point-based node.
+ZQUEST_REWARD_NPC: tuple[float, float] = (-5019.0, -5496.0)
+ZQUEST_REWARD_NPC_NAME = 'zehnchu'
+# 0-based button pressed on the signpost dialog; the vanquish selector may need
+# another entry once the real list is known.
+ZQUEST_DIALOG_BUTTON = 0
+# Acknowledgement budget for the shared-message commands; a healthy client
+# answers in well under a second.
+ZQUEST_MESSAGE_TIMEOUT_MS = 10_000
+# Time allowed for the signpost to show up in the agent array before falling
+# back to the leader-first approach.
+ZQUEST_AGENT_WAIT_MS = 5_000
+# Every account walks to the signpost on its own; this only bounds a wedged one.
+ZQUEST_DIALOG_TIMEOUT_MS = 100_000
+# Settle after the dialog before the next step travels: a map change cancels an
+# open dialog, and the handler marks its message finished as soon as it presses.
+ZQUEST_DIALOG_SETTLE_MS = 500
 
 _SETTINGS_SECTION = 'Settings'
 _KEY_RESTOCK_CONSET = 'RestockConset'
@@ -267,6 +299,8 @@ loaded_region_index = 0
 loaded_map_index = 0
 loop_runs = False
 auto_loot = True
+# Staging flow: take the Zaishen vanquish at Embark Beach before running the map.
+take_zquest = True
 forward_clear_radius = 3000
 reverse_clear_radius_1 = 10000
 reverse_clear_radius_2 = 10000
@@ -1163,17 +1197,24 @@ def _build_cleanup_sweeps(definition: VanquishDefinition) -> BehaviorTree:
 
 
 def _build_run_completion(definition: VanquishDefinition) -> BehaviorTree:
-    return BT.Sequence(
-        name=f'Complete:{definition.map_name}',
-        children=[
-            _action('RecordRunCompletion', _mark_run_completed),
+    children: list[BehaviorTree] = [_action('RecordRunCompletion', _mark_run_completed)]
+
+    # The trip back is needed by the repeat loop, which starts from an outpost,
+    # and by the staging flow, which ends in Embark Beach so the next run starts
+    # from a staged position.
+    if loop_runs or take_zquest:
+        children.append(
             BT.Resign(
                 wait_for_map_load=True,
                 target_map_id=definition.outpost_id,
                 multi_account=False,
                 log=True,
-            ),
-        ],
+            )
+        )
+
+    return BT.Sequence(
+        name=f'Complete:{definition.map_name}',
+        children=children,
     )
 
 
@@ -1228,11 +1269,24 @@ def get_execution_steps(definition: VanquishDefinition) -> list[tuple[str, Calla
     steps: list[tuple[str, Callable[[], BehaviorTree]]] = [
         # Party first: staging and preparation both assume the group is formed.
         ('Form Party', _build_form_party),
+    ]
+
+    # Staging is its own named step so Navigation shows it and it can be
+    # restarted on its own.
+    if take_zquest:
+        steps.append(
+            (
+                'Take ZQuest',
+                lambda: _build_zquest_staging(),
+            )
+        )
+
+    steps.append(
         (
             f'Prepare {definition.map_name}',
             lambda definition=definition: _build_run_preparation(definition),
-        ),
-    ]
+        )
+    )
 
     point_number = 0
     action_number = 0
@@ -1287,6 +1341,16 @@ def get_execution_steps(definition: VanquishDefinition) -> list[tuple[str, Calla
             ),
         ]
     )
+
+    # The staging flow ends by claiming the reward and dissolving the party, so
+    # the run finishes in the guild hall instead of the temple.
+    if take_zquest:
+        steps.append(
+            (
+                'Take ZQuest Reward',
+                lambda: _build_zquest_reward(),
+            )
+        )
     return steps
 
 
@@ -1407,11 +1471,303 @@ def _apply_pending_rebuild() -> None:
         )
 
 
+def _build_travel_to_map(map_id: int, label: str) -> BehaviorTree:
+    """Travel to a map, in a random low-traffic district, through the library.
+
+    Shared by the staging travel, the reward travel and the approach to the
+    vanquish outpost. `BT.Travel` with `random_travel` is the library's own
+    version of this: it skips the trip when the map is already current, picks the
+    district from the same four low-traffic channels this bot used to spell out,
+    and waits for the map to load. Travel is local: a formed party travels with
+    its leader, and broadcasting a TravelToMap command per follower would fight
+    the party travel.
+    """
+
+    if map_id <= 0:
+        return BT.Succeeder(name=f'No{label}Travel')
+
+    return BT.Travel(
+        target_map_id=map_id,
+        random_travel=True,
+        log=True,
+    )
+
+
+def _nearest_living_agent(
+    position: tuple[float, float],
+    *,
+    name_filter: str = '',
+    max_distance: float = 0.0,
+) -> tuple[int, tuple[float, float]]:
+    """Nearest living, non-player agent to a point, as (agent_id, xy).
+
+    Players are excluded so a party member standing on the spot cannot be picked
+    instead of the NPC. Names come from `Agent.GetNameByID`, which returns an
+    empty string until the client has decoded the name, hence the retry gate the
+    callers wrap around this.
+    """
+    player_id = int(Player.GetAgentID() or 0)
+    best_id = 0
+    best_position = (0.0, 0.0)
+    best_distance = 0.0
+
+    for agent_id in AgentArray.GetAgentArray():
+        if agent_id == player_id or not Agent.IsLiving(agent_id):
+            continue
+        if Agent.IsPlayer(agent_id):
+            continue
+        if name_filter:
+            name = str(Agent.GetNameByID(agent_id) or '')
+            if name_filter not in name.lower():
+                continue
+        x, y = Agent.GetXY(agent_id)
+        distance = math.hypot(x - position[0], y - position[1])
+        if max_distance > 0.0 and distance > max_distance:
+            continue
+        if best_id == 0 or distance < best_distance:
+            best_id = int(agent_id)
+            best_position = (float(x), float(y))
+            best_distance = distance
+    return best_id, best_position
+
+
+def _leader_anchor() -> tuple[float, float]:
+    """Leader position, falling back to the staging anchor when it cannot be read.
+
+    `Player.GetXY` is the only source that reflects where the party actually is;
+    the staging anchor is the last resort for the frames where the map data is not
+    ready yet, so the resolver always has a usable reference.
+    """
+    try:
+        position = Player.GetXY()
+        if position:
+            return float(position[0]), float(position[1])
+    except Exception:
+        pass
+    return VANQUISH_SIGNPOST
+
+
+def _resolve_vanquish_signpost() -> tuple[int, tuple[float, float]]:
+    """Nearest 'Zaishen Vanquish' signpost to the leader.
+
+    Embark Beach holds several signposts, so the name alone does not pick one. The
+    closest to the leader is the one the party is actually going to walk to,
+    whichever side of the outpost it spawned on; a fixed anchor assumed one side.
+    The anchor stays as the reference for the frames where the position cannot be
+    read yet.
+    """
+    return _nearest_living_agent(_leader_anchor(), name_filter=ZQUEST_SIGNPOST_NAME)
+
+
+def _resolve_reward_npc() -> tuple[int, tuple[float, float]]:
+    """Reward NPC in the Great Temple of Balthazar, resolved by its name.
+
+    "Zehnchu [Zaishen Challenge]" is a single NPC standing among others, so the
+    name is the identity and no distance filter is needed; `Agent.GetNameByID`
+    may return an empty string until the client decodes it, which is what the
+    caller's retry gate is for.
+    """
+    return _nearest_living_agent(ZQUEST_REWARD_NPC, name_filter=ZQUEST_REWARD_NPC_NAME)
+
+
+class MultiboxDialogSpec(NamedTuple):
+    """Everything one multibox autodialog step needs."""
+
+    button: int
+    fallback_point: tuple[float, float]
+    agent_key: str
+    refs_key: str
+    resolve: Callable[[], tuple[int, tuple[float, float]]]
+
+
+_SIGNPOST_DIALOG = MultiboxDialogSpec(
+    button=ZQUEST_DIALOG_BUTTON,
+    fallback_point=VANQUISH_SIGNPOST,
+    agent_key='zquest_signpost_agent_id',
+    refs_key='zquest_dialog_refs',
+    resolve=_resolve_vanquish_signpost,
+)
+
+_REWARD_DIALOG = MultiboxDialogSpec(
+    button=ZQUEST_DIALOG_BUTTON,
+    fallback_point=ZQUEST_REWARD_NPC,
+    agent_key='zquest_reward_agent_id',
+    refs_key='zquest_reward_refs',
+    resolve=_resolve_reward_npc,
+)
+
+
+def _build_multibox_dialog(spec: MultiboxDialogSpec) -> BehaviorTree:
+    """Resolve an agent, fan the dialog out and wait for every account.
+
+    The command goes to every account, this client included, so one handler does
+    all the work: it walks to the agent, interacts by id and presses the button.
+    Nothing runs locally in parallel, which is why the leader behaves exactly
+    like the rest. When the agent cannot be resolved the point-based node takes
+    over and fans out the same dialog after walking there. Confirmation is a
+    message-dispatch wait, so it only proves each handler finished, not that the
+    game accepted the dialog.
+    """
+
+    def _resolve(node: BehaviorTree.Node) -> bool:
+        agent_id = int(spec.resolve()[0] or 0)
+        node.blackboard[spec.agent_key] = agent_id
+        return agent_id > 0
+
+    def _resolved_branch(node: BehaviorTree.Node) -> BehaviorTree:
+        agent_id = int(node.blackboard.get(spec.agent_key, 0) or 0)
+        if agent_id <= 0:
+            return _condition('DialogAgentMissing', lambda: False)
+        return BT.Sequence(
+            name='DispatchAndWaitDialog',
+            children=[
+                BT.Subtree(name='DispatchDialog', subtree_fn=_dispatch),
+                BT.Subtree(name='WaitDialogs', subtree_fn=_wait),
+            ],
+        )
+
+    def _fallback_branch(node: BehaviorTree.Node) -> BehaviorTree:
+        agent_id = int(node.blackboard.get(spec.agent_key, 0) or 0)
+        if agent_id > 0:
+            return _condition('DialogAgentAlreadyResolved', lambda: False)
+        return BT.TargetNearestAndAutoDialog(
+            spec.fallback_point,
+            buttons=spec.button,
+            multi_account=True,
+            log=True,
+        )
+
+    def _dispatch(node: BehaviorTree.Node) -> BehaviorTree:
+        agent_id = int(node.blackboard.get(spec.agent_key, 0) or 0)
+        if agent_id <= 0:
+            return BT.Succeeder('DialogDispatchSkipped')
+        return RoutinesBT.Shared.SendCommand(
+            command=SharedCommandType.TakeDialogWithTarget,
+            params=(float(agent_id), float(spec.button), 0.0, 0.0),
+            include_self=True,
+            refs_blackboard_key=spec.refs_key,
+            log=True,
+        )
+
+    def _wait(_node: BehaviorTree.Node) -> BehaviorTree:
+        return RoutinesBT.Shared.WaitCommandDispatch(
+            command=SharedCommandType.TakeDialogWithTarget,
+            refs_blackboard_key=spec.refs_key,
+            timeout_ms=ZQUEST_DIALOG_TIMEOUT_MS,
+            poll_interval_ms=250,
+            log=True,
+        )
+
+    return BT.Sequence(
+        name='MultiboxDialog',
+        children=[
+            BT.Selector(
+                name='FindDialogAgent',
+                children=[
+                    BehaviorTree(
+                        BehaviorTree.WaitUntilNode(
+                            name='WaitForDialogAgent',
+                            condition_fn=_resolve,
+                            throttle_interval_ms=250,
+                            timeout_ms=ZQUEST_AGENT_WAIT_MS,
+                        )
+                    ),
+                    BT.Succeeder('DialogAgentNotVisibleYet'),
+                ],
+            ),
+            BT.Selector(
+                name='DialogPath',
+                children=[
+                    BT.Subtree(name='ResolvedDialog', subtree_fn=_resolved_branch),
+                    BT.Subtree(name='FallbackDialog', subtree_fn=_fallback_branch),
+                ],
+            ),
+            BT.Wait(duration_ms=ZQUEST_DIALOG_SETTLE_MS),
+        ],
+    )
+
+
+def _build_zquest_staging() -> BehaviorTree:
+    """Travel to Embark Beach and take the vanquish quest from the signpost.
+
+    Runs before Prepare travels to the vanquish outpost. The step is only
+    included when `take_zquest` is on, and the UI keeps that toggle off while the
+    repeat loop is enabled.
+    """
+    return BT.Sequence(
+        name='TakeZQuest',
+        children=[
+            _build_travel_to_map(EMBARK_BEACH_MAP_ID, 'EmbarkBeach'),
+            _build_multibox_dialog(_SIGNPOST_DIALOG),
+        ],
+    )
+
+
+def _build_leave_party_and_travel_gh() -> BehaviorTree:
+    """Dissolve the party on every account and send them to the guild hall.
+
+    Mirrors HeroAI's "Leave & Travel to GH" command: every account, this client
+    included, receives LeaveParty and then TravelToGuildHall through its own
+    Messaging widget. That means the leader needs the widget enabled as well; if
+    it is off the leave is never acknowledged and the step fails after
+    `ZQUEST_MESSAGE_TIMEOUT_MS`.
+
+    The leave is awaited so every client is out of the party before the guild
+    hall travel is dispatched. The travel itself is fire-and-forget: a map load
+    takes longer than a message ack, and this is the last step of the plan.
+    """
+
+    def _remote_leave(_node: BehaviorTree.Node) -> BehaviorTree:
+        return RoutinesBT.Shared.SendAndWait(
+            command=SharedCommandType.LeaveParty,
+            include_self=True,
+            refs_blackboard_key='zquest_leave_refs',
+            timeout_ms=ZQUEST_MESSAGE_TIMEOUT_MS,
+            poll_interval_ms=250,
+            log=True,
+        )
+
+    def _remote_travel(_node: BehaviorTree.Node) -> BehaviorTree:
+        return RoutinesBT.Shared.SendCommand(
+            command=SharedCommandType.TravelToGuildHall,
+            include_self=True,
+            refs_blackboard_key='zquest_gh_refs',
+            log=True,
+        )
+
+    return BT.Sequence(
+        name='LeavePartyAndTravelGH',
+        children=[
+            BT.Subtree(name='RemoteLeaveParty', subtree_fn=_remote_leave),
+            BT.Subtree(name='RemoteTravelGH', subtree_fn=_remote_travel),
+        ],
+    )
+
+
+def _build_zquest_reward() -> BehaviorTree:
+    """Claim the quest reward in the Great Temple of Balthazar.
+
+    Runs after the run completed and resigned, so the party travels from the
+    vanquish outpost to the temple and claims the reward there. The dialog is
+    fanned out like the signpost one: every account walks to the reward NPC, and
+    the step only ends once all of them finished.
+    """
+    return BT.Sequence(
+        name='ZQuestReward',
+        children=[
+            _build_travel_to_map(GREAT_TEMPLE_MAP_ID, 'GreatTempleOfBalthazar'),
+            _build_multibox_dialog(_REWARD_DIALOG),
+            _build_leave_party_and_travel_gh(),
+        ],
+    )
+
+
 def _draw_config() -> None:
     global region_index
     global map_index
     global loop_runs
     global auto_loot
+    global take_zquest
     global forward_clear_radius
     global reverse_clear_radius_1
     global reverse_clear_radius_2
@@ -1447,6 +1803,18 @@ def _draw_config() -> None:
     if new_auto_loot != auto_loot:
         auto_loot = new_auto_loot
         _request_rebuild()
+
+    PyImGui.begin_disabled(loop_runs)
+    new_take_zquest = PyImGui.checkbox('Take ZQuest', take_zquest)
+    if new_take_zquest != take_zquest:
+        take_zquest = new_take_zquest
+        _request_rebuild()
+    PyImGui.end_disabled()
+    if loop_runs:
+        PyImGui.text_colored(
+            'Take ZQuest is off while Loop vanquish is enabled.',
+            (160, 160, 160, 255),
+        )
 
     PyImGui.separator()
     PyImGui.text('Enemy sweep radii')
