@@ -3410,6 +3410,33 @@ def _freeze_stopped_run(tree: BottingTree) -> None:
     stats.fail_run()
 
 
+def _reset_auto_resolution_on_stop() -> None:
+    """Put the discovery plan back once an automatic run is over.
+
+    The swap replaces the planner steps with the resolved route, and that plan outlives the
+    run: stopping and starting again without reloading the widget would skip the signpost
+    and walk a map the party may no longer hold. The tree is rebuilt here, while it is
+    stopped, so the next start reads the quest again.
+
+    The rebuild is applied in the same call: deferring it to the next frame would lose the
+    race against a start, and `_apply_pending_rebuild` refuses to touch a running tree.
+    """
+    global _auto_definition
+    global _active_vanquish_quest_id
+    global _swap_build_without_staging
+    global pending_rebuild
+
+    if _auto_definition is None:
+        return
+    if botting_tree is not None and botting_tree.IsStarted():
+        return
+    _auto_definition = None
+    _active_vanquish_quest_id = 0
+    _swap_build_without_staging = False
+    pending_rebuild = True
+    _apply_pending_rebuild()
+
+
 def main() -> None:
     global initialized
     global ini_key
@@ -3439,6 +3466,8 @@ def main() -> None:
     tree = ensure_botting_tree()
     tree.tick()
     _freeze_stopped_run(tree)
+    _reset_auto_resolution_on_stop()
+    tree = ensure_botting_tree()
     tree.UI.draw_window(
         icon_path=TEXTURE,
         additional_ui=_draw_run_status,
