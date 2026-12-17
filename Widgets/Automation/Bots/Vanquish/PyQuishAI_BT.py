@@ -1772,6 +1772,24 @@ _INVITE_ACCEPTS_ONLY_EMAILS = _invite_accepts_only_emails()
 _PLAN_FALLBACK_LOGGED = False
 
 
+def _accounts_outside_plan(plan: Sequence[str]) -> list[str]:
+    """Visible accounts this run will not invite, this client excluded.
+
+    They took the signpost quest along with everyone else and would never run it. The main
+    account is the only client that runs this widget, so it is the one that knows both ends
+    of the comparison and can drop those quests on their behalf.
+    """
+    participants = {str(email or '').strip() for email in plan}
+    sender = str(Player.GetAccountEmail() or '').strip()
+    outsiders: list[str] = []
+    for account in GLOBAL_CACHE.ShMem.GetAllAccountData():
+        email = str(getattr(account, 'AccountEmail', '') or '').strip()
+        if not email or email == sender or email in participants:
+            continue
+        outsiders.append(email)
+    return outsiders
+
+
 def _build_party_from_plan_or_all(_node: BehaviorTree.Node) -> BehaviorTree:
     """The party tree for this outpost, shared by the form and the rebuild steps.
 
@@ -1818,9 +1836,54 @@ def _build_party_from_plan_or_all(_node: BehaviorTree.Node) -> BehaviorTree:
             log=True,
         )
 
-    children: list[BehaviorTree] = [
-        BT.CreateParty(multibox_invite=False, log=True),
-    ]
+    children: list[BehaviorTree] = []
+
+    # Everyone took the signpost quest, so the accounts this plan leaves out hold one they
+    # will never run. Three of those and the signpost stops handing out new ones, silently:
+    # at the limit it answers with the generic "quest still active" line. The main account
+    # withdraws them through the shared command, best effort -- housekeeping must never
+    # fail the vanquish.
+    outsiders = _accounts_outside_plan(plan_emails)
+    if _active_vanquish_quest_id > 0 and outsiders:
+        children.append(
+            BT.Selector(
+                name='QuestCleanupBestEffort',
+                children=[
+                    RoutinesBT.Shared.SendAndWait(
+                        command=SharedCommandType.AbandonQuest,
+                        params=(float(_active_vanquish_quest_id), 0.0, 0.0, 0.0),
+                        recipients=outsiders,
+                        include_self=False,
+                        refs_blackboard_key='quest_cleanup_refs',
+                        timeout_ms=ZQUEST_MESSAGE_TIMEOUT_MS,
+                        log=True,
+                    ),
+                    BT.Succeeder('QuestCleanupSkipped'),
+                ],
+            )
+        )
+
+    # Parked wherever the run ends: an account this plan leaves out would otherwise be left
+    # in whichever outpost it was last summoned to. Fire-and-forget, same as the reward
+    # step's own guild hall travel.
+    if outsiders:
+        children.append(
+            BT.Selector(
+                name='OutsidersToGuildHallBestEffort',
+                children=[
+                    RoutinesBT.Shared.SendCommand(
+                        command=SharedCommandType.TravelToGuildHall,
+                        recipients=outsiders,
+                        include_self=False,
+                        refs_blackboard_key='outsider_gh_refs',
+                        log=True,
+                    ),
+                    BT.Succeeder('GuildHallTravelSkipped'),
+                ],
+            )
+        )
+
+    children.append(BT.CreateParty(multibox_invite=False, log=True))
     if plan_emails:
         children.append(
             RoutinesBT.Multibox.SummonAllAccounts(
