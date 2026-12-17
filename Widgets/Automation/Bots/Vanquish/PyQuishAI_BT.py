@@ -1030,10 +1030,9 @@ def _build_completion_fallback() -> BehaviorTree:
 def _build_run_preparation(definition: VanquishDefinition) -> BehaviorTree:
     children: list[BehaviorTree] = [
         ensure_botting_tree().Config.Aggressive(
-            # Multi-account, because `AggressiveTree` reads this flag backwards
-            # for isolation: with `multi_account=False` it turns Account
-            # Isolation on, and `_build_form_party` then skips itself. Forming
-            # the party over the shared bus needs the isolation gate open.
+            # `AggressiveTree` resolves isolation as `not multi_account`: with
+            # `multi_account=False` Account Isolation turns on, the shared-memory gate
+            # drops the party traffic and the party steps skip themselves.
             multi_account=True,
             auto_loot=auto_loot,
             resurrection_scroll=False,
@@ -1046,20 +1045,20 @@ def _build_run_preparation(definition: VanquishDefinition) -> BehaviorTree:
     children.extend(
         [
             _action('RecordRunStart', _mark_run_started),
-            # The destination outpost has its own party size, and the game refuses to
-            # travel with a larger group: disband here, travel alone and let the rebuild
-            # at the outpost form the party that size allows.
-            _build_disband_for_travel(),
-            _build_transit_tree(definition),
-            # The run only learns this outpost's party size by standing in it, so the
-            # plan is applied here, after the travel, not when the planner is built.
+            # Rebuild here, in the outpost, and walk out afterwards: an explorable accepts
+            # no summons, so a rebuild placed after the transit always timed out.
             _build_party_rebuild(),
+            _build_transit_tree(definition),
         ]
     )
 
     return BT.Sequence(
         name=f'Prepare:{definition.map_name}',
         map_id_or_name=definition.outpost_id,
+        # The wrapper prepends `BT.Travel(..., random_travel=True)`: it skips the trip when
+        # the map is current and otherwise picks a district from the quiet pool.
+        random_travel=True,
+        region_pool='eu',
         hard_mode=True,
         children=children,
     )
@@ -1327,19 +1326,8 @@ def _build_party_from_plan_or_all(_node: BehaviorTree.Node) -> BehaviorTree:
     return BT.Sequence(name='Party From Plan', children=children)
 
 
-def _build_form_party() -> BehaviorTree:
-    """Form the party for the outpost the run starts in, or for its plan."""
-    return BT.Subtree(name='Form Party', subtree_fn=_build_party_from_plan_or_all)
 
 
-def _build_disband_for_travel() -> BehaviorTree:
-    """Leave the party before the travel step.
-
-    `CreateParty(multibox_invite=False)` is the owning wrapper's "leave the group" flow:
-    it drops players and heroes without summoning or inviting anyone. The party is formed
-    again at the outpost, where the size that applies is that outpost's.
-    """
-    return BT.CreateParty(multibox_invite=False, log=True)
 
 
 def _build_party_rebuild() -> BehaviorTree:
@@ -1354,8 +1342,8 @@ def _build_party_rebuild() -> BehaviorTree:
 
 def get_execution_steps(definition: VanquishDefinition) -> list[tuple[str, Callable[[], BehaviorTree]]]:
     steps: list[tuple[str, Callable[[], BehaviorTree]]] = [
-        # Party first: staging and preparation both assume the group is formed.
-        ('Form Party', _build_form_party),
+        # Nothing to gather first: the preparation travels alone and its rebuild forms the
+        # party at the outpost.
         (
             f'Prepare {definition.map_name}',
             lambda definition=definition: _build_run_preparation(definition),
