@@ -469,6 +469,19 @@ def _split_plan(plan: Sequence[str]) -> tuple[list[int], list[str]]:
     return hero_ids, emails
 
 
+def _stored_bool(section: str, key: str, default: bool) -> bool:
+    """Read a stored boolean from the text it was written as.
+
+    `Settings.set` persists `str(value)`, so a stored `False` reads back as the string
+    "False", and `Settings.get_bool` answers `bool("False")` -- True. That turns every
+    switch back on after a reload. The text is parsed here until the library does it.
+    """
+    raw = str(_settings.get_str(section, key, '')).strip().lower()
+    if not raw:
+        return default
+    return raw in ('1', 'true', 'yes', 'on')
+
+
 def _load_settings() -> None:
     global _settings_loaded
     global _restock_conset, _activate_conset
@@ -482,13 +495,13 @@ def _load_settings() -> None:
 
     if _settings_loaded:
         return
-    _restock_conset = _settings.get_bool(_SETTINGS_SECTION, _KEY_RESTOCK_CONSET, True)
-    _activate_conset = _settings.get_bool(_SETTINGS_SECTION, _KEY_ACTIVATE_CONSET, True)
-    _restock_pcons = _settings.get_bool(_SETTINGS_SECTION, _KEY_RESTOCK_PCONS, True)
-    _activate_pcons = _settings.get_bool(_SETTINGS_SECTION, _KEY_ACTIVATE_PCONS, True)
-    _restock_scroll_of_resurrection = _settings.get_bool(_SETTINGS_SECTION, _KEY_RESTOCK_SCROLL_OF_RESURRECTION, True)
-    _restock_multi_account = _settings.get_bool(_SETTINGS_SECTION, _KEY_RESTOCK_MULTI_ACCOUNT, True)
-    _keep_gold_on_accounts = _settings.get_bool(_SETTINGS_SECTION, _KEY_KEEP_GOLD_ON_ACCOUNTS, True)
+    _restock_conset = _stored_bool(_SETTINGS_SECTION, _KEY_RESTOCK_CONSET, True)
+    _activate_conset = _stored_bool(_SETTINGS_SECTION, _KEY_ACTIVATE_CONSET, True)
+    _restock_pcons = _stored_bool(_SETTINGS_SECTION, _KEY_RESTOCK_PCONS, True)
+    _activate_pcons = _stored_bool(_SETTINGS_SECTION, _KEY_ACTIVATE_PCONS, True)
+    _restock_scroll_of_resurrection = _stored_bool(_SETTINGS_SECTION, _KEY_RESTOCK_SCROLL_OF_RESURRECTION, True)
+    _restock_multi_account = _stored_bool(_SETTINGS_SECTION, _KEY_RESTOCK_MULTI_ACCOUNT, True)
+    _keep_gold_on_accounts = _stored_bool(_SETTINGS_SECTION, _KEY_KEEP_GOLD_ON_ACCOUNTS, True)
 
     stored_conset = _settings.get_str(_SETTINGS_SECTION, _KEY_SELECTED_CONSET, '')
     if stored_conset.strip():
