@@ -925,6 +925,7 @@ class BTShared:
         poll_interval_ms: int = 100,
         log: bool = False,
         aftercast_ms: int = 250,
+        only_emails: list[str] | None = None,
     ) -> BehaviorTree:
         """
         Build a BT invite flow for all eligible other accounts on the current map.
@@ -936,6 +937,7 @@ class BTShared:
           Purpose: Invite all eligible same-map accounts and wait until they join the local party.
           UserDescription: Use this to party up all summon-ready accounts from the current leader account.
           Notes: Invites one account at a time. Skips accounts already in the same party or not on the same map tuple.
+                 `only_emails` narrows the recipients to that list; None means every account.
         """
         state: dict[str, object] = {
             "initialized": False,
@@ -954,9 +956,16 @@ class BTShared:
                     return BehaviorTree.NodeState.FAILURE
 
                 recipients = []
+                wanted = (
+                    {str(email or "").strip() for email in only_emails}
+                    if only_emails is not None
+                    else None
+                )
                 for account in GLOBAL_CACHE.ShMem.GetAllAccountData():
                     receiver_email = str(getattr(account, "AccountEmail", "") or "")
                     if not receiver_email or receiver_email == sender_email:
+                        continue
+                    if wanted is not None and receiver_email not in wanted:
                         continue
                     recipients.append(account)
 
