@@ -1469,8 +1469,87 @@ def _plan_account_choices() -> list[str]:
     return sorted(choices)
 
 
+def _draw_party_plan_group(
+    size: int,
+    accounts: Sequence[str],
+    heroes: Sequence[int],
+    hero_labels: Sequence[str],
+) -> None:
+    """One party size as a collapsing group: its entries plus the adders.
+
+    The header's identity is its label, so the volatile entry count stays in the display
+    part: everything before `###` is display-only and the part after it is the stable
+    identity. Without that split ImGui reads a changing label as a brand-new item and
+    closes the group on every edit, which is the bug the old consumable groups had.
+    """
+    entries = _party_plans[size]
+    if not PyImGui.collapsing_header(f'{size} players ({len(entries)} entries)###party_plan_{size}'):
+        return
+
+    PyImGui.text_colored(
+        'Empty: the step invites every account, as before.'
+        if not entries
+        else 'The plan of the outpost the party stands in is the one that applies.',
+        (255, 190, 80, 255) if not entries else (200, 200, 200, 255),
+    )
+
+    if PyImGui.button(f'Clear##plan{size}'):
+        if entries:
+            del entries[:]
+            _save_settings()
+            _request_rebuild()
+    PyImGui.same_line(0.0, 6.0)
+    if PyImGui.button(f'Remove last##plan{size}'):
+        if entries:
+            del entries[-1]
+            _save_settings()
+            _request_rebuild()
+
+    remove_index = -1
+    for index, entry in enumerate(entries):
+        label = entry
+        if entry.startswith(HERO_PREFIX):
+            try:
+                label = _hero_label(int(entry[len(HERO_PREFIX):]))
+            except ValueError:
+                label = entry
+        PyImGui.text(f'{index + 1}. {label}')
+        PyImGui.same_line(0.0, 6.0)
+        if PyImGui.button(f'Remove##plan{size}-{index}'):
+            remove_index = index
+    if remove_index >= 0:
+        del entries[remove_index]
+        _save_settings()
+        _request_rebuild()
+
+    if accounts:
+        account_index = max(0, min(_plan_account_index[size], len(accounts) - 1))
+        PyImGui.set_next_item_width(220)
+        account_index = PyImGui.combo(f'Account##plan{size}', account_index, accounts)
+        _plan_account_index[size] = account_index
+        PyImGui.same_line(0.0, 6.0)
+        if PyImGui.button(f'Add account##plan{size}'):
+            entry = accounts[account_index]
+            if entry not in entries:
+                entries.append(entry)
+                _save_settings()
+                _request_rebuild()
+
+    hero_index = max(0, min(_plan_hero_index[size], len(hero_labels) - 1))
+    PyImGui.set_next_item_width(220)
+    hero_index = PyImGui.combo(f'Hero##plan{size}', hero_index, hero_labels)
+    _plan_hero_index[size] = hero_index
+    PyImGui.same_line(0.0, 6.0)
+    if PyImGui.button(f'Add hero##plan{size}'):
+        entry = f'{HERO_PREFIX}{heroes[hero_index]}'
+        if entry not in entries:
+            entries.append(entry)
+            _save_settings()
+            _request_rebuild()
+
+
 def _draw_party_plans() -> None:
-    """The `Party` tab: one invite list per outpost party size."""
+    """The `Party` tab: one collapsing group per outpost party size."""
     tree = botting_tree
     locked = bool(tree is not None and tree.IsStarted())
     if locked:
@@ -1478,58 +1557,17 @@ def _draw_party_plans() -> None:
             'Stop the bot before changing the party plans.',
             (255, 190, 80, 255),
         )
-    PyImGui.begin_disabled(locked)
     PyImGui.text_disabled(
-        'Empty plan: the step invites every account, as before. The plan of the outpost '
-        'the party stands in is the one that applies.'
+        'The plan of the outpost the party stands in decides who is summoned, who is '
+        'invited and which heroes this account loads. An empty plan invites everyone.'
     )
+    PyImGui.separator()
+    PyImGui.begin_disabled(locked)
     accounts = _plan_account_choices()
     heroes = [int(hero) for hero in HeroType if int(hero) > 0]
     hero_labels = [f'{_hero_label(hero)} ({hero})' for hero in heroes]
     for size in PARTY_SIZES:
-        entries = _party_plans[size]
-        PyImGui.separator()
-        PyImGui.text(f'{size} players')
-        remove_index = -1
-        for index, entry in enumerate(entries):
-            if entry.startswith(HERO_PREFIX):
-                try:
-                    label = _hero_label(int(entry[len(HERO_PREFIX):]))
-                except ValueError:
-                    label = entry
-            else:
-                label = entry
-            PyImGui.text(f'  {index + 1}. {label}')
-            PyImGui.same_line(0, 8)
-            if PyImGui.button(f'Remove##plan{size}-{index}'):
-                remove_index = index
-        if remove_index >= 0:
-            del entries[remove_index]
-            _save_settings()
-            _request_rebuild()
-
-        if accounts:
-            account_index = max(0, min(_plan_account_index[size], len(accounts) - 1))
-            account_index = PyImGui.combo(f'Account##plan{size}', account_index, accounts)
-            _plan_account_index[size] = account_index
-            PyImGui.same_line(0, 8)
-            if PyImGui.button(f'Add account##plan{size}'):
-                entry = accounts[account_index]
-                if entry not in entries:
-                    entries.append(entry)
-                    _save_settings()
-                    _request_rebuild()
-
-        hero_index = max(0, min(_plan_hero_index[size], len(hero_labels) - 1))
-        hero_index = PyImGui.combo(f'Hero##plan{size}', hero_index, hero_labels)
-        _plan_hero_index[size] = hero_index
-        PyImGui.same_line(0, 8)
-        if PyImGui.button(f'Add hero##plan{size}'):
-            entry = f'{HERO_PREFIX}{heroes[hero_index]}'
-            if entry not in entries:
-                entries.append(entry)
-                _save_settings()
-                _request_rebuild()
+        _draw_party_plan_group(size, accounts, heroes, hero_labels)
     PyImGui.end_disabled()
 
 
