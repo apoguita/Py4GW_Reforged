@@ -28,30 +28,40 @@ class _DIALOGS:
         ActionQueueManager().ResetAllQueues()
         yield
 
-    def _coro_restore_hero_ai(self):
-        from ...Routines import Routines
-        # Give dialog/UI actions time to settle before AI resumes.
-        yield from Routines.Yield.wait(350)
+    def _restore_hero_ai_now(self):
         if hasattr(self._config.upkeep, "hero_ai_paused"):
             self._config.upkeep.hero_ai_paused.set_now("active", self.hero_ai_pause_status)
         else:
             self._config.upkeep.hero_ai.set_now("active", self.hero_ai_status)
+
+    def _coro_restore_hero_ai(self):
+        from ...Routines import Routines
+        try:
+            yield from Routines.Yield.wait(350)
+        finally:
+            self._restore_hero_ai_now()
         yield
-        
-    def _coro_at_xy(self, x: float, y: float, dialog:int):
-        yield from self._coro_pause_hero_ai()
+
+    def _coro_at_xy(self, x: float, y: float, dialog: int):
         try:
+            yield from self._coro_pause_hero_ai()
             yield from self.parent.Interact._coro_with_npc_at_xy(x, y, dialog_id=dialog)
-        finally:
+        except BaseException:
+            self._restore_hero_ai_now()
+            raise
+        else:
             yield from self._coro_restore_hero_ai()
-        
-    def _coro_with_model(self, model_id: int, dialog:int):
-        yield from self._coro_pause_hero_ai()
+
+    def _coro_with_model(self, model_id: int, dialog: int):
         try:
+            yield from self._coro_pause_hero_ai()
             yield from self.parent.Interact._coro_with_model(model_id=model_id, dialog_id=dialog)
-        finally:
+        except BaseException:
+            self._restore_hero_ai_now()
+            raise
+        else:
             yield from self._coro_restore_hero_ai()
-    
+
     #region Yield Steps (ys_)
     @_yield_step("PauseHeroAI","PAUSE_HERO_AI")
     def ys_pause_hero_ai(self):
