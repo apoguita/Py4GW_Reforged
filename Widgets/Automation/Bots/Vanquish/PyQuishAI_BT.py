@@ -514,6 +514,21 @@ def _set_automatic_zquest(value: bool) -> None:
     _request_rebuild()
 
 
+def _set_loop_runs(value: bool) -> None:
+    """Flip the repeat loop the way the Config tab does.
+
+    The loop and automatic ZQuest are mutually exclusive: a repeated pass has nothing left
+    to accept from the signpost, so turning the loop on turns the automatic switch off.
+    Both the checkbox and the bridge come through here, which is what keeps them in step.
+    """
+    global loop_runs
+    loop_runs = bool(value)
+    if loop_runs and automatic_zquest:
+        _set_automatic_zquest(False)
+    _save_settings()
+    _request_rebuild()
+
+
 def _queue_changed() -> None:
     """Bring the derived switch and the plan back in step after the queue moves."""
     _sync_take_zquest()
@@ -983,7 +998,7 @@ def bridge_config_set(values: dict[str, Any] | None) -> dict[str, Any]:
     if 'automatic_zquest' in changes:
         _set_automatic_zquest(bool(changes['automatic_zquest']))
     if 'loop_runs' in changes:
-        loop_runs = bool(changes['loop_runs'])
+        _set_loop_runs(bool(changes['loop_runs']))
     for key, value in radii.items():
         if key == 'forward_clear_radius':
             forward_clear_radius = value
@@ -2669,10 +2684,7 @@ def _draw_config() -> None:
     PyImGui.begin_disabled(automatic_zquest)
     new_loop_runs = PyImGui.checkbox('Loop vanquish', loop_runs)
     if new_loop_runs != loop_runs:
-        loop_runs = new_loop_runs
-        if loop_runs:
-            _set_automatic_zquest(False)
-        _request_rebuild()
+        _set_loop_runs(new_loop_runs)
     PyImGui.end_disabled()
 
     new_automatic_zquest = PyImGui.checkbox('Automatic ZQuest', automatic_zquest)
