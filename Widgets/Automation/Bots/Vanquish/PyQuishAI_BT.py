@@ -2608,7 +2608,7 @@ def _draw_config() -> None:
         )
 
     PyImGui.separator()
-    PyImGui.text('Enemy sweep radii')
+    PyImGui.text('Enemy sweep radius')
     new_forward = max(1200, min(10000, PyImGui.input_int('Forward pass', forward_clear_radius)))
     new_reverse_1 = max(1200, min(10000, PyImGui.input_int('Reverse pass 1', reverse_clear_radius_1)))
     new_reverse_2 = max(1200, min(10000, PyImGui.input_int('Reverse pass 2', reverse_clear_radius_2)))
