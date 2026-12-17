@@ -128,6 +128,11 @@ ZQUEST_DIALOG_TIMEOUT_MS = 100_000
 # Settle after the dialog before the next step travels: a map change cancels an
 # open dialog, and the handler marks its message finished as soon as it presses.
 ZQUEST_DIALOG_SETTLE_MS = 500
+# Character gold kept on every account during the preparation. The shared command
+# reused for it equalizes in both directions: it deposits the excess and pulls
+# from storage when the character is short.
+KEEP_GOLD_AMOUNT = 10_000
+REMOTE_KEEP_GOLD_TIMEOUT_MS = 15_000
 
 _SETTINGS_SECTION = 'Settings'
 _KEY_RESTOCK_CONSET = 'RestockConset'
@@ -138,6 +143,7 @@ _KEY_SELECTED_CONSET = 'SelectedConsets'
 _KEY_SELECTED_PCONS = 'SelectedPcons'
 _KEY_RESTOCK_SCROLL_OF_RESURRECTION = 'RestockScrollOfResurrection'
 _KEY_RESTOCK_MULTI_ACCOUNT = 'RestockMultiAccount'
+_KEY_KEEP_GOLD_ON_ACCOUNTS = 'KeepGoldOnAccounts'
 
 Coordinate: TypeAlias = tuple[float, float]
 
@@ -314,6 +320,7 @@ _restock_pcons = True
 _activate_pcons = True
 _restock_scroll_of_resurrection = True
 _restock_multi_account = True
+_keep_gold_on_accounts = True
 
 initialized = False
 ini_key = ''
@@ -357,6 +364,7 @@ def _load_settings() -> None:
     global _restock_pcons, _activate_pcons
     global _restock_scroll_of_resurrection
     global _restock_multi_account
+    global _keep_gold_on_accounts
     global _selected_conset, _selected_pcons
 
     if _settings_loaded:
@@ -367,6 +375,7 @@ def _load_settings() -> None:
     _activate_pcons = _settings.get_bool(_SETTINGS_SECTION, _KEY_ACTIVATE_PCONS, True)
     _restock_scroll_of_resurrection = _settings.get_bool(_SETTINGS_SECTION, _KEY_RESTOCK_SCROLL_OF_RESURRECTION, True)
     _restock_multi_account = _settings.get_bool(_SETTINGS_SECTION, _KEY_RESTOCK_MULTI_ACCOUNT, True)
+    _keep_gold_on_accounts = _settings.get_bool(_SETTINGS_SECTION, _KEY_KEEP_GOLD_ON_ACCOUNTS, True)
 
     stored_conset = _settings.get_str(_SETTINGS_SECTION, _KEY_SELECTED_CONSET, '')
     if stored_conset.strip():
@@ -386,6 +395,7 @@ def _save_settings() -> None:
     _settings.set(_SETTINGS_SECTION, _KEY_ACTIVATE_PCONS, _activate_pcons)
     _settings.set(_SETTINGS_SECTION, _KEY_RESTOCK_SCROLL_OF_RESURRECTION, _restock_scroll_of_resurrection)
     _settings.set(_SETTINGS_SECTION, _KEY_RESTOCK_MULTI_ACCOUNT, _restock_multi_account)
+    _settings.set(_SETTINGS_SECTION, _KEY_KEEP_GOLD_ON_ACCOUNTS, _keep_gold_on_accounts)
     _settings.set(_SETTINGS_SECTION, _KEY_SELECTED_CONSET, _serialize_model_id_list(_selected_conset))
     _settings.set(_SETTINGS_SECTION, _KEY_SELECTED_PCONS, _serialize_model_id_list(_selected_pcons))
 
@@ -606,6 +616,45 @@ def _remote_restock_node() -> BehaviorTree:
         )
 
     return BT.Subtree(name='Restock Other Accounts', subtree_fn=_build)
+
+
+
+
+def _keep_gold_node() -> BehaviorTree:
+    """Leave `KEEP_GOLD_AMOUNT` on every account during the preparation.
+
+    Reuses the existing `WithdrawGold` shared command, which equalizes in both
+    directions: it deposits the excess over the target and withdraws from storage
+    when the character is short. Recipients resolve it through their own
+    `Messaging` widget, so that widget has to be running on every client.
+    """
+
+    def _build(_node: BehaviorTree.Node) -> BehaviorTree:
+        if not _keep_gold_on_accounts:
+            return BT.Succeeder('Keep Gold Disabled')
+
+        children: list[BehaviorTree] = [
+            BT.EqualizeGold(target_gold=KEEP_GOLD_AMOUNT),
+        ]
+
+        recipients = _remote_account_emails()
+        if recipients:
+            children.append(
+                RoutinesBT.Shared.SendAndWait(
+                    command=SharedCommandType.WithdrawGold,
+                    params=(float(KEEP_GOLD_AMOUNT), 1.0, 0.0, 0.0),
+                    recipients=recipients,
+                    refs_blackboard_key='__keep_gold_refs',
+                    timeout_ms=REMOTE_KEEP_GOLD_TIMEOUT_MS,
+                    poll_interval_ms=100,
+                    log=True,
+                    aftercast_ms=100,
+                )
+            )
+
+        return BT.Sequence(name='Keep Gold On Accounts', children=children)
+
+    return BT.Subtree(name='Keep Gold On Accounts', subtree_fn=_build)
 
 
 def _selected_region() -> str:
@@ -1107,6 +1156,8 @@ def _build_run_preparation(definition: VanquishDefinition) -> BehaviorTree:
         children.append(_runtime_restock_node())
         if _restock_multi_account:
             children.append(_remote_restock_node())
+
+    children.append(_keep_gold_node())
 
     children.extend(
         [
@@ -1903,6 +1954,7 @@ def _draw_consumables() -> None:
     global _restock_pcons, _activate_pcons
     global _restock_scroll_of_resurrection
     global _restock_multi_account
+    global _keep_gold_on_accounts
     global _selected_conset, _selected_pcons
 
     def _persist() -> None:
@@ -1958,6 +2010,15 @@ def _draw_consumables() -> None:
     new_restock_pcons = PyImGui.checkbox('Restock Pcons from storage##group', _restock_pcons)
     if new_restock_pcons != _restock_pcons:
         _restock_pcons = new_restock_pcons
+        _persist()
+
+    PyImGui.separator()
+    new_keep_gold_on_accounts = PyImGui.checkbox(
+        f'Keep {KEEP_GOLD_AMOUNT} gold on every account##group',
+        _keep_gold_on_accounts,
+    )
+    if new_keep_gold_on_accounts != _keep_gold_on_accounts:
+        _keep_gold_on_accounts = new_keep_gold_on_accounts
         _persist()
 
     _, _, updated_pcons = _draw_consumable_group(
