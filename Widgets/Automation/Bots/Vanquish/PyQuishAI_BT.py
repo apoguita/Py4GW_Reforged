@@ -831,6 +831,7 @@ _BRIDGE_CONFIG_WRITABLE: tuple[str, ...] = (
     'region',
     'map',
     'loop_runs',
+    'take_zquest',
     'forward_clear_radius',
     'reverse_clear_radius_1',
     'reverse_clear_radius_2',
@@ -860,6 +861,7 @@ def bridge_config_get() -> dict[str, Any]:
         'region': _selected_region(),
         'map': _selected_map(),
         'loop_runs': bool(loop_runs),
+        'take_zquest': bool(take_zquest),
         'forward_clear_radius': int(forward_clear_radius),
         'reverse_clear_radius_1': int(reverse_clear_radius_1),
         'reverse_clear_radius_2': int(reverse_clear_radius_2),
@@ -882,6 +884,7 @@ def bridge_config_set(values: dict[str, Any] | None) -> dict[str, Any]:
     global region_index
     global map_index
     global loop_runs
+    global take_zquest
     global forward_clear_radius
     global reverse_clear_radius_1
     global reverse_clear_radius_2
@@ -933,6 +936,8 @@ def bridge_config_set(values: dict[str, Any] | None) -> dict[str, Any]:
         map_index = 0
     if map_name:
         map_index = maps.index(map_name)
+    if 'take_zquest' in changes:
+        take_zquest = bool(changes['take_zquest'])
     if 'loop_runs' in changes:
         loop_runs = bool(changes['loop_runs'])
     for key, value in radii.items():
