@@ -1438,6 +1438,11 @@ def _build_run_preparation(definition: VanquishDefinition) -> BehaviorTree:
     return BT.Sequence(
         name=f'Prepare:{definition.map_name}',
         map_id_or_name=definition.outpost_id,
+        # A low-traffic district: the wrapper prepends `BT.Travel(..., random_travel=True)`,
+        # which skips the trip when the map is current and otherwise picks from the same
+        # quiet channels the rest of the widget uses.
+        random_travel=True,
+        region_pool='eu',
         hard_mode=True,
         children=children,
     )
@@ -1840,12 +1845,11 @@ def _party_steps() -> list[tuple[str, Callable[[], BehaviorTree]]]:
 
     `Form Party` gathers the group at Embark Beach so the signpost dialog reaches every
     account, and `Leave Party` drops it again before the travel. Without staging there is
-    nothing to gather for: the preparation travels alone and rebuilds the party at the
-    outpost, so the run starts directly at `Prepare` with a single leave for a party
-    carried over from a previous run.
+    nothing to gather for and nothing to drop first: the preparation travels alone and its
+    rebuild leaves whatever the leader carried in, so the run starts at `Prepare`.
     """
     if not take_zquest:
-        return [('Leave Party', _build_disband_for_travel)]
+        return []
     return [
         ('Form Party', _build_form_party),
         *_staging_steps(),
