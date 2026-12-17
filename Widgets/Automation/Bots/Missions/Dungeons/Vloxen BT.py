@@ -1,6 +1,8 @@
 
 from __future__ import annotations
 
+from typing import TypedDict, TypeVar
+
 from collections.abc import Callable, Sequence
 import os
 import time
@@ -42,6 +44,44 @@ from Widgets.System.Messaging import (
     reset_inventory_count,
     reset_inventory_state,
 )
+
+class _InventoryStatus(TypedDict):
+    email: str
+    label: str
+    available: bool
+    capacity: int
+    occupied: int
+    free_slots: int
+    id_kits: int
+    salvage_kits: int
+    issues: list[str]
+
+
+class _InventoryQueryState(TypedDict):
+    started: bool
+    request_id: str
+    pending: dict[str, str]
+    results: dict[str, _InventoryStatus]
+    started_at: float
+
+
+class _BladeRequest(TypedDict):
+    email: str
+    key: str
+
+
+class _BladeSnapshotState(TypedDict):
+    started: bool
+    local_email: str
+    account_keys: list[str]
+    requests: list[_BladeRequest]
+    request_index: int
+    waiting: bool
+    request_started_at: float
+
+
+_SkillEntry = TypeVar("_SkillEntry")
+
 
 TEXTURE = os.path.join(PySystem.Console.get_projects_path(), 'Assets', 'Textures', 'Module_Icons', 'vloxen.png')
 MODULE_ICON = 'Assets\\Textures\\Module_Icons\\vloxen.png'
@@ -108,7 +148,7 @@ _inventory_min_salvage_kits = 2
 _runtime_consumables_enabled = True
 _runtime_looting_enabled = True
 _configured_consumable_upkeeps: tuple[int, ...] | None = None
-_inventory_status_snapshot: dict[str, dict[str, object]] = {}
+_inventory_status_snapshot: dict[str, _InventoryStatus] = {}
 
 # Direct multibox PCon runtime state.
 _PCON_DIRECT_DISPATCH_INTERVAL_MS = 650
@@ -526,7 +566,7 @@ def _glacial_blade_statistics_node(*, after_chest: bool) -> BehaviorTree:
         else "Snapshot Glacial Blades At Dungeon Entry"
     )
 
-    state: dict[str, object] = {
+    state: _BladeSnapshotState = {
         "started": False,
         "local_email": "",
         "account_keys": [],
@@ -556,7 +596,7 @@ def _glacial_blade_statistics_node(*, after_chest: bool) -> BehaviorTree:
         _settings.set(section, local_key, _local_gb_count())
 
         account_keys = [local_key]
-        requests: list[dict[str, object]] = []
+        requests: list[_BladeRequest] = []
 
         for account in _inventory_accounts():
             email = str(getattr(account, "AccountEmail", "") or "").strip()
@@ -1173,7 +1213,7 @@ def _build_inventory_status(
     email: str,
     label: str,
     state: tuple[int, int, int, int] | None,
-) -> dict[str, object]:
+) -> _InventoryStatus:
     if state is None:
         occupied = capacity = id_kits = salvage_kits = -1
     else:
@@ -1204,7 +1244,7 @@ def _build_inventory_status(
 
 
 def _query_all_inventory_states_node(name: str) -> BehaviorTree:
-    state: dict[str, object] = {
+    state: _InventoryQueryState = {
         "started": False,
         "request_id": "",
         "pending": {},
@@ -1225,7 +1265,7 @@ def _query_all_inventory_states_node(name: str) -> BehaviorTree:
         request_id = f"{MODULE_NAME}_inventory_{int(time.monotonic() * 1000)}"
         sender_email = str(Player.GetAccountEmail() or "").strip()
         pending: dict[str, str] = {}
-        results: dict[str, dict[str, object]] = {}
+        results: dict[str, _InventoryStatus] = {}
         for email, label in _inventory_target_accounts():
             if email == sender_email:
                 try:
@@ -1735,7 +1775,7 @@ def MasterGearAwareVanquish(point: Vec2f, name: str) -> BehaviorTree:
             drop_tree = None
 
         vanquish_tree.blackboard = node.blackboard
-        result = BehaviorTree.Node._normalize_state(vanquish_tree.tick())
+        result = vanquish_tree.tick()
         if result != BehaviorTree.NodeState.RUNNING:
             # Rebuild the internal node so a planner/wipe restart can execute the
             # point again instead of inheriting a completed child state.
@@ -2106,9 +2146,9 @@ def _dead_party_member_ids() -> list[int]:
 
 
 def _skill_entries_can_resurrect(
-    entries: Sequence[object],
-    skill_id_fn: Callable[[object], int],
-    recharge_fn: Callable[[object], float],
+    entries: Sequence[_SkillEntry],
+    skill_id_fn: Callable[[_SkillEntry], int],
+    recharge_fn: Callable[[_SkillEntry], float],
 ) -> bool:
     resurrection_ids, one_shot_ids = _resurrection_skill_sets()
     for entry in entries:
@@ -2162,7 +2202,7 @@ def _living_hero_can_resurrect() -> bool:
             tuple(skillbar),
             lambda skill: int(getattr(getattr(skill, "id", None), "id", 0) or 0),
             lambda skill: float(
-                (skill.get_recharge() if callable(getattr(skill, "get_recharge", None))
+                (getattr(skill, "get_recharge")() if callable(getattr(skill, "get_recharge", None))
                  else getattr(skill, "get_recharge", 0)) or 0
             ),
         ):
@@ -2177,6 +2217,8 @@ def _living_multibox_can_resurrect() -> bool:
 
     for account in _inventory_accounts():
         agent_data = getattr(account, "AgentData", None)
+        if agent_data is None:
+            continue
         agent_id = int(getattr(agent_data, "AgentID", 0) or 0) if agent_data else 0
         if agent_id <= 0 or agent_id == local_id or agent_id not in party_ids:
             continue

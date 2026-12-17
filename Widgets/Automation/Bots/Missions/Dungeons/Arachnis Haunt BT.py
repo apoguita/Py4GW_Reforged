@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import TypedDict
+
 from collections.abc import Callable, Sequence
 import os
 import time
@@ -45,6 +47,45 @@ from Sources.Sky.ConsumableRestockUI import (
     save_restock_quantities,
 )
 from Widgets.System.Messaging import get_inventory_count, reset_inventory_count, get_inventory_state, reset_inventory_state
+
+
+class _InventoryStatus(TypedDict):
+    email: str
+    label: str
+    available: bool
+    capacity: int
+    occupied: int
+    free_slots: int
+    id_kits: int
+    salvage_kits: int
+
+
+class _InventoryStatusWithIssues(_InventoryStatus):
+    issues: list[str]
+
+
+class _InventoryQueryState(TypedDict):
+    started: bool
+    request_id: str
+    sender_email: str
+    pending: dict[str, str]
+    results: dict[str, _InventoryStatus]
+    started_at: float
+
+
+class _ScytheRequest(TypedDict):
+    email: str
+    key: str
+    section: str
+
+
+class _ScytheSnapshotState(TypedDict):
+    started: bool
+    local_email: str
+    account_keys: list[str]
+    pending: dict[str, _ScytheRequest]
+    request_started_at: float
+    local_email_wait_started_at: float
 
 
 PathPoint = Vec2f | tuple[float, float] | tuple[int, int] | tuple[float, float, int] | tuple[int, int, int]
@@ -319,7 +360,7 @@ _inventory_maintenance_enabled = True
 _inventory_min_free_slots = 5
 _inventory_min_id_kits = 1
 _inventory_min_salvage_kits = 2
-_inventory_status_snapshot: dict[str, dict[str, object]] = {}
+_inventory_status_snapshot: dict[str, _InventoryStatus] = {}
 
 _runtime_consumables_enabled = True
 _configured_consumable_upkeeps: tuple[int, ...] | None = None
@@ -1108,7 +1149,7 @@ def _inventory_statistics_node(*, after_chest: bool) -> BehaviorTree:
         if after_chest
         else "Snapshot Insectoid Scythe Before Final Chest"
     )
-    state: dict[str, object] = {
+    state: _ScytheSnapshotState = {
         "started": False,
         "local_email": "",
         "account_keys": [],
@@ -1162,7 +1203,7 @@ def _inventory_statistics_node(*, after_chest: bool) -> BehaviorTree:
         _settings.set(section, local_key, _inventory_count(model_id))
 
         account_keys = [local_key]
-        pending: dict[str, dict[str, object]] = {}
+        pending: dict[str, _ScytheRequest] = {}
 
         for account in _shared_accounts():
             email = str(getattr(account, "AccountEmail", "") or "").strip()
@@ -1281,7 +1322,7 @@ def _inventory_statistics_node(*, after_chest: bool) -> BehaviorTree:
                     _reset()
                     return BehaviorTree.NodeState.SUCCESS
 
-            pending: dict[str, dict[str, object]] = state["pending"]
+            pending: dict[str, _ScytheRequest] = state["pending"]
             model_id = int(INSECTOID_SCYTHE_MODEL_ID)
 
             for email in list(pending):
@@ -1835,7 +1876,7 @@ def _build_inventory_status(
     email: str,
     label: str,
     state: tuple[int, int, int, int] | None,
-) -> dict[str, object]:
+) -> _InventoryStatus:
     if state is None:
         occupied = capacity = id_kits = salvage_kits = -1
     else:
@@ -1856,11 +1897,11 @@ def _build_inventory_status(
     }
 
 
-def _inventory_account_statuses() -> list[dict[str, object]]:
-    statuses: list[dict[str, object]] = []
+def _inventory_account_statuses() -> list[_InventoryStatusWithIssues]:
+    statuses: list[_InventoryStatusWithIssues] = []
 
     for raw_status in _inventory_status_snapshot.values():
-        status = dict(raw_status)
+        status: _InventoryStatusWithIssues = {**raw_status, "issues": []}
         account_issues: list[str] = []
 
         if not bool(status.get("available", False)):
@@ -1895,7 +1936,7 @@ def _inventory_maintenance_issues() -> list[str]:
     ]
 
 
-def _log_inventory_statuses(statuses: list[dict[str, object]]) -> None:
+def _log_inventory_statuses(statuses: list[_InventoryStatusWithIssues]) -> None:
     if not statuses:
         PySystem.Console.Log(
             MODULE_NAME,
@@ -1929,7 +1970,7 @@ def _query_all_inventory_states_node(
     timeout_ms: int=_INVENTORY_QUERY_TIMEOUT_MS,
 ) -> BehaviorTree:
     """Query real inventory state locally on every active Guild Wars client."""
-    state: dict[str, object] = {
+    state: _InventoryQueryState = {
         "started": False,
         "request_id": "",
         "sender_email": "",
@@ -1957,7 +1998,7 @@ def _query_all_inventory_states_node(
         sender_email = str(Player.GetAccountEmail() or "").strip()
         targets = _inventory_target_accounts()
 
-        results: dict[str, dict[str, object]] = {}
+        results: dict[str, _InventoryStatus] = {}
         pending: dict[str, str] = {}
 
         for email, label in targets:
@@ -3303,9 +3344,7 @@ def _staff_aware_combat_node(
 
         combat_tree.blackboard = node.blackboard
 
-        result = BehaviorTree.Node._normalize_state(
-            combat_tree.tick()
-        )
+        result = combat_tree.tick()
 
         if (
             result
@@ -3358,7 +3397,7 @@ def StaffAwareMoveAndKill(
 ) -> BehaviorTree:
     def _create() -> BehaviorTree:
         return BT.MoveAndKill(
-            pos,
+            pos if isinstance(pos, Vec2f) else (pos[0], pos[1]),
             clear_area_radius=clear_area_radius,
             log=False,
         )
@@ -3763,8 +3802,8 @@ def BurnSpiderEggs(
         points,
         start=1,
     ):
-        x = float(point[0])
-        y = float(point[1])
+        x = float(point.x) if isinstance(point, Vec2f) else float(point[0])
+        y = float(point.y) if isinstance(point, Vec2f) else float(point[1])
 
         # Level 2 Spider Eggs have been probed and use exact gadget IDs.
         # Level 1 can still use coordinate-only entries until those IDs are
@@ -3772,7 +3811,7 @@ def BurnSpiderEggs(
         # is used as before.
         gadget_id = (
             int(point[2])
-            if len(point) >= 3
+            if isinstance(point, tuple) and len(point) == 3
             else None
         )
 

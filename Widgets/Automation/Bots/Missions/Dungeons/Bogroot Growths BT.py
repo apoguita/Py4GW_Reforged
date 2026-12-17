@@ -695,7 +695,6 @@ def _configure_runtime_upkeeps(enabled: bool | None = None) -> None:
     )
     botting_tree.EnsureSummoningStonePartyService(
         enabled=lambda: _use_summoning_stone and _consumables_allowed(),
-        excluded_summon_npc_names=("Tekks",),
         map_ids=(BOGROOT_LEVEL_1, BOGROOT_LEVEL_2),
         initial_grace_ms=2_000,
         attempt_interval_ms=5_000,
@@ -2001,7 +2000,6 @@ def _configure_botting_tree(tree: BottingTree) -> None:
     )
     tree.EnsureSummoningStonePartyService(
         enabled=lambda: _use_summoning_stone and _consumables_allowed(),
-        excluded_summon_npc_names=("Tekks",),
         map_ids=(BOGROOT_LEVEL_1, BOGROOT_LEVEL_2),
         initial_grace_ms=2_000,
         attempt_interval_ms=5_000,

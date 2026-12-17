@@ -25,6 +25,8 @@
 
 from __future__ import annotations
 
+from typing import TypedDict
+
 from collections.abc import Callable, Sequence
 import os
 import time
@@ -59,6 +61,35 @@ from Widgets.System.Messaging import (
     get_inventory_state, reset_inventory_state,
 )
 import PyImGui
+
+
+class _ChestCountRequest(TypedDict):
+    email: str
+    key: str
+    model_min: int
+    model_max: int
+    section: str
+    label: str
+
+
+class _ChestSnapshotState(TypedDict):
+    started: bool
+    local_email: str
+    account_keys: list[str]
+    pending: dict[str, _ChestCountRequest]
+    request_started_at: float
+    local_email_wait_started_at: float
+    mirror_count: int
+
+
+class _TorchScanRecord(TypedDict):
+    agent: int
+    item: int
+    model: int
+    owner: int
+    distance: float | None
+    drop_distance: float | None
+    reason: str
 
 
 PathPoint = Vec2f | tuple[float, float] | tuple[int, int]
@@ -2356,7 +2387,7 @@ def _shared_inventory_count(
 
 def _inventory_statistics_node(*, after_chest: bool) -> BehaviorTree:
     node_name = 'Record Drops After Final Chest' if after_chest else 'Snapshot Inventories At Dungeon Entry'
-    state: dict[str, object] = {
+    state: _ChestSnapshotState = {
         'started': False,
         'local_email': '',
         'account_keys': [],
@@ -2399,7 +2430,7 @@ def _inventory_statistics_node(*, after_chest: bool) -> BehaviorTree:
         )
 
         account_keys = [local_key]
-        pending: dict[str, dict[str, object]] = {}
+        pending: dict[str, _ChestCountRequest] = {}
         mirror_count = 0
 
         for account in _shared_accounts():
@@ -2530,7 +2561,7 @@ def _inventory_statistics_node(*, after_chest: bool) -> BehaviorTree:
                     _reset()
                     return BehaviorTree.NodeState.SUCCESS
 
-            pending: dict[str, dict[str, object]] = state['pending']
+            pending: dict[str, _ChestCountRequest] = state['pending']
 
             for pending_key in list(pending):
                 request = pending[pending_key]
@@ -3938,7 +3969,7 @@ class _ShardsCombatTrapAvoidNode(BehaviorTree.Node):
 
     def _resume_child(self) -> BehaviorTree.NodeState:
         self.child.blackboard = self.blackboard
-        return BehaviorTree.Node._normalize_state(self.child.tick())
+        return self.child.tick()
 
     def _tick_impl(self) -> BehaviorTree.NodeState:
         target_xy = self._current_target_xy()
@@ -4017,7 +4048,7 @@ class _ShardsCombatTrapAvoidNode(BehaviorTree.Node):
 
         # If the active trap is no longer in front of the current target route,
         # the local bypass has done its job.
-        if not _shards_trap_still_blocks(
+        if target_xy is None or not _shards_trap_still_blocks(
             (float(committed["x"]), float(committed["y"])),
             target_xy,
         ):
@@ -4133,7 +4164,7 @@ def _torch_aware_combat_node(
             drop_tree = None
 
         combat_tree.blackboard = node.blackboard
-        result = BehaviorTree.Node._normalize_state(combat_tree.tick())
+        result = combat_tree.tick()
 
         if result != BehaviorTree.NodeState.RUNNING:
             # Rebuild the internal combat child.  If the planner/wipe recovery
@@ -4309,7 +4340,7 @@ def _log_torch_ground_diagnostics() -> None:
         px, py = Agent.GetXY(player_id)
         drop_pos = _last_torch_drop_position
         items = list(AgentArray.GetItemArray() or [])
-        records: list[dict[str, object]] = []
+        records: list[_TorchScanRecord] = []
         torch_model_count = 0
         eligible_count = 0
 

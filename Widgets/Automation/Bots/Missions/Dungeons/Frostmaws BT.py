@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from typing import TypedDict
+
 from collections.abc import Callable, Sequence
 import os
 import time
@@ -43,6 +45,19 @@ from Widgets.System.Messaging import (
     get_inventory_state,
     reset_inventory_state,
 )
+
+class _FrozenSoilState(TypedDict):
+    last_log_key: str
+    last_call_target_id: int
+    last_call_target_send_ms: int
+    call_target_failure_key: str
+    attack_refs: dict[str, tuple[int, int]]
+    last_local_attack_ms: int
+    last_attack_dispatch_log_ms: int
+    tracked_spirit_id: int
+    spirit_gone: bool
+    was_blocking: bool
+
 
 TEXTURE = os.path.join(PySystem.Console.get_projects_path(), 'Assets', 'Textures', 'Module_Icons', 'Frostmaws2.png')
 MODULE_ICON = 'Assets\\Textures\\Module_Icons\\Frostmaws2.png'
@@ -2063,7 +2078,7 @@ def FrostmawFrozenSoilEmergencyService() -> BehaviorTree:
     This service only publishes a temporary recovery blocker and forces living
     player clients to attack the verified Frozen Soil spirit (model 2933).
     """
-    state: dict[str, object] = {
+    state: _FrozenSoilState = {
         "last_log_key": "",
         "last_call_target_id": 0,
         "last_call_target_send_ms": 0,
