@@ -1046,6 +1046,10 @@ def _build_run_preparation(definition: VanquishDefinition) -> BehaviorTree:
     children.extend(
         [
             _action('RecordRunStart', _mark_run_started),
+            # The destination outpost has its own party size, and the game refuses to
+            # travel with a larger group: disband here, travel alone and let the rebuild
+            # at the outpost form the party that size allows.
+            _build_disband_for_travel(),
             _build_transit_tree(definition),
             # The run only learns this outpost's party size by standing in it, so the
             # plan is applied here, after the travel, not when the planner is built.
@@ -1326,6 +1330,16 @@ def _build_party_from_plan_or_all(_node: BehaviorTree.Node) -> BehaviorTree:
 def _build_form_party() -> BehaviorTree:
     """Form the party for the outpost the run starts in, or for its plan."""
     return BT.Subtree(name='Form Party', subtree_fn=_build_party_from_plan_or_all)
+
+
+def _build_disband_for_travel() -> BehaviorTree:
+    """Leave the party before the travel step.
+
+    `CreateParty(multibox_invite=False)` is the owning wrapper's "leave the group" flow:
+    it drops players and heroes without summoning or inviting anyone. The party is formed
+    again at the outpost, where the size that applies is that outpost's.
+    """
+    return BT.CreateParty(multibox_invite=False, log=True)
 
 
 def _build_party_rebuild() -> BehaviorTree:
