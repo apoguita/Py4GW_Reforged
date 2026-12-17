@@ -1,8 +1,10 @@
 from __future__ import annotations
 from typing import Any
 from typing import cast
+from typing import NamedTuple
 
 import importlib
+import math
 import os
 import time
 from collections.abc import Callable
@@ -14,10 +16,13 @@ import PyImGui
 import PySystem
 
 from Py4GWCoreLib import GLOBAL_CACHE
+from Py4GWCoreLib.Agent import Agent
+from Py4GWCoreLib.AgentArray import AgentArray
 from Py4GWCoreLib.BottingTree import BottingTree
 from Py4GWCoreLib.Map import Map
 from Py4GWCoreLib.Player import Player
 from Py4GWCoreLib.enums import Range
+from Py4GWCoreLib.enums import SharedCommandType
 from Py4GWCoreLib.enums_src.Hero_enums import HeroType
 from Py4GWCoreLib.enums_src.Model_enums import ModelID
 from Py4GWCoreLib.py4gwcorelib_src.BehaviorTree import BehaviorTree
@@ -1938,7 +1943,7 @@ def _request_rebuild() -> None:
     pending_rebuild = True
 
 
-def _request_bot_stop(_node: BehaviorTree.Node) -> BehaviorTree.NodeState:
+def _request_bot_stop() -> BehaviorTree.NodeState:
     """Ask the widget loop to stop the bot and keep the step alive until it does.
 
     Returning RUNNING instead of failing is deliberate: a failure would make the
