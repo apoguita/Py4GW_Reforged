@@ -302,8 +302,8 @@ loop_runs = False
 auto_loot = True
 # Staging flow: take the Zaishen vanquish at Embark Beach before running the map.
 take_zquest = True
-forward_clear_radius = 3000
-reverse_clear_radius_1 = 10000
+forward_clear_radius = 2500
+reverse_clear_radius_1 = 5000
 reverse_clear_radius_2 = 10000
 
 # Consumable upkeep state (persisted per account, same keys as the other BTs).
