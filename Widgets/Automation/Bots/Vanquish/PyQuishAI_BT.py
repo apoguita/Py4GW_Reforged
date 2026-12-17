@@ -1426,10 +1426,12 @@ def _build_run_preparation(definition: VanquishDefinition) -> BehaviorTree:
     children.extend(
         [
             _action('RecordRunStart', _mark_run_started),
-            _build_transit_tree(definition),
-            # The run only learns this outpost's party size by standing in it, so the
-            # plan is applied here, after the travel, not when the planner is built.
+            # Rebuild here, in the outpost: the transit that follows walks out to the
+            # explorable, and no account can be summoned into an explorable. The plan is
+            # resolved when the node runs, because the outpost's size is only known by
+            # standing in it.
             _build_party_rebuild(),
+            _build_transit_tree(definition),
         ]
     )
 
