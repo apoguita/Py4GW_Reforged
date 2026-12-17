@@ -2023,18 +2023,36 @@ def _reward_steps() -> list[tuple[str, Callable[[], BehaviorTree]]]:
 def _party_steps() -> list[tuple[str, Callable[[], BehaviorTree]]]:
     """The party and staging steps, which only exist for the staging flow.
 
-    `Form Party` gathers the group at Embark Beach so the signpost dialog reaches every
-    account, and `Leave Party` drops it again before the travel. Without staging there is
-    nothing to gather for and nothing to drop first: the preparation travels alone and its
-    rebuild leaves whatever the leader carried in, so the run starts at `Prepare`.
+    Without staging there is nothing to gather for and nothing to drop first: the
+    preparation travels alone and its rebuild leaves whatever the leader carried in, so the
+    run starts at `Prepare`.
+
+    With automatic handling the group gathers at the Great Temple of Balthazar instead: the
+    leader drops whatever party it carried, travels alone to the temple and the summon forms
+    the party there, where eight accounts fit and the reward NPC lives.
     """
     if not take_zquest:
         return []
-    return [
-        ('Form Party', _build_form_party),
-        *_staging_steps(),
-        ('Leave Party', _build_disband_for_travel),
-    ]
+    steps: list[tuple[str, Callable[[], BehaviorTree]]] = []
+    if automatic_zquest:
+        # Distinct names on purpose: the planner restarts a failed step by name, so two
+        # steps called "Leave Party" would be indistinguishable.
+        steps.append(('Leave Party (start)', _build_disband_for_travel))
+        steps.append(('Travel to GToB', _build_travel_to_great_temple))
+    steps.extend(
+        [
+            ('Form Party', _build_form_party),
+            *_staging_steps(),
+            ('Leave Party', _build_disband_for_travel),
+        ]
+    )
+    return steps
+
+
+def _build_travel_to_great_temple() -> BehaviorTree:
+    """Travel to the Great Temple of Balthazar, where the automatic run gathers."""
+
+    return _build_travel_to_map(GREAT_TEMPLE_MAP_ID, 'GreatTempleOfBalthazar')
 
 
 def get_execution_steps(
