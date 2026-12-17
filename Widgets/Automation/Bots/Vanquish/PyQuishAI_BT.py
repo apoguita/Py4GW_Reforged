@@ -1470,8 +1470,15 @@ def _plan_account_choices() -> list[str]:
 
 
 def _draw_party_plans() -> None:
-    PyImGui.separator()
-    PyImGui.text('Party plans')
+    """The `Party` tab: one invite list per outpost party size."""
+    tree = botting_tree
+    locked = bool(tree is not None and tree.IsStarted())
+    if locked:
+        PyImGui.text_colored(
+            'Stop the bot before changing the party plans.',
+            (255, 190, 80, 255),
+        )
+    PyImGui.begin_disabled(locked)
     PyImGui.text_disabled(
         'Empty plan: the step invites every account, as before. The plan of the outpost '
         'the party stands in is the one that applies.'
@@ -1523,6 +1530,7 @@ def _draw_party_plans() -> None:
                 entries.append(entry)
                 _save_settings()
                 _request_rebuild()
+    PyImGui.end_disabled()
 
 
 def _draw_config() -> None:
@@ -1580,8 +1588,6 @@ def _draw_config() -> None:
         reverse_clear_radius_1 = new_reverse_1
         reverse_clear_radius_2 = new_reverse_2
         _request_rebuild()
-
-    _draw_party_plans()
     PyImGui.end_disabled()
 
 def _apply_consumable_upkeep_change() -> None:
@@ -1819,6 +1825,7 @@ def main() -> None:
         additional_ui=_draw_run_status,
         extra_tabs=[
             ('Config', _draw_config),
+            ('Party', _draw_party_plans),
             ('Consumables', _draw_consumables),
         ],
     )
