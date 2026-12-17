@@ -1346,7 +1346,7 @@ def _request_rebuild() -> None:
     pending_rebuild = True
 
 
-def _request_bot_stop(_node: BehaviorTree.Node) -> BehaviorTree.NodeState:
+def _request_bot_stop() -> BehaviorTree.NodeState:
     """Ask the widget loop to stop the bot and keep the step alive until it does.
 
     Returning RUNNING instead of failing is deliberate: a failure would make the
