@@ -16,6 +16,7 @@ from .smart_unstuck import (
     force_front_detour,
     reset_smart_unstuck,
     update_smart_unstuck,
+    try_start_proactive_detour,
 )
 
 
@@ -184,6 +185,9 @@ def execute_follower_follow(
     options = cached_data.account_options
     if not options or not options.Following:
         state.recovery_active = False
+        if state.stuck.proactive_detour:
+            reset_smart_unstuck(state.stuck)
+            state.last_follow_move_point = None
         return BehaviorTree.NodeState.FAILURE
 
     # During an active stuck-avoidance detour, BT.Move needs to tick at the
@@ -204,12 +208,18 @@ def execute_follower_follow(
     player_agent_id = int(Player.GetAgentID())
     if player_agent_id == GLOBAL_CACHE.Party.GetPartyLeaderID():
         state.recovery_active = False
+        if state.stuck.proactive_detour:
+            reset_smart_unstuck(state.stuck)
+            state.last_follow_move_point = None
         cached_data.follow_throttle_timer.Reset()
         return BehaviorTree.NodeState.FAILURE
 
     recovery_active = is_follow_recovery_active(cached_data, state)
 
     if Agent.IsCasting(player_agent_id):
+        if state.stuck.proactive_detour:
+            reset_smart_unstuck(state.stuck)
+            state.last_follow_move_point = None
         return BehaviorTree.NodeState.FAILURE
 
     map_sig = (
@@ -275,6 +285,18 @@ def execute_follower_follow(
             return BehaviorTree.NodeState.FAILURE
 
     combat_active = bool(cached_data.IsHeadlessCombatPauseActive())
+    proactive_allowed = (
+        follow_z == 0
+        and not own_flag_active
+        and not all_flag_active
+        and not recovery_active
+        and not combat_active
+        and not bool(cached_data.data.local_in_aggro)
+        and Map.IsExplorable()
+    )
+    if state.stuck.proactive_detour and not proactive_allowed:
+        reset_smart_unstuck(state.stuck)
+        state.last_follow_move_point = None
     is_melee = cached_data.data.weapon_type in {
         Weapon.Axe.value,
         Weapon.Hammer.value,
@@ -407,6 +429,22 @@ def execute_follower_follow(
             ActionQueueManager().AddAction("ACTION", UIManager.Keypress, ControlAction.ControlAction_TargetPartyMember1.value, 0)
             ActionQueueManager().AddAction("ACTION", UIManager.Keypress, ControlAction.ControlAction_Follow.value, 0)
             state.last_recovery_follow_command_ms = now_ms
+        cached_data.follow_throttle_timer.Reset()
+        return follow_active_state
+
+    # Reactive SmartUnstuck and recovery have already had priority above.
+    if (
+        proactive_allowed
+        and SMART_UNSTUCK_CFG.proactive_avoidance
+        and ActionQueueManager().IsEmpty("ACTION")
+        and try_start_proactive_detour(
+            state.stuck,
+            SMART_UNSTUCK_CFG,
+            current_xy=Player.GetXY(),
+            follow_xy=(follow_x, follow_y),
+        )
+    ):
+        state.last_follow_move_point = None
         cached_data.follow_throttle_timer.Reset()
         return follow_active_state
 

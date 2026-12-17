@@ -31,6 +31,9 @@ from Py4GWCoreLib.Pathing import AutoPathing
 from Py4GWCoreLib.native_src.internals.types import Vec2f
 from Py4GWCoreLib.py4gwcorelib_src.BehaviorTree import BehaviorTree
 from Py4GWCoreLib.routines_src.BehaviourTrees import BT
+from Py4GWCoreLib.routines_src.behaviourtrees_src.local_avoidance import (
+    CircularObstacle, choose_avoidance_target, find_first_blocker,
+)
 
 
 # Outer-ring radius for waypoint overlay; not a behavior knob.
@@ -61,6 +64,7 @@ class SmartUnstuckConfig:
     navmesh_snap_tolerance: float = 80.0         # accept snap from find_nearest_reachable within this
     arc_walkability_required_fraction: float = 0.5  # front-of-follower mode side acceptance
     preferred_side_when_both_walkable: int = 1   # +1 right, -1 left
+    proactive_avoidance: bool = False  # opt-in via FollowRuntime.ini
 
 
 @dataclass(slots=True)
@@ -93,6 +97,8 @@ class SmartUnstuckState:
     last_tick_ms: int = 0
     last_tick_xy: tuple[float, float] | None = None
     waypoint_enter_ms: int = 0
+    proactive_detour: bool = False
+    last_proactive_probe_ms: int | None = None
 
 
 SMART_UNSTUCK_CFG = SmartUnstuckConfig()
@@ -164,6 +170,13 @@ def reload_smart_unstuck_config_from_ini(force_reload: bool = False) -> None:
         return
     try:
         cfg.reload()
+    except Exception:
+        pass
+
+    try:
+        SMART_UNSTUCK_CFG.proactive_avoidance = bool(
+            cfg.get_bool(_INI_SECTION, "proactive_avoidance", False)
+        )
     except Exception:
         pass
 
@@ -905,6 +918,7 @@ def _publish_debug_snapshot(state: SmartUnstuckState, cfg: SmartUnstuckConfig) -
 
 def reset_smart_unstuck(state: SmartUnstuckState) -> None:
     state.mode = "idle"
+    state.proactive_detour = False
     state.prev_sample_xy = None
     state.prev_sample_dist = None
     state.no_progress_samples = 0
@@ -1320,6 +1334,83 @@ def force_front_detour(
     _log_tick_detail(state, current_xy, dist_to_follow, state.last_tick_ms, first_result)
 
 
+def try_start_proactive_detour(
+    state: SmartUnstuckState,
+    cfg: SmartUnstuckConfig,
+    *,
+    current_xy: tuple[float, float],
+    follow_xy: tuple[float, float],
+) -> bool:
+    """Install a short, navmesh-checked detour on the existing BT mover."""
+    if not cfg.proactive_avoidance or state.mode != "idle":
+        return False
+    distance = math.dist(current_xy, follow_xy)
+    if distance < max(400.0, cfg.min_distance_activate_unstuck):
+        return False
+    now = _now_ms()
+    previous_probe = state.last_proactive_probe_ms
+    if previous_probe is not None and 0 <= now - previous_probe < 1000:
+        return False
+    state.last_proactive_probe_ms = now
+
+    lookahead = 750.0
+    enemies = _get_enemies_in_range(current_xy, lookahead + cfg.touch_radius)
+    obstacles = [
+        CircularObstacle(index + 1, position, float(cfg.touch_radius))
+        for index, position in enumerate(enemies)
+    ]
+    blocker = find_first_blocker(current_xy, follow_xy, obstacles, lookahead=lookahead)
+    if blocker is None:
+        return False
+
+    # Never choose a predictive detour without a usable navmesh.
+    navmesh = _get_navmesh()
+    if navmesh is None:
+        return False
+
+    def walkable(start: tuple[float, float], end: tuple[float, float]) -> bool:
+        try:
+            return bool(
+                navmesh.contains(end[0], end[1], margin=20.0)
+                and navmesh.has_line_of_sight(start, end, margin=20.0, step_dist=50.0)
+            )
+        except Exception:
+            return False
+
+    decision = choose_avoidance_target(
+        current_xy, follow_xy, obstacles,
+        lookahead=lookahead,
+        steering_distance=390.0,
+        preferred_side=cfg.preferred_side_when_both_walkable,
+        is_walkable=walkable,
+    )
+    if decision is None:
+        return False
+    if math.dist(current_xy, decision.target) <= max(1.0, cfg.waypoint_smoothing):
+        return False
+
+    waypoints = (decision.target,)
+    tree = _build_detour_tree(waypoints, cfg)
+    if tree is None:
+        return False
+
+    # Use SmartUnstuck's existing lifetime, timeout, arrival and BT tick logic.
+    # The caller yields ownership to this tree; no callback or raw Move is added.
+    reset_smart_unstuck(state)
+    state.mode = "detouring"
+    state.proactive_detour = True
+    state.waypoints = waypoints
+    state.circle_center = blocker.position
+    state.detour_tree = tree
+    state.detour_started_ms = now
+    state.waypoint_started_ms = now
+    state.waypoint_enter_ms = now
+    state.detour_start_dist = distance
+    _log("stuck.detour start mode=proactive")
+    _publish_debug_snapshot(state, cfg)
+    return True
+
+
 def update_smart_unstuck(
     state: SmartUnstuckState,
     cfg: SmartUnstuckConfig,
@@ -1337,6 +1428,9 @@ def update_smart_unstuck(
     """
     _log_first_call_once()
     reload_smart_unstuck_config_from_ini()
+    if state.proactive_detour and not cfg.proactive_avoidance:
+        reset_smart_unstuck(state)
+        return None
     dist_to_follow = Utils.Distance(current_xy, follow_xy)
 
     if assigned_changed:
