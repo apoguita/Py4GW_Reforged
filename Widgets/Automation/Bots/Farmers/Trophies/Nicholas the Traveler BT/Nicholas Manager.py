@@ -1166,5 +1166,48 @@ def main() -> None:
     )
 
 
+def bridge_config_get() -> dict[str, object]:
+    """The manager's configuration and what the run has counted so far.
+
+    Read-only on purpose: the bridge reports, the window decides. The combined count is
+    what the party holds of the selected trophy, over the target that farm needs for the
+    configured number of accounts, so a caller can tell progress from a bare number.
+    """
+    farm: FarmDefinition | None
+    try:
+        farm = selected_farm()
+    except Exception:
+        farm = None
+
+    combined = int(_last_total_count)
+    target = int(_target_for_farm(farm)) if farm is not None else 0
+
+    return {
+        'follow_weekly_farm': _follow_weekly_farm(),
+        'selected_farm': str(farm.key) if farm is not None else '',
+        'selected_farm_name': str(farm.name) if farm is not None else '',
+        'selected_farm_week': str(_settings.get('Config', 'SelectedFarmWeek', '') or ''),
+        'gift_accounts': _get_gift_account_count(),
+        'travel_to_guild_hall_after_run': _travel_to_guild_hall(),
+        'exchange_available': bool(getattr(farm, 'exchange_available', False)) if farm is not None else False,
+        'target_count': target,
+        'combined_count': combined,
+        'remaining_count': max(0, target - combined) if target else 0,
+        'account_counts': dict(_last_account_counts),
+        'account_labels': dict(_last_account_labels),
+        'farming': bool(botting_tree is not None and botting_tree.IsStarted()),
+        'exchanging': bool(exchange_tree is not None and exchange_tree.IsStarted()),
+        'farms': [
+            {
+                'key': str(candidate.key),
+                'name': str(candidate.name),
+                'items_for_5_gifts': int(candidate.items_for_5_gifts),
+                'exchange_available': bool(getattr(candidate, 'exchange_available', False)),
+            }
+            for candidate in FARMS
+        ],
+    }
+
+
 if __name__ == "__main__":
     main()
