@@ -1835,20 +1835,26 @@ def _reward_steps() -> list[tuple[str, Callable[[], BehaviorTree]]]:
     ]
 
 
-def get_execution_steps(definition: VanquishDefinition) -> list[tuple[str, Callable[[], BehaviorTree]]]:
-    steps: list[tuple[str, Callable[[], BehaviorTree]]] = [
-        # Party first: staging and preparation both assume the group is formed.
+def _party_steps() -> list[tuple[str, Callable[[], BehaviorTree]]]:
+    """The party and staging steps, which only exist for the staging flow.
+
+    `Form Party` gathers the group at Embark Beach so the signpost dialog reaches every
+    account, and `Leave Party` drops it again before the travel. Without staging there is
+    nothing to gather for: the preparation travels alone and rebuilds the party at the
+    outpost, so the run starts directly at `Prepare` with a single leave for a party
+    carried over from a previous run.
+    """
+    if not take_zquest:
+        return [('Leave Party', _build_disband_for_travel)]
+    return [
         ('Form Party', _build_form_party),
+        *_staging_steps(),
+        ('Leave Party', _build_disband_for_travel),
     ]
-    # Staging is its own named step so Navigation shows it and it can be restarted on
-    # its own.
-    steps.extend(_staging_steps())
-    steps.append(
-        (
-            'Leave Party',
-            _build_disband_for_travel,
-        )
-    )
+
+
+def get_execution_steps(definition: VanquishDefinition) -> list[tuple[str, Callable[[], BehaviorTree]]]:
+    steps: list[tuple[str, Callable[[], BehaviorTree]]] = _party_steps()
     steps.append(
         (
             f'Prepare {definition.map_name}',
@@ -1936,13 +1942,7 @@ def get_queue_execution_steps(
     definitions: Sequence[VanquishDefinition],
 ) -> list[tuple[str, Callable[[], BehaviorTree]]]:
     """One plan for the whole queue: party, staging, one vanquish per entry, reward."""
-    steps: list[tuple[str, Callable[[], BehaviorTree]]] = [
-        # Forming the party once is enough: a queue entry only resigns to an outpost,
-        # it never disbands.
-        ('Form Party', _build_form_party),
-    ]
-    # The quest is taken once and claimed once, whatever the queue walks in between.
-    steps.extend(_staging_steps())
+    steps: list[tuple[str, Callable[[], BehaviorTree]]] = _party_steps()
     last_index = len(definitions) - 1
     for index, definition in enumerate(definitions):
         steps.extend(
