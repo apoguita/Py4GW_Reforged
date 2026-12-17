@@ -63,7 +63,6 @@ INVENTORY_BAG_IDS = frozenset((1, 2, 3, 4))
 ID_KIT_MODEL_IDS = (int(ModelID.Superior_Identification_Kit.value),)
 SALVAGE_KIT_MODEL_IDS = (int(ModelID.Superior_Salvage_Kit.value),)
 MERCHANT_RULES_WIDGET_NAME = "MerchantRules"
-INVENTORY_PLUS_WIDGET_NAME = "InventoryPlus"
 
 # Preferred non-Europe districts for multibox start travel, in fallback order.
 # China/Japan intentionally use English (0), matching Map.TravelToDistrict().
@@ -1492,10 +1491,8 @@ def InventoryCheckAndMaintenance() -> BehaviorTree:
             BT.Sequence(
                 name=f"Inventory Maintenance Attempt {attempt}",
                 children=[
-                    _send_widget_state(INVENTORY_PLUS_WIDGET_NAME, False, f"{key}_inventoryplus_off"),
                     _send_widget_state(MERCHANT_RULES_WIDGET_NAME, True, f"{key}_merchant_on"),
                     _run_merchant_rules(key),
-                    _send_widget_state(INVENTORY_PLUS_WIDGET_NAME, True, f"{key}_inventoryplus_on"),
                     BT.Wait(INVENTORY_SNAPSHOT_SETTLE_MS),
                     _query_all_inventory_states_node(f"Refresh Inventory Attempt {attempt}"),
                     _inventory_is_healthy_node(f"Inventory Healthy After Attempt {attempt}"),

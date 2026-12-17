@@ -111,7 +111,6 @@ SUMMON_RESTOCK_ITEMS = tuple((int(model_id), 10) for model_id in SUMMON_MODEL_ID
 ID_KIT_MODEL_IDS = (int(ModelID.Superior_Identification_Kit.value),)
 SALVAGE_KIT_MODEL_IDS = (int(ModelID.Superior_Salvage_Kit.value),)
 MERCHANT_RULES_WIDGET_NAME = "MerchantRules"
-INVENTORY_PLUS_WIDGET_NAME = "InventoryPlus"
 
 INVENTORY_MAINTENANCE_RETRY_COUNT = 2
 INVENTORY_SNAPSHOT_SETTLE_MS = 2_000
@@ -1421,21 +1420,11 @@ def InventoryCheckAndMaintenance() -> BehaviorTree:
             name=f"Inventory Maintenance Attempt {attempt} - Run",
             children=[
                 _send_widget_state(
-                    INVENTORY_PLUS_WIDGET_NAME,
-                    False,
-                    f"{key}_inventoryplus_off",
-                ),
-                _send_widget_state(
                     MERCHANT_RULES_WIDGET_NAME,
                     True,
                     f"{key}_merchant_on",
                 ),
                 _run_merchant_rules(key),
-                _send_widget_state(
-                    INVENTORY_PLUS_WIDGET_NAME,
-                    True,
-                    f"{key}_inventoryplus_on",
-                ),
                 BT.Wait(INVENTORY_SNAPSHOT_SETTLE_MS),
                 _query_all_inventory_states_node(
                     f"Refresh Inventory Attempt {attempt}"
@@ -1454,11 +1443,6 @@ def InventoryCheckAndMaintenance() -> BehaviorTree:
         cleanup_failure = BT.Sequence(
             name=f"Inventory Maintenance Attempt {attempt} - Cleanup Failure",
             children=[
-                _send_widget_state(
-                    INVENTORY_PLUS_WIDGET_NAME,
-                    True,
-                    f"{key}_inventoryplus_restore",
-                ),
                 _send_widget_state(
                     MERCHANT_RULES_WIDGET_NAME,
                     False,
@@ -1533,11 +1517,6 @@ def InventoryCheckAndMaintenance() -> BehaviorTree:
     enabled_cleanup_failure = BT.Sequence(
         name="Inventory Check Failure Cleanup",
         children=[
-            _send_widget_state(
-                INVENTORY_PLUS_WIDGET_NAME,
-                True,
-                "inventory_check_inventoryplus_restore",
-            ),
             _send_widget_state(
                 MERCHANT_RULES_WIDGET_NAME,
                 False,
