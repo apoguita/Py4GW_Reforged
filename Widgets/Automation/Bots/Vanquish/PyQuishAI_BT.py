@@ -2590,7 +2590,7 @@ def _draw_config() -> None:
         _request_rebuild()
 
     PyImGui.separator()
-    new_loop_runs = PyImGui.checkbox('Repeat completed vanquish', loop_runs)
+    new_loop_runs = PyImGui.checkbox('Loop vanquish', loop_runs)
     if new_loop_runs != loop_runs:
         loop_runs = new_loop_runs
         _request_rebuild()
