@@ -2588,6 +2588,35 @@ def _draw_config() -> None:
     if new_map_index != map_index:
         map_index = new_map_index
         _request_rebuild()
+    PyImGui.separator()
+    PyImGui.text('Vanquish queue')
+    if not vanquish_queue:
+        PyImGui.text_disabled('Empty: the run uses the map above.')
+    remove_index = -1
+    for index, (entry_region, entry_map) in enumerate(vanquish_queue):
+        PyImGui.text(f'{index + 1}. {entry_region}/{entry_map}')
+        PyImGui.same_line(0, 8)
+        if PyImGui.button(f'Remove##queue{index}'):
+            remove_index = index
+    if remove_index >= 0:
+        del vanquish_queue[remove_index]
+        _save_settings()
+        _request_rebuild()
+    if PyImGui.button('Add the selected map'):
+        entry = (_selected_region(), _selected_map())
+        if entry not in vanquish_queue:
+            vanquish_queue.append(entry)
+            _save_settings()
+            _request_rebuild()
+    PyImGui.same_line(0, 8)
+    if PyImGui.button('Clear the queue'):
+        if vanquish_queue:
+            vanquish_queue.clear()
+            _save_settings()
+            _request_rebuild()
+    PyImGui.text_disabled(
+        f'{len(vanquish_queue)} queued. While the queue has entries it owns the plan.'
+    )
 
     PyImGui.separator()
     new_loop_runs = PyImGui.checkbox('Loop vanquish', loop_runs)
@@ -2622,35 +2651,6 @@ def _draw_config() -> None:
         reverse_clear_radius_2 = new_reverse_2
         _request_rebuild()
 
-    PyImGui.separator()
-    PyImGui.text('Vanquish queue')
-    if not vanquish_queue:
-        PyImGui.text_disabled('Empty: the run uses the map above.')
-    remove_index = -1
-    for index, (entry_region, entry_map) in enumerate(vanquish_queue):
-        PyImGui.text(f'{index + 1}. {entry_region}/{entry_map}')
-        PyImGui.same_line(0, 8)
-        if PyImGui.button(f'Remove##queue{index}'):
-            remove_index = index
-    if remove_index >= 0:
-        del vanquish_queue[remove_index]
-        _save_settings()
-        _request_rebuild()
-    if PyImGui.button('Add the selected map'):
-        entry = (_selected_region(), _selected_map())
-        if entry not in vanquish_queue:
-            vanquish_queue.append(entry)
-            _save_settings()
-            _request_rebuild()
-    PyImGui.same_line(0, 8)
-    if PyImGui.button('Clear the queue'):
-        if vanquish_queue:
-            vanquish_queue.clear()
-            _save_settings()
-            _request_rebuild()
-    PyImGui.text_disabled(
-        f'{len(vanquish_queue)} queued. While the queue has entries it owns the plan.'
-    )
     PyImGui.end_disabled()
 
 def _apply_consumable_upkeep_change() -> None:
