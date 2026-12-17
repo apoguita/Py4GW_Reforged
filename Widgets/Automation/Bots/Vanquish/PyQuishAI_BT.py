@@ -727,15 +727,23 @@ def _remote_restock_node() -> BehaviorTree:
         return BT.Sequence(
             name='Restock Other Accounts',
             children=[
-                RoutinesBT.Shared.SendAndWait(
-                    command=command,
-                    params=(float(quantity), 0.0, 0.0, 0.0),
-                    recipients=recipients,
-                    refs_blackboard_key=f'__remote_restock_refs_{int(command)}',
-                    timeout_ms=REMOTE_RESTOCK_TIMEOUT_MS,
-                    poll_interval_ms=100,
-                    log=True,
-                    aftercast_ms=100,
+                BT.Selector(
+                    name=f'RestockCommand{int(command)}',
+                    children=[
+                        RoutinesBT.Shared.SendAndWait(
+                            command=command,
+                            params=(float(quantity), 0.0, 0.0, 0.0),
+                            recipients=recipients,
+                            refs_blackboard_key=f'__remote_restock_refs_{int(command)}',
+                            timeout_ms=REMOTE_RESTOCK_TIMEOUT_MS,
+                            poll_interval_ms=100,
+                            log=True,
+                            aftercast_ms=100,
+                        ),
+                        # Housekeeping: a receiver that never answers is a diagnostic,
+                        # not a reason to abort the vanquish.
+                        BT.Succeeder(f'RestockCommand{int(command)}Skipped'),
+                    ],
                 )
                 for command, quantity in commands
             ],
@@ -766,15 +774,21 @@ def _keep_gold_node() -> BehaviorTree:
         recipients = _remote_account_emails()
         if recipients:
             children.append(
-                RoutinesBT.Shared.SendAndWait(
-                    command=SharedCommandType.WithdrawGold,
-                    params=(float(KEEP_GOLD_AMOUNT), 1.0, 0.0, 0.0),
-                    recipients=recipients,
-                    refs_blackboard_key='__keep_gold_refs',
-                    timeout_ms=REMOTE_KEEP_GOLD_TIMEOUT_MS,
-                    poll_interval_ms=100,
-                    log=True,
-                    aftercast_ms=100,
+                BT.Selector(
+                    name='WithdrawGoldOnAccounts',
+                    children=[
+                        RoutinesBT.Shared.SendAndWait(
+                            command=SharedCommandType.WithdrawGold,
+                            params=(float(KEEP_GOLD_AMOUNT), 1.0, 0.0, 0.0),
+                            recipients=recipients,
+                            refs_blackboard_key='__keep_gold_refs',
+                            timeout_ms=REMOTE_KEEP_GOLD_TIMEOUT_MS,
+                            poll_interval_ms=100,
+                            log=True,
+                            aftercast_ms=100,
+                        ),
+                        BT.Succeeder('WithdrawGoldSkipped'),
+                    ],
                 )
             )
 
