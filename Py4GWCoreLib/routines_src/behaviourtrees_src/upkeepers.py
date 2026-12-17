@@ -1197,6 +1197,135 @@ class BTUpkeepers:
         )
 
     @staticmethod
+    def ConsetService(*, check_interval_ms: int = 1500, debug: bool = False) -> BehaviorTree:
+        """Maintain a party conset, preferring Heroes' Trifecta when possible.
+
+        Only the party leader dispatches party-wide items, one client at a time.
+        The three standard effect IDs are also used by Heroes' Trifecta.
+        """
+        from ...Party import Party
+        from ...Py4GWcorelib import Utils
+
+        specs = (
+            (int(ModelID.Essence_Of_Celerity.value), "Essence_of_Celerity_item_effect"),
+            (int(ModelID.Grail_Of_Might.value), "Grail_of_Might_item_effect"),
+            (int(ModelID.Armor_Of_Salvation.value), "Armor_of_Salvation_item_effect"),
+        )
+        trifecta = int(ModelID.Heroes_Trifecta.value)
+        state_key = "upkeep_service:preferred_trifecta"
+        interval = max(1500, int(check_interval_ms))
+
+        def _tick(node: BehaviorTree.Node) -> BehaviorTree.NodeState:
+            running = BehaviorTree.NodeState.RUNNING
+            if not BTUpkeepers._can_run_local_consumable_service() or not Map.IsExplorable():
+                return running
+            if not Party.IsPartyLoaded() or not Party.IsPartyLeader():
+                return running
+            sender = str(Player.GetAccountEmail() or "")
+            player_id = int(Player.GetAgentID() or 0)
+            if not sender or player_id <= 0:
+                return running
+
+            # Fail closed if effect IDs cannot be resolved: never use blindly.
+            effects = [(model, int(GLOBAL_CACHE.Skill.GetID(name) or 0)) for model, name in specs]
+            if any(effect <= 0 for _, effect in effects):
+                return running
+            active = {effect for _, effect in effects if GLOBAL_CACHE.Effects.HasEffect(player_id, effect)}
+            now = int(Utils.GetBaseTimestamp())
+            state = node.blackboard.setdefault(state_key, {})
+            if now < int(state.get("settle_until", 0)):
+                return running
+
+            party_ids = {int(Party.Players.GetAgentIDByLoginNumber(p.login_number) or 0)
+                         for p in Party.GetPlayers()}
+            party_ids.add(player_id)
+            party_id = int(Party.GetPartyID() or 0)
+            map_id = int(Map.GetMapID() or 0)
+            recipients: list[str] = [sender]
+            for account in GLOBAL_CACHE.ShMem.GetAllAccountData() or []:
+                email = str(getattr(account, "AccountEmail", "") or "")
+                data = getattr(account, "AgentData", None)
+                agent_id = int(getattr(data, "AgentID", 0) or 0)
+                account_map = getattr(data, "Map", None)
+                account_party = int(getattr(getattr(account, "AgentPartyData", None), "PartyID", 0) or 0)
+                if (not email or email in recipients or agent_id <= 0 or agent_id not in party_ids
+                        or not getattr(account, "IsAccount", False)
+                        or int(getattr(account_map, "MapID", 0) or 0) != map_id
+                        or (party_id > 0 and account_party > 0 and account_party != party_id)
+                        or Agent.IsDead(agent_id)):
+                    continue
+                recipients.append(email)
+
+            # Wait for the previous command to leave its inbox before attempting
+            # anything else. This is dispatch acknowledgement, not effect confirmation.
+            pending = state.get("pending")
+            if pending is not None:
+                receiver, index, model = pending
+                message = GLOBAL_CACHE.ShMem.GetInbox(int(index))
+                if (getattr(message, "Active", False)
+                        and str(getattr(message, "SenderEmail", "")) == sender
+                        and str(getattr(message, "ReceiverEmail", "")) == receiver
+                        and int(getattr(message, "Command", -1)) == int(SharedCommandType.PCon)
+                        and int(message.Params[0]) == model):
+                    return running
+                state.pop("pending", None)
+                state["settle_until"] = now + interval
+                return running
+
+            # A complete conset requires no action, regardless of its source.
+            if len(active) == len(effects):
+                state.clear()
+                return running
+            signature = (map_id, party_id, tuple(sorted(recipients)), tuple(sorted(active)))
+            if state.get("signature") != signature:
+                state["signature"] = signature
+                state["attempted"] = set()
+                state["retry_at"] = 0
+            if now < int(state.get("retry_at", 0)):
+                return running
+            attempted = state.setdefault("attempted", set())
+
+            # Do not waste a Trifecta if a classic effect is still active.
+            # Probe all clients serially first; remote PCon handling skips missing items.
+            options = []
+            if not active:
+                options.append((trifecta, effects[0][1]))
+            options.extend((model, effect) for model, effect in effects if effect not in active)
+            for model, effect in options:
+                for receiver in recipients:
+                    key = (model, receiver)
+                    if key in attempted:
+                        continue
+                    if receiver == sender:
+                        item_id = BTUpkeepers._find_inventory_item_by_model_id(model)
+                        attempted.add(key)
+                        if item_id <= 0:
+                            continue
+                        GLOBAL_CACHE.Inventory.UseItem(item_id)
+                        state["settle_until"] = now + interval
+                    else:
+                        index = GLOBAL_CACHE.ShMem.SendMessage(
+                            sender, receiver, SharedCommandType.PCon, (model, effect, 0, 0)
+                        )
+                        if int(index) < 0:
+                            # Full/unavailable inbox is not proof of missing inventory.
+                            state["settle_until"] = now + interval
+                            return running
+                        attempted.add(key)
+                        state["pending"] = (receiver, int(index), model)
+                    BTUpkeepers._log_debug(
+                        "ConsetService", f"Attempt model={model}; local={receiver == sender}", enabled=debug
+                    )
+                    return running
+
+            # No effects observed and every candidate was tried. Retry later.
+            state["attempted"] = set()
+            state["retry_at"] = now + 10000
+            return running
+
+        return BehaviorTree(BehaviorTree.ConditionNode(name="ConsetService", condition_fn=_tick))
+
+    @staticmethod
     def ConsumableService(
         modelID_or_encStr: int,
         effect_name: str = "",
