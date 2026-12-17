@@ -53,7 +53,15 @@ class Movement:
         stop_on_party_wipe: bool = True,
         map_transition_exit_success: bool = False,
         autopath: bool = True,
+        *,
+        stop_at_tolerance: bool = False,
     ):
+        """Follow waypoints; optionally stop at the final waypoint tolerance.
+
+        Use stop_at_tolerance for interaction destinations whose exact
+        coordinates need not be reached. Existing route callers keep moving
+        through waypoints as before.
+        """
         import random
         from ..Checks import Checks
         from ...Pathing import AutoPathing
@@ -156,6 +164,17 @@ class Movement:
                     ConsoleLog("FollowPath", "Party wiped detected, stopping all movement.", Console.MessageType.Warning, log=True)
                     ActionQueueManager().ResetAllQueues()
                     return False
+
+            if stop_at_tolerance and idx == len(path_points) - 1:
+                current_pos = Player.GetXY()
+                if custom_exit_condition():
+                    return False
+                if Utils.Distance(current_pos, (target_x, target_y)) <= tolerance:
+                    Player.Move(*current_pos)
+                    if progress_callback:
+                        progress_callback(1.0)
+                    ConsoleLog("FollowPath", "Final target already within tolerance.", Console.MessageType.Success, log=log)
+                    return True
 
             Player.Move(target_x, target_y)
             ConsoleLog("FollowPath", f"Issued move command to ({target_x}, {target_y}).", Console.MessageType.Debug, log=detailed_log)
@@ -260,6 +279,14 @@ class Movement:
                 current_x, current_y = Player.GetXY()
                 current_distance = Utils.Distance((current_x, current_y), (target_x, target_y))
 
+                # Arrival must win over the no-progress retry. Otherwise a
+                # fresh offset move can be queued even after reaching tolerance.
+                if current_distance <= tolerance:
+                    if stop_at_tolerance and idx == len(path_points) - 1:
+                        Player.Move(current_x, current_y)
+                    ConsoleLog("FollowPath", f"Reached target point {idx+1}/{total_points}.", Console.MessageType.Success, log=log)
+                    break
+
                 if not (current_distance < previous_distance):
                     offset_x = random.uniform(-5, 5)
                     offset_y = random.uniform(-5, 5)
@@ -308,11 +335,7 @@ class Movement:
                 #common
                 previous_distance = current_distance
 
-                if current_distance <= tolerance:
-                    ConsoleLog("FollowPath", f"Reached target point {idx+1}/{total_points}.", Console.MessageType.Success, log=log)
-                    break
-                else:
-                    ConsoleLog("FollowPath", f"Current distance to target: {current_distance}, waiting...", Console.MessageType.Debug, log=detailed_log)
+                ConsoleLog("FollowPath", f"Current distance to target: {current_distance}, waiting...", Console.MessageType.Debug, log=detailed_log)
 
                 yield from wait(250)
 
