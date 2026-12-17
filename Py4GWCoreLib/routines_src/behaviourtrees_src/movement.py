@@ -70,7 +70,6 @@ from ..Checks import Checks
 from ...UIManager import UIManager
 from ...enums_src.UI_enums import ControlAction
 from .local_avoidance import CircularObstacle
-from .avoidance_runtime import advance_avoidance_navmesh, collect_avoidance_obstacles
 from .local_avoidance import choose_avoidance_target
 from .local_avoidance import find_first_blocker
 
@@ -168,6 +167,7 @@ class BTMovement:
         avoidance_last_command_ms: int | None
         avoidance_navmesh_gen: Any | None
         avoidance_navmesh_checked: bool
+        avoidance_geometry_error_logged: bool
         avoidance_no_detour_blocker_id: int
         avoidance_no_detour_last_log_ms: int | None
         avoidance_logged_ignored_target_ids: set[int]
@@ -274,6 +274,7 @@ class BTMovement:
             "avoidance_last_command_ms": None,
             "avoidance_navmesh_gen": None,
             "avoidance_navmesh_checked": False,
+            "avoidance_geometry_error_logged": False,
             "avoidance_no_detour_blocker_id": 0,
             "avoidance_no_detour_last_log_ms": None,
             "avoidance_logged_ignored_target_ids": set(),
@@ -325,6 +326,7 @@ class BTMovement:
             state["avoidance_last_command_ms"] = None
             state["avoidance_navmesh_gen"] = None
             state["avoidance_navmesh_checked"] = False
+            state["avoidance_geometry_error_logged"] = False
             state["avoidance_no_detour_blocker_id"] = 0
             state["avoidance_no_detour_last_log_ms"] = None
             state["avoidance_logged_ignored_target_ids"] = set()
@@ -527,6 +529,7 @@ class BTMovement:
             target_y: float,
             *,
             flag_target: Point2D | None = None,
+            allow_jitter: bool = True,
         ) -> None:
             """
             Send a move command toward the current waypoint.
@@ -544,7 +547,7 @@ class BTMovement:
             move_x: float = target_x
             move_y: float = target_y
             last_move_point: Point2D | None = state["last_move_point"]
-            if allow_waypoint_jitter and last_move_point is not None:
+            if allow_jitter and allow_waypoint_jitter and last_move_point is not None:
                 last_x, last_y = last_move_point
                 if abs(move_x - last_x) <= 10 and abs(move_y - last_y) <= 10:
                     move_x += random.uniform(-10.0, 10.0)
@@ -612,6 +615,7 @@ class BTMovement:
             now: int,
             *,
             flag_target: Point2D | None = None,
+            allow_jitter: bool = True,
         ) -> bool:
             if bool(node.blackboard.get("COMBAT_ACTIVE", False)) and not pause_on_combat:
                 last_move_command_ms = state["last_move_command_ms"]
@@ -622,7 +626,7 @@ class BTMovement:
                         _set_blackboard(node, "running", "waiting_attack_window")
                         return False
 
-            _issue_move(target_x, target_y, flag_target=flag_target)
+            _issue_move(target_x, target_y, flag_target=flag_target, allow_jitter=allow_jitter)
             return True
 
         def _clear_avoidance(*, preserve_side: bool = False) -> None:
@@ -632,30 +636,54 @@ class BTMovement:
             state["avoidance_last_command_ms"] = None
             if not preserve_side:
                 state["avoidance_side"] = 0
+                state["avoidance_last_eval_ms"] = None
 
         def _tick_avoidance_navmesh(node: BehaviorTree.Node) -> bool:
             """Lazily prepare static geometry used to validate local detours."""
             if not avoid_obstacles or state["avoidance_navmesh_checked"]:
                 return False
 
-            _, generator, loading = advance_avoidance_navmesh(state["avoidance_navmesh_gen"])
-            state["avoidance_navmesh_gen"] = generator
-            if loading:
+            from ...Pathing import AutoPathing
+
+            auto_pathing = AutoPathing()
+            if auto_pathing.get_navmesh() is not None:
+                state["avoidance_navmesh_checked"] = True
+                return False
+
+            if state["avoidance_navmesh_gen"] is None:
+                state["avoidance_navmesh_gen"] = auto_pathing.load_pathing_maps()
+
+            try:
+                next(state["avoidance_navmesh_gen"])
                 _set_blackboard(node, "running", "loading_avoidance_navmesh")
                 return True
-            state["avoidance_navmesh_checked"] = True
-            return False
+            except StopIteration:
+                state["avoidance_navmesh_gen"] = None
+                state["avoidance_navmesh_checked"] = True
+                return False
+
+        def _agent_collision_radius(agent_id: int, fallback: float = 48.0) -> float:
+            width, _ = Agent.GetModelScale1(agent_id)
+            width = abs(float(width or 0.0))
+            if not math.isfinite(width) or width <= 1.0 or width >= 500.0:
+                return float(fallback)
+            return max(32.0, min(160.0, width * 0.5))
 
         def _collect_avoidance_obstacles(
             node: BehaviorTree.Node,
             current_pos: Point2D,
         ) -> list[CircularObstacle]:
+            """Collect nearby living and gadget collision candidates on the player's plane."""
             from ...AgentArray import AgentArray
+            from ..Party import Party as PartyRoutines
 
             player_id = int(Player.GetAgentID() or 0)
-            if player_id <= 0 or Agent.GetAgentByID(player_id) is None:
+            player_agent = Agent.GetAgentByID(player_id)
+            if player_id <= 0 or player_agent is None:
                 return []
 
+            player_zplane = int(player_agent.pos.zplane)
+            player_radius = _agent_collision_radius(player_id)
             destination_interaction_ids: set[int] = {
                 int(agent_id or 0)
                 for agent_id in AgentArray.GetNPCMinipetArray()
@@ -683,11 +711,71 @@ class BTMovement:
                 float(avoidance_lookahead),
                 float(avoidance_steering_distance),
             ) + 200.0
+            scan_distance_sq = scan_distance * scan_distance
+            safety_gap = max(0.0, float(avoidance_clearance))
+            pass_through_allegiances = {
+                int(Allegiance.Ally.value),
+                int(Allegiance.SpiritPet.value),
+                int(Allegiance.Minion.value),
+            }
 
-            def _ignore_obstacle(agent_id: int, obstacle_pos: Point2D, is_living: bool) -> bool:
+            obstacles: list[CircularObstacle] = []
+            for raw_agent_id in AgentArray.GetAgentArray():
+                agent_id = int(raw_agent_id or 0)
+                if agent_id <= 0 or agent_id == player_id:
+                    continue
+
+                agent = Agent.GetAgentByID(agent_id)
+                if agent is None:
+                    continue
+                if int(agent.pos.zplane) != player_zplane:
+                    continue
+
+                obstacle_radius: float | None = None
+                if agent.is_living_type:
+                    living = agent.GetAsAgentLiving()
+                    if living is None or bool(living.is_dead) or not bool(living.is_alive):
+                        continue
+
+                    living_allegiance = int(living.allegiance or 0)
+
+                    # Party members, allied summons, spirits, pets and minions
+                    # are traversable in game. Treating them as solid circular
+                    # obstacles can make a narrow corridor appear completely
+                    # blocked even though the player can walk through them.
+                    if PartyRoutines.IsPartyMember(agent_id):
+                        continue
+                    if living_allegiance in pass_through_allegiances:
+                        continue
+
+                    # Retain the legacy friendly-account fallback in case party
+                    # data is temporarily unavailable while an instance loads.
+                    if int(living.login_number or 0) != 0 and int(living.allegiance or 0) != 3:
+                        continue
+                    obstacle_radius = _agent_collision_radius(agent_id)
+                elif avoid_gadgets and agent.is_gadget_type:
+                    # Gadget semantics do not expose a reliable collidable flag.
+                    # Only include objects with a credible runtime model width;
+                    # unknown/zero-sized gadgets are ignored instead of receiving
+                    # the living-agent fallback radius.
+                    gadget_width = abs(float(agent.width1 or 0.0))
+                    if (
+                        not math.isfinite(gadget_width)
+                        or gadget_width <= 1.0
+                        or gadget_width >= 800.0
+                    ):
+                        continue
+                    obstacle_radius = max(16.0, min(220.0, gadget_width * 0.5))
+                else:
+                    continue
+
+                if obstacle_radius is None:
+                    continue
+
+                obstacle_pos = (float(agent.pos.x), float(agent.pos.y))
                 ignore_this_destination_type = (
                     bool(ignore_destination_npcs)
-                    if is_living
+                    if agent.is_living_type
                     else bool(ignore_destination_gadgets)
                 )
                 if (
@@ -711,27 +799,36 @@ class BTMovement:
                             log=True,
                         )
                         logged_ignored_target_ids.add(agent_id)
-                    return True
-                return False
+                    continue
+                delta_x = obstacle_pos[0] - current_pos[0]
+                delta_y = obstacle_pos[1] - current_pos[1]
+                if delta_x * delta_x + delta_y * delta_y > scan_distance_sq:
+                    continue
 
-            return collect_avoidance_obstacles(
-                current_pos,
-                scan_distance=scan_distance,
-                clearance=avoidance_clearance,
-                avoid_gadgets=avoid_gadgets,
-                ignore_obstacle=_ignore_obstacle,
-            )
+                obstacles.append(
+                    CircularObstacle(
+                        agent_id=agent_id,
+                        position=obstacle_pos,
+                        radius=(
+                            player_radius
+                            + obstacle_radius
+                            + safety_gap
+                        ),
+                    )
+                )
+            return obstacles
 
         def _is_local_segment_walkable(start: Point2D, end: Point2D) -> bool:
             """Keep temporary steering points inside known static geometry."""
             from ...Pathing import AutoPathing
 
-            navmesh = AutoPathing().get_navmesh()
-            if navmesh is None:
-                return True
-
             margin = max(20.0, min(100.0, float(avoidance_clearance) * 0.5))
             try:
+                navmesh = AutoPathing().get_navmesh()
+                if navmesh is None:
+                    # Do not issue speculative detours without static geometry.
+                    # Normal waypoint movement and recovery remain available.
+                    return False
                 return bool(
                     navmesh.contains(end[0], end[1], margin=margin)
                     and navmesh.has_line_of_sight(
@@ -741,7 +838,10 @@ class BTMovement:
                         step_dist=50.0,
                     )
                 )
-            except Exception:
+            except Exception as exc:
+                if not state["avoidance_geometry_error_logged"]:
+                    _fail_log("Move", f"Local avoidance geometry check failed: {exc}")
+                    state["avoidance_geometry_error_logged"] = True
                 return False
 
         def _tick_local_avoidance(
@@ -800,7 +900,39 @@ class BTMovement:
                 preferred_side=int(state["avoidance_side"]),
                 is_walkable=_is_local_segment_walkable,
             )
+            # Keep an already-issued, still-safe detour briefly instead of
+            # replacing it on every scan as moving obstacles shift. This uses
+            # the same BT obstacle collection and navmesh as the new decision.
+            previous_target = state["avoidance_target"]
+            last_command_ms = state["avoidance_last_command_ms"]
+            if (
+                state["avoidance_active"]
+                and previous_target is not None
+                and last_command_ms is not None
+                and math.dist(current_pos, previous_target) > 125.0
+            ):
+                elapsed_ms = now - last_command_ms
+                if elapsed_ms < 1200:
+                    nearby_decision = (
+                        decision is not None
+                        and math.dist(previous_target, decision.target) < 200.0
+                    )
+                    if (elapsed_ms < 550 or nearby_decision) and (
+                        _is_local_segment_walkable(current_pos, previous_target)
+                        and find_first_blocker(
+                            current_pos,
+                            previous_target,
+                            obstacles,
+                            lookahead=math.dist(current_pos, previous_target),
+                        ) is None
+                    ):
+                        return True
+
             if decision is None:
+                if state["avoidance_active"]:
+                    # The last command was a detour, not the original waypoint.
+                    # Allow normal waypoint movement to take over immediately.
+                    state["move_issued"] = False
                 _clear_avoidance(preserve_side=True)
                 blocker_id = int(blocker.agent_id)
                 blocker_kind = "gadget" if Agent.IsGadget(blocker_id) else "living agent"
@@ -872,8 +1004,13 @@ class BTMovement:
                     decision.target[1],
                     now,
                     flag_target=waypoint,
+                    allow_jitter=False,
                 ):
                     state["avoidance_last_command_ms"] = now
+                else:
+                    # A combat cooldown can defer the command. Do not retain
+                    # a timestamp belonging to a different, previously issued target.
+                    state["avoidance_last_command_ms"] = None
 
             if log and log_avoidance and (not was_active or previous_blocker_id != int(decision.blocker_id)):
                 side_name = "left" if decision.side > 0 else "right"
@@ -1146,6 +1283,12 @@ class BTMovement:
                     return BehaviorTree.NodeState.SUCCESS
 
                 target_x, target_y = state["path_points"][state["path_index"]]
+                if _tick_local_avoidance(node, current_pos, (target_x, target_y), now):
+                    state["move_issued"] = True
+                    state["last_distance"] = Utils.Distance(current_pos, (target_x, target_y))
+                    state["last_progress_ms"] = now
+                    _set_blackboard(node, "running", "avoiding_obstacle")
+                    return BehaviorTree.NodeState.RUNNING
                 if not _try_issue_move(node, target_x, target_y, now):
                     return BehaviorTree.NodeState.RUNNING
                 state["move_issued"] = True
