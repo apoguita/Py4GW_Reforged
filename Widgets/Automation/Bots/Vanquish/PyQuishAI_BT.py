@@ -105,6 +105,11 @@ REMOTE_PARTY_TIMEOUT_MS = 15_000
 # leader.
 EMBARK_BEACH_MAP_ID = 857
 GREAT_TEMPLE_MAP_ID = 248
+
+# Automatic ZQuest: how long the resolver waits for the active quest to name a map, and how
+# often it re-reads the quest text while it waits.
+ZQUEST_QUEST_RESOLVE_TIMEOUT_MS = 20_000
+ZQUEST_QUEST_TEXT_POLL_MS = 500
 # Anchor for the vanquish signpost in Embark Beach. It ranks the named signposts
 # and doubles as the fallback point when the name cannot be resolved.
 VANQUISH_SIGNPOST: tuple[float, float] = (-428.0, -3439.0)
@@ -139,6 +144,7 @@ _KEY_RESTOCK_PCONS = 'RestockPcons'
 _KEY_ACTIVATE_PCONS = 'ActivatePcons'
 _KEY_SELECTED_CONSET = 'SelectedConsets'
 _KEY_SELECTED_PCONS = 'SelectedPcons'
+_KEY_AUTOMATIC_ZQUEST = 'AutomaticZQuestHandling'
 
 Coordinate: TypeAlias = tuple[float, float]
 
@@ -301,7 +307,19 @@ loaded_map_index = 0
 loop_runs = False
 auto_loot = True
 # Staging flow: take the Zaishen vanquish at Embark Beach before running the map.
-take_zquest = True
+# Automatic ZQuest handling: take the signpost quest at Embark Beach and let it name the
+# map. `take_zquest` is derived from this switch by `_sync_take_zquest` and has no switch
+# of its own.
+automatic_zquest = False
+# Derived: automatic handling on. Never set by hand.
+take_zquest = False
+# The definition the active quest named this run and the request for the widget loop to
+# install that plan.
+_auto_definition: VanquishDefinition | None = None
+_active_vanquish_quest_id = 0
+_pending_planner_swap = False
+_swap_build_without_staging = False
+_swap_start_pending = False
 forward_clear_radius = 2500
 reverse_clear_radius_1 = 5000
 reverse_clear_radius_2 = 10000
@@ -347,11 +365,66 @@ def _serialize_model_id_list(model_ids: set[int]) -> str:
     return ','.join(str(model_id) for model_id in sorted(int(value) for value in model_ids))
 
 
+def _stored_bool(section: str, key: str, default: bool) -> bool:
+    """Read a stored boolean from the text it was written as.
+
+    `Settings.set` persists `str(value)`, so a stored `False` reads back as the string
+    "False", and `Settings.get_bool` answers `bool("False")` -- True. The automatic ZQuest
+    switch reads its own value this way so a reload keeps it off.
+    """
+    raw = str(_settings.get_str(section, key, '')).strip().lower()
+    if not raw:
+        return default
+    return raw in ('1', 'true', 'yes', 'on')
+
+
+def _sync_take_zquest() -> None:
+    """Taking the signpost quest only makes sense with automatic handling.
+
+    The map comes from the quest the signpost hands over, so taking it without reading it
+    would stage the party for a quest the plan is not going to walk.
+    """
+    global take_zquest
+    take_zquest = automatic_zquest
+
+
+def _set_automatic_zquest(value: bool) -> None:
+    """Flip Automatic ZQuest handling the way the Config tab does.
+
+    Turning it on clears `loop_runs`, since a repeated pass would have nothing left to
+    accept. `take_zquest` is derived from the switch, and every path that flips it comes
+    through here, so the checkbox cannot drift.
+    """
+    global automatic_zquest
+    global loop_runs
+    automatic_zquest = bool(value)
+    if automatic_zquest:
+        loop_runs = False
+    _sync_take_zquest()
+    _save_settings()
+    _request_rebuild()
+
+
+def _set_loop_runs(value: bool) -> None:
+    """Flip the repeat loop the way the Config tab does.
+
+    The loop and automatic ZQuest are mutually exclusive: a repeated pass has nothing left
+    to accept from the signpost, so turning the loop on turns the automatic switch off.
+    """
+    global loop_runs
+    loop_runs = bool(value)
+    if loop_runs and automatic_zquest:
+        _set_automatic_zquest(False)
+    _save_settings()
+    _request_rebuild()
+
+
 def _load_settings() -> None:
     global _settings_loaded
     global _restock_conset, _activate_conset
     global _restock_pcons, _activate_pcons
     global _selected_conset, _selected_pcons
+    global automatic_zquest
 
     if _settings_loaded:
         return
@@ -368,6 +441,9 @@ def _load_settings() -> None:
     if stored_pcons.strip():
         _selected_pcons = _parse_model_id_list(stored_pcons, PCON_UPKEEPS)
 
+    automatic_zquest = _stored_bool(_SETTINGS_SECTION, _KEY_AUTOMATIC_ZQUEST, False)
+    _sync_take_zquest()
+
     _settings_loaded = True
 
 
@@ -378,6 +454,7 @@ def _save_settings() -> None:
     _settings.set(_SETTINGS_SECTION, _KEY_ACTIVATE_PCONS, _activate_pcons)
     _settings.set(_SETTINGS_SECTION, _KEY_SELECTED_CONSET, _serialize_model_id_list(_selected_conset))
     _settings.set(_SETTINGS_SECTION, _KEY_SELECTED_PCONS, _serialize_model_id_list(_selected_pcons))
+    _settings.set(_SETTINGS_SECTION, _KEY_AUTOMATIC_ZQUEST, automatic_zquest)
 
 
 def _enabled_consumable_upkeeps() -> tuple[int, ...]:
@@ -533,8 +610,12 @@ def _load_transit_data(module: object, map_name: str) -> tuple[tuple[int, ...], 
 
 
 def load_selected_definition() -> VanquishDefinition:
-    region = _selected_region()
-    map_name = _selected_map()
+    """The definition for the region and map the combos point at."""
+
+    return load_definition(_selected_region(), _selected_map())
+
+
+def load_definition(region: str, map_name: str) -> VanquishDefinition:
     module_name = f'{MAP_PACKAGE}.{region}.{map_name}'
     try:
         module = importlib.import_module(module_name)
@@ -1151,21 +1232,40 @@ def _build_form_party() -> BehaviorTree:
     return BT.Subtree(name='Form Party', subtree_fn=_build)
 
 
-def get_execution_steps(definition: VanquishDefinition) -> list[tuple[str, Callable[[], BehaviorTree]]]:
-    steps: list[tuple[str, Callable[[], BehaviorTree]]] = [
-        # Party first: staging and preparation both assume the group is formed.
-        ('Form Party', _build_form_party),
-    ]
+def get_execution_steps(
+    definition: VanquishDefinition,
+    *,
+    without_staging: bool = False,
+) -> list[tuple[str, Callable[[], BehaviorTree]]]:
+    """Steps for one map, from the party gather to the reward claim.
 
-    # Staging is its own named step so Navigation shows it and it can be
-    # restarted on its own.
-    if take_zquest:
-        steps.append(
-            (
-                'Take ZQuest',
-                lambda: _build_zquest_staging(),
+    `without_staging` builds the plan for a run already staged: the automatic ZQuest
+    swap replaces the running planner once the signpost quest named the map, and the
+    party is already formed with the quest taken.
+    """
+    steps: list[tuple[str, Callable[[], BehaviorTree]]] = []
+    if not without_staging:
+        if automatic_zquest:
+            # The group gathers at the Great Temple: the leader drops whatever party it
+            # carried, travels alone and the summon forms the party there, where eight
+            # accounts fit and the reward NPC lives. Distinct name on purpose: the
+            # planner restarts a failed step by name.
+            steps.append(('Leave Party (start)', _build_disband_for_travel))
+            steps.append(('Travel to GToB', _build_travel_to_great_temple))
+        steps.append(('Form Party', _build_form_party))
+
+        # Staging is its own named step so Navigation shows it and it can be
+        # restarted on its own.
+        if take_zquest:
+            steps.append(
+                (
+                    'Take ZQuest',
+                    lambda: _build_zquest_staging(),
+                )
             )
-        )
+            # The signpost decides the map, so the route cannot be planned before the
+            # quest is read: this step names the area and asks the loop to swap.
+            steps.append(('Resolve ZQuest', _build_auto_zquest_resolver))
 
     steps.append(
         (
@@ -1269,7 +1369,10 @@ def ensure_botting_tree() -> BottingTree:
         last_load_error = ''
         botting_tree = BottingTree.Create(
             MODULE_NAME,
-            main_routine=get_execution_steps(definition),
+            main_routine=get_execution_steps(
+                definition,
+                without_staging=_swap_build_without_staging,
+            ),
             routine_name='PyQuishAISequence',
             repeat=loop_runs,
             reset=False,
@@ -1289,12 +1392,64 @@ def _request_rebuild() -> None:
     pending_rebuild = True
 
 
+def _apply_pending_planner_swap() -> None:
+    """Install the plan for the map the signpost quest named.
+
+    Runs from the widget loop, after the tick that resolved the map: the running planner
+    must not be mutated from inside one of its own nodes. The tree is stopped and rebuilt
+    without the staging steps -- the party is already formed and the quest already taken --
+    and started again at `Prepare` for the resolved map.
+    """
+    global _pending_planner_swap
+    global _swap_build_without_staging
+    global _swap_start_pending
+    global pending_rebuild
+
+    if not _pending_planner_swap:
+        return
+    if _auto_definition is None:
+        _pending_planner_swap = False
+        return
+    if botting_tree is not None and botting_tree.IsStarted():
+        botting_tree.Stop()
+    _swap_build_without_staging = True
+    _swap_start_pending = True
+    pending_rebuild = True
+    _pending_planner_swap = False
+
+
+def _reset_auto_resolution_on_stop() -> None:
+    """Put the discovery plan back once an automatic run is over.
+
+    The swap replaces the planner steps with the resolved route, and that plan outlives the
+    run: stopping and starting again without reloading the widget would skip the signpost
+    and walk a map the party may no longer hold. The tree is rebuilt here, while it is
+    stopped, so the next start reads the quest again.
+    """
+    global _auto_definition
+    global _active_vanquish_quest_id
+    global _swap_build_without_staging
+    global pending_rebuild
+
+    if _auto_definition is None:
+        return
+    if botting_tree is not None and botting_tree.IsStarted():
+        return
+    _auto_definition = None
+    _active_vanquish_quest_id = 0
+    _swap_build_without_staging = False
+    pending_rebuild = True
+    _apply_pending_rebuild()
+
+
 def _apply_pending_rebuild() -> None:
     global botting_tree
     global pending_rebuild
     global last_load_error
     global region_index
     global map_index
+    global _swap_build_without_staging
+    global _swap_start_pending
 
     if not pending_rebuild:
         return
@@ -1315,6 +1470,8 @@ def _apply_pending_rebuild() -> None:
         botting_tree = previous_tree
         region_index = loaded_region_index
         map_index = loaded_map_index
+        _swap_build_without_staging = False
+        _swap_start_pending = False
         last_load_error = (
             f'{attempted_region}/{attempted_map}: {error}'
         )
@@ -1326,6 +1483,13 @@ def _apply_pending_rebuild() -> None:
             ),
             PySystem.Console.MessageType.Error,
         )
+        return
+
+    _swap_build_without_staging = False
+    if _swap_start_pending:
+        _swap_start_pending = False
+        if botting_tree is not None:
+            botting_tree.Start()
 
 
 def _build_travel_to_map(map_id: int, label: str) -> BehaviorTree:
@@ -1544,6 +1708,347 @@ def _build_multibox_dialog(spec: MultiboxDialogSpec) -> BehaviorTree:
     )
 
 
+def _build_disband_for_travel() -> BehaviorTree:
+    """Leave the party before the run travels to the outpost.
+
+    `BT.Sequence(map_id_or_name=...)` prepends a travel node to the Prepare step, so the
+    travel happens before any child of that sequence runs; a party larger than the
+    destination allows is refused there and the step times out waiting for the map.
+    """
+
+    return BT.CreateParty(multibox_invite=False, log=True)
+
+
+def _build_travel_to_great_temple() -> BehaviorTree:
+    """Travel to the Great Temple of Balthazar, where the automatic run gathers."""
+
+    return _build_travel_to_map(GREAT_TEMPLE_MAP_ID, 'GreatTempleOfBalthazar')
+
+
+# region Automatic ZQuest: reading the map out of the signpost quest
+
+
+def _strip_quest_markup(text: str) -> str:
+    """Quest text without the client's markup and control characters.
+
+    Two kinds of noise show up in the strings the client returns: colour tags like
+    `<c=@Quest>` and unresolved substitution markers like the `{s}` the vanquish objective
+    can carry at the very start. Both are dropped, otherwise the text never begins with the
+    verb the parser looks for.
+    """
+    plain: list[str] = []
+    angle = 0
+    brace = 0
+    for character in text:
+        if character == '<':
+            angle += 1
+            continue
+        if character == '>' and angle:
+            angle -= 1
+            continue
+        if character == '{':
+            brace += 1
+            continue
+        if character == '}' and brace:
+            brace -= 1
+            continue
+        if angle or brace:
+            continue
+        plain.append(character if character.isprintable() else ' ')
+    return ' '.join(''.join(plain).split())
+
+
+def _objective_area(objectives: str) -> tuple[str, str]:
+    """(area, location) named by a vanquish objective.
+
+    Objectives read `Clear <area> near <outpost> of all enemies in hard mode.` or
+    `Clear <area> in <region> of all enemies in hard mode.`. The area is what is left after
+    the verb, once the mode clause and the location clause are cut away: `Clear the
+    Floodplain of Mahnkelon in Kourna of all enemies in hard mode.` yields (`the Floodplain
+    of Mahnkelon`, `Kourna`). Returns two empty strings when the text is not a vanquish
+    objective.
+    """
+    text = _strip_quest_markup(objectives or '')
+    lowered = text.lower()
+    for verb in ('clear ', 'vanquish '):
+        if lowered.startswith(verb):
+            rest = text[len(verb):]
+            rest_lowered = lowered[len(verb):]
+            break
+    else:
+        return '', ''
+
+    # The mode clause sits at the end and must go first: `in hard mode` is also a
+    # location-looking phrase and would otherwise be taken as the area's location.
+    for marker in (' of all enemies', ' in hard mode', ' in normal mode'):
+        position = rest_lowered.find(marker)
+        if position >= 0:
+            rest = rest[:position]
+            rest_lowered = rest_lowered[:position]
+
+    area = rest
+    location = ''
+    for marker in (' near ', ' in '):
+        position = rest_lowered.find(marker)
+        if position >= 0:
+            area = rest[:position]
+            location = rest[position + len(marker):]
+            break
+    return area.strip(), location.strip()
+
+
+def _area_key(text: str) -> str:
+    """Comparison key for an area or region name.
+
+    Map files are named without spaces (`PongmeiValley`, `TheAlkaliPan`) while the objective
+    has them and often carries a leading article, so the key drops everything but letters
+    and digits and then the article.
+    """
+    key = ''.join(character for character in text.lower() if character.isalnum())
+    if key.startswith('the'):
+        key = key[3:]
+    return key
+
+
+def _region_matches_hint(region: str, location: str) -> bool:
+    """Whether a catalog region answers the location clause of the objective."""
+    hint = _area_key(location)
+    if not hint:
+        return False
+    region_key = _area_key(region.replace('_', ' '))
+    return hint in region_key or region_key in hint
+
+
+# Map files whose name differs from the in-game area name. Both the wiki and the client
+# spell this one `Tahnnakai Temple`; the file drops an `a`, so the day it comes up the area
+# would never match.
+_MAP_FILE_ALIASES: dict[str, tuple[str, str]] = {
+    'tahnnakaitemple': ('Factions_KainengCity', 'TahnnakiTemple'),
+}
+
+
+def _match_map_key(area_key: str, location: str = '') -> tuple[str, str]:
+    """Catalog (region, map) whose name matches the area, most specific first.
+
+    Tiers: equality, map name ending with the area, area ending with the map name,
+    containment. A tier that names several maps is narrowed by the location clause when the
+    objective has one, which is what separates the two `DeldrimorBowl` entries. Anything
+    still ambiguous is reported as no match: guessing would run the wrong route.
+    """
+    if not area_key:
+        return '', ''
+    alias = _MAP_FILE_ALIASES.get(area_key)
+    if alias and alias[1] in MAP_CATALOG.get(alias[0], ()):
+        return alias
+    pairs = [
+        (region, map_name)
+        for region, maps in MAP_CATALOG.items()
+        for map_name in maps
+    ]
+    tiers: tuple[Callable[[str], bool], ...] = (
+        lambda key: key == area_key,
+        lambda key: key.endswith(area_key),
+        lambda key: area_key.endswith(key),
+        lambda key: area_key in key or key in area_key,
+    )
+    for matches in tiers:
+        found = [pair for pair in pairs if matches(_area_key(pair[1]))]
+        if len(found) == 1:
+            return found[0]
+        if len(found) > 1:
+            hinted = [pair for pair in found if _region_matches_hint(pair[0], location)]
+            if len(hinted) == 1:
+                return hinted[0]
+            # The map pack can hold one area twice under different region folders
+            # (`DeldrimorBowl`). Those entries describe the same area, so the first one wins
+            # instead of stopping the run over a data duplication.
+            if len({pair[1] for pair in found}) == 1:
+                return sorted(found)[0]
+            return '', ''
+    return '', ''
+
+
+def _resolve_map_from_text(text: str) -> tuple[str, str]:
+    """Catalog (region, map) named by a vanquish objective or description."""
+    area, location = _objective_area(text)
+    if not area:
+        return '', ''
+    return _match_map_key(_area_key(area), location)
+
+
+def _resolve_map_from_quest_name(name: str) -> tuple[str, str]:
+    """Catalog (region, map) named by a quest title, the last fallback source."""
+    text = _strip_quest_markup(name or '')
+    if ':' in text:
+        text = text.rsplit(':', 1)[-1]
+    return _match_map_key(_area_key(_objective_area(text)[0] or text))
+
+
+def _active_quest_id() -> int:
+    """The active quest id, or 0.
+
+    Only the active quest is read, never the log. `RequestQuestInfo` is what the client uses
+    to select a quest, so asking for the text of every logged quest walks the quest tracker
+    through unrelated entries: the run ends up resolving a map, and switching the client,
+    for a quest the party is not doing.
+    """
+    try:
+        return int(GLOBAL_CACHE.Quest.GetActiveQuest() or 0)
+    except Exception:
+        return 0
+
+
+def _quest_text_value(raw: object) -> str:
+    """Client quest string, minus the decoder's failure sentinel.
+
+    The async decoders answer `Timeout` when the text has not arrived yet; the rest of the
+    repo treats it as a retry signal, never as text. Returning '' keeps the poll going
+    instead of trying to match an area called "Timeout".
+    """
+    text = str(raw or '')
+    return '' if text.strip().lower() == 'timeout' else text
+
+
+def _read_quest_texts(quest_id: int, request: bool, request_info: bool = False) -> tuple[str, str, str]:
+    """(objectives, description, name) for a quest, empty while not ready.
+
+    The vanquish objective is the string that names the area (`Clear Pongmei Valley near
+    Kaineng City of all enemies in hard mode.`), so it is the primary source; the
+    description is only a fallback and the title the last resort.
+
+    `request_info` asks the client for the quest record itself, once per quest: the per-field
+    decoders answer with the `Timeout` sentinel when the record was never requested, which
+    is what the account quest cache does before it reads a field.
+    """
+    if request_info:
+        GLOBAL_CACHE.Quest.RequestQuestInfo(quest_id)
+    if request:
+        GLOBAL_CACHE.Quest.RequestQuestObjectives(quest_id)
+        GLOBAL_CACHE.Quest.RequestQuestDescription(quest_id)
+        GLOBAL_CACHE.Quest.RequestQuestName(quest_id)
+    objectives = ''
+    if GLOBAL_CACHE.Quest.IsQuestObjectivesReady(quest_id):
+        objectives = _quest_text_value(GLOBAL_CACHE.Quest.GetQuestObjectives(quest_id))
+    description = ''
+    if GLOBAL_CACHE.Quest.IsQuestDescriptionReady(quest_id):
+        description = _quest_text_value(GLOBAL_CACHE.Quest.GetQuestDescription(quest_id))
+    name = ''
+    if GLOBAL_CACHE.Quest.IsQuestNameReady(quest_id):
+        name = _quest_text_value(GLOBAL_CACHE.Quest.GetQuestName(quest_id))
+    return objectives, description, name
+
+
+def _select_map(region: str, map_name: str) -> None:
+    """Point the combos at the resolved map so the UI and the plan agree."""
+    global region_index
+    global map_index
+    if region in REGIONS:
+        region_index = REGIONS.index(region)
+    maps = MAP_CATALOG.get(region, ())
+    if map_name in maps:
+        map_index = maps.index(map_name)
+
+
+def _now_ms() -> float:
+    """Monotonic clock in milliseconds for the readiness deadline."""
+
+    return time.monotonic() * 1000.0
+
+
+def _build_auto_zquest_resolver() -> BehaviorTree:
+    """Name the area from the vanquish quest the signpost just gave the party.
+
+    The plan cannot be built before this runs: the route belongs to the map and the signpost
+    picks the map. The step reads the objectives of the **active** quest -- never the quest
+    log, because `RequestQuestInfo` selects the quest it describes and walking the log would
+    leave the client tracking an unrelated one -- resolves the area against the map catalog
+    and stores the definition, then asks the widget loop to install that plan.
+
+    It never reports success while it is waiting: a completed pass stops the tree, and the
+    swap has to happen with the tree still running, so the step stays RUNNING until the loop
+    replaces it. The clock is capped, and when it runs out the step logs what it saw and
+    reports success so the run ends instead of retrying a quest that will not resolve.
+    """
+    state: dict[str, float | str | bool] = {
+        'deadline_ms': 0.0,
+        'last_request_ms': 0.0,
+        'last_text': '',
+        'info_requested': False,
+    }
+
+    def _stop(message: str) -> BehaviorTree.NodeState:
+        PySystem.Console.Log(MODULE_NAME, message, PySystem.Console.MessageType.Error)
+        return BehaviorTree.NodeState.SUCCESS
+
+    def _resolve() -> BehaviorTree.NodeState:
+        global _auto_definition
+        global _pending_planner_swap
+        global _active_vanquish_quest_id
+
+        if _auto_definition is not None and not _pending_planner_swap:
+            # The swap clears the request; seeing the definition without it means the
+            # planner was not replaced and this step would run forever.
+            return _stop(
+                'Automatic ZQuest: the map was resolved but the plan swap did not apply. '
+                'Stopping instead of walking the wrong plan.'
+            )
+
+        now = _now_ms()
+        if not state['deadline_ms']:
+            state['deadline_ms'] = now + ZQUEST_QUEST_RESOLVE_TIMEOUT_MS
+
+        request = now - float(state['last_request_ms']) >= ZQUEST_QUEST_TEXT_POLL_MS
+        if request:
+            state['last_request_ms'] = now
+
+        quest_id = _active_quest_id()
+        if quest_id > 0:
+            request_info = not bool(state['info_requested'])
+            if request_info:
+                state['info_requested'] = True
+            objectives, description, name = _read_quest_texts(quest_id, request, request_info)
+            if objectives or description or name:
+                state['last_text'] = objectives or description or name
+            region, map_name = (
+                _resolve_map_from_text(objectives)
+                or _resolve_map_from_text(description)
+                or _resolve_map_from_quest_name(name)
+            )
+            if region and map_name:
+                definition = load_definition(region, map_name)
+                _select_map(region, map_name)
+                _auto_definition = definition
+                # Kept for the party cleanup: the accounts the plan leaves out hold this
+                # same quest and would never run it.
+                _active_vanquish_quest_id = quest_id
+                _pending_planner_swap = True
+                PySystem.Console.Log(
+                    MODULE_NAME,
+                    (
+                        f'Automatic ZQuest: quest {quest_id} names {region}/{map_name} '
+                        f'("{state["last_text"]}"). Continuing at Prepare.'
+                    ),
+                    PySystem.Console.MessageType.Success,
+                )
+                return BehaviorTree.NodeState.RUNNING
+
+        if now >= float(state['deadline_ms']):
+            return _stop(
+                'Automatic ZQuest: no map matched the active quest after '
+                f'{ZQUEST_QUEST_RESOLVE_TIMEOUT_MS // 1000}s (active quest {quest_id}, '
+                f'last read: "{state["last_text"] or "nothing"}"). '
+                'Check the quest is in the log and that its area exists under '
+                'Sources/aC_Scripts/PyQuishAI_maps.'
+            )
+
+        return BehaviorTree.NodeState.RUNNING
+
+    return _action('ResolveZQuest', _resolve)
+
+
+# endregion
+
+
 def _build_zquest_staging() -> BehaviorTree:
     """Travel to Embark Beach and take the vanquish quest from the signpost.
 
@@ -1653,23 +2158,19 @@ def _draw_config() -> None:
     PyImGui.separator()
     new_loop_runs = PyImGui.checkbox('Repeat completed vanquish', loop_runs)
     if new_loop_runs != loop_runs:
-        loop_runs = new_loop_runs
-        _request_rebuild()
+        _set_loop_runs(new_loop_runs)
 
     new_auto_loot = PyImGui.checkbox('Automatic looting', auto_loot)
     if new_auto_loot != auto_loot:
         auto_loot = new_auto_loot
         _request_rebuild()
 
-    PyImGui.begin_disabled(loop_runs)
-    new_take_zquest = PyImGui.checkbox('Take ZQuest', take_zquest)
-    if new_take_zquest != take_zquest:
-        take_zquest = new_take_zquest
-        _request_rebuild()
-    PyImGui.end_disabled()
-    if loop_runs:
+    new_automatic_zquest = PyImGui.checkbox('Automatic ZQuest', automatic_zquest)
+    if new_automatic_zquest != automatic_zquest:
+        _set_automatic_zquest(new_automatic_zquest)
+    if automatic_zquest:
         PyImGui.text_colored(
-            'Take ZQuest is off while Loop vanquish is enabled.',
+            'Loop vanquish is off while Automatic ZQuest is enabled.',
             (160, 160, 160, 255),
         )
 
@@ -1915,10 +2416,13 @@ def main() -> None:
             return
         initialized = True
 
+    _apply_pending_planner_swap()
     _apply_pending_rebuild()
     tree = ensure_botting_tree()
     tree.tick()
     _freeze_stopped_run(tree)
+    _reset_auto_resolution_on_stop()
+    tree = ensure_botting_tree()
     tree.UI.draw_window(
         icon_path=TEXTURE,
         additional_ui=_draw_run_status,
