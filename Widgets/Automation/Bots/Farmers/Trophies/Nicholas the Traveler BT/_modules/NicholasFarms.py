@@ -4564,7 +4564,12 @@ FARMS: tuple[FarmDefinition, ...] = (
         flow='direct',
         outpost_map_id=39,
         farm_map_id=33,
-        exit_point=(-5223.0, -84.0),
+        # Sardelac's Old Ascalon gate. Both points are the ones OutpostRunner
+        # walks before the transition fires (maps/Tyria - Ascalon - East
+        # Outposts/_2_Sardelac_To_FortRanik.py). The previous single point sat
+        # short of the trigger, so the bot reached it and never zoned.
+        exit_point=(-5100.0, -75.0),
+        outpost_path=((-5209.0, -93.0),),
         farm_path=(
             (-3785.0, 830.0),
             (-3860.0, 3400.0),
