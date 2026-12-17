@@ -339,8 +339,6 @@ forward_clear_radius = 2500
 reverse_clear_radius_1 = 5000
 reverse_clear_radius_2 = 10000
 _party_plans: dict[int, list[str]] = {size: [] for size in PARTY_SIZES}
-_plan_account_index: dict[int, int] = {size: 0 for size in PARTY_SIZES}
-_plan_hero_index: dict[int, int] = {size: 0 for size in PARTY_SIZES}
 
 # Consumable upkeep state (persisted per account, same keys as the other BTs).
 _settings = Settings(f'{INI_PATH}/{INI_FILENAME}', 'account')
@@ -2300,101 +2298,89 @@ def _build_zquest_reward() -> BehaviorTree:
             _build_leave_party_and_travel_gh(),
         ],
     )
-def _plan_account_choices() -> list[str]:
-    """Accounts other than this one, as shared memory reports them."""
-    choices: list[str] = []
-    try:
-        own = str(Player.GetAccountEmail() or '')
-        for account in GLOBAL_CACHE.ShMem.GetAllAccountData():
-            email = str(getattr(account, 'AccountEmail', '') or '')
-            if email and email != own and email not in choices:
-                choices.append(email)
-    except Exception:
-        return []
-    return sorted(choices)
+HERO_CHOICES: tuple[int, ...] = tuple(int(hero) for hero in HeroType if int(hero) > 0)
 
 
-def _draw_party_plan_group(
-    size: int,
-    accounts: Sequence[str],
-    heroes: Sequence[int],
-    hero_labels: Sequence[str],
-) -> None:
-    """One party size as a collapsing group: its entries plus the adders.
+def _party_plan_candidates() -> list[tuple[str, str]]:
+    """(email, label) for every other account this client can reach.
 
-    The header's identity is its label, so the volatile entry count stays in the display
-    part: everything before `###` is display-only and the part after it is the stable
-    identity. Without that split ImGui reads a changing label as a brand-new item and
-    closes the group on every edit, which is the bug the old consumable groups had.
+    Same shared-memory source the summon and invite nodes use, so the tab can only
+    offer accounts the run is actually able to invite.
     """
-    entries = _party_plans[size]
-    if not PyImGui.collapsing_header(f'{size} players ({len(entries)} entries)###party_plan_{size}'):
-        return
-
-    PyImGui.text_colored(
-        'Empty: the step invites every account, as before.'
-        if not entries
-        else 'The plan of the outpost the party stands in is the one that applies.',
-        (255, 190, 80, 255) if not entries else (200, 200, 200, 255),
-    )
-
-    if PyImGui.button(f'Clear##plan{size}'):
-        if entries:
-            del entries[:]
-            _save_settings()
-            _request_rebuild()
-    PyImGui.same_line(0.0, 6.0)
-    if PyImGui.button(f'Remove last##plan{size}'):
-        if entries:
-            del entries[-1]
-            _save_settings()
-            _request_rebuild()
-
-    remove_index = -1
-    for index, entry in enumerate(entries):
-        label = entry
-        if entry.startswith(HERO_PREFIX):
-            try:
-                label = _hero_label(int(entry[len(HERO_PREFIX):]))
-            except ValueError:
-                label = entry
-        PyImGui.text(f'{index + 1}. {label}')
-        PyImGui.same_line(0.0, 6.0)
-        if PyImGui.button(f'Remove##plan{size}-{index}'):
-            remove_index = index
-    if remove_index >= 0:
-        del entries[remove_index]
-        _save_settings()
-        _request_rebuild()
-
-    if accounts:
-        account_index = max(0, min(_plan_account_index[size], len(accounts) - 1))
-        PyImGui.set_next_item_width(220)
-        account_index = PyImGui.combo(f'Account##plan{size}', account_index, accounts)
-        _plan_account_index[size] = account_index
-        PyImGui.same_line(0.0, 6.0)
-        if PyImGui.button(f'Add account##plan{size}'):
-            entry = accounts[account_index]
-            if entry not in entries:
-                entries.append(entry)
-                _save_settings()
-                _request_rebuild()
-
-    hero_index = max(0, min(_plan_hero_index[size], len(hero_labels) - 1))
-    PyImGui.set_next_item_width(220)
-    hero_index = PyImGui.combo(f'Hero##plan{size}', hero_index, hero_labels)
-    _plan_hero_index[size] = hero_index
-    PyImGui.same_line(0.0, 6.0)
-    if PyImGui.button(f'Add hero##plan{size}'):
-        entry = f'{HERO_PREFIX}{heroes[hero_index]}'
-        if entry not in entries:
-            entries.append(entry)
-            _save_settings()
-            _request_rebuild()
+    sender = str(Player.GetAccountEmail() or '')
+    candidates: list[tuple[str, str]] = []
+    try:
+        accounts = GLOBAL_CACHE.ShMem.GetAllAccountData()
+    except Exception:
+        return candidates
+    for account in accounts:
+        email = str(getattr(account, 'AccountEmail', '') or '')
+        if not email or email == sender:
+            continue
+        name = str(
+            getattr(account, 'CharacterName', '')
+            or getattr(getattr(account, 'AgentData', None), 'CharacterName', '')
+            or ''
+        )
+        candidates.append((email, f'{name} ({email})' if name else email))
+    candidates.sort(key=lambda entry: entry[1].lower())
+    return candidates
 
 
-def _draw_party_plans() -> None:
-    """The `Party` tab: one collapsing group per outpost party size."""
+def _draw_party_plan_column(size: int, options: Sequence[tuple[str, str]]) -> bool:
+    """One party-size column: a dropdown per slot. Returns True when it changed.
+
+    An entry already held by another slot of this column is not offered again: one party
+    cannot hold the same alt or the same hero twice, and filtering the list is where that
+    rule belongs -- the stored side drops repeats too, so a hand-edited INI cannot
+    smuggle one in.
+    """
+    slots = max(0, size - 1)
+    plan = _party_plans.setdefault(size, [])
+    while len(plan) < slots:
+        plan.append('')
+    del plan[slots:]
+
+    changed = False
+    # A duplicate that got past the stored side could not be shown at all (the combo
+    # refuses to offer it), so it is dropped instead of left invisible.
+    seen: set[str] = set()
+    for index in range(slots):
+        entry = plan[index]
+        if not entry:
+            continue
+        if entry in seen:
+            plan[index] = ''
+            changed = True
+        else:
+            seen.add(entry)
+
+    for slot in range(slots):
+        selected = plan[slot]
+        taken = {entry for index, entry in enumerate(plan) if index != slot and entry}
+        values: list[str] = ['']
+        labels: list[str] = ['(none)']
+        for value, label in options:
+            if value in taken:
+                continue
+            values.append(value)
+            labels.append(label)
+        index = values.index(selected) if selected in values else 0
+        new_index = PyImGui.combo(f'Slot {slot + 1}##partyplan{size}_{slot}', index, labels)
+        if new_index != index:
+            plan[slot] = values[new_index]
+            changed = True
+    return changed
+
+
+def _draw_party_plan_tab() -> None:
+    """Party tab: which alts and heroes each party size brings.
+
+    Three columns, one per size the vanquish outposts offer. The run reads the column
+    matching the outpost it travelled to, at run time, so the same config works for 4, 6
+    and 8 player maps without switching anything. Heroes come from this account's own
+    roster; an alt's heroes are never used.
+    """
     tree = botting_tree
     locked = bool(tree is not None and tree.IsStarted())
     if locked:
@@ -2402,17 +2388,55 @@ def _draw_party_plans() -> None:
             'Stop the bot before changing the party plans.',
             (255, 190, 80, 255),
         )
-    PyImGui.text_disabled(
-        'The plan of the outpost the party stands in decides who is summoned, who is '
-        'invited and which heroes this account loads. An empty plan invites everyone.'
-    )
-    PyImGui.separator()
     PyImGui.begin_disabled(locked)
-    accounts = _plan_account_choices()
-    heroes = [int(hero) for hero in HeroType if int(hero) > 0]
-    hero_labels = [f'{_hero_label(hero)} ({hero})' for hero in heroes]
-    for size in PARTY_SIZES:
-        _draw_party_plan_group(size, accounts, heroes, hero_labels)
+
+    candidates = _party_plan_candidates()
+    options: list[tuple[str, str]] = list(candidates)
+    for hero_id in HERO_CHOICES:
+        options.append((f'{HERO_PREFIX}{hero_id}', f'{_hero_label(hero_id)} (hero)'))
+
+    # A stored account that is not visible right now (offline, or not sharing memory
+    # yet) still belongs in the list: dropping it would leave the slot showing "(none)"
+    # while the config keeps the value the run would use. Heroes are always listed, so
+    # this only ever adds stale emails.
+    known = {value for value, _label in options}
+    for plan in _party_plans.values():
+        for entry in plan:
+            if entry and entry not in known:
+                known.add(entry)
+                options.append((entry, f'{entry} (not visible)'))
+
+    PyImGui.text_wrapped(
+        'Pick which alts and heroes each party size brings. The size comes from the '
+        'vanquish outpost the run travels to: 4, 6 or 8. Heroes are added by this '
+        'account, not by the alts. A size with every slot on "(none)" keeps the previous '
+        'behaviour and invites every account already on the map.'
+    )
+    if not candidates:
+        PyImGui.text_colored(
+            'No other accounts visible in shared memory: only heroes are offered.',
+            (255, 190, 80, 255),
+        )
+    PyImGui.separator()
+
+    changed = False
+    if PyImGui.begin_table(
+        'pyquishai_party_plan',
+        len(PARTY_SIZES),
+        PyImGui.TableFlags.Borders | PyImGui.TableFlags.RowBg | PyImGui.TableFlags.SizingStretchSame,
+    ):
+        for size in PARTY_SIZES:
+            PyImGui.table_setup_column(f'{size} Man')
+        PyImGui.table_next_row()
+        for column, size in enumerate(PARTY_SIZES):
+            PyImGui.table_set_column_index(column)
+            PyImGui.text(f'{size} Man')
+            changed = _draw_party_plan_column(size, options) or changed
+        PyImGui.end_table()
+
+    if changed:
+        _save_settings()
+        _request_rebuild()
     PyImGui.end_disabled()
 
 
@@ -2792,7 +2816,7 @@ def main() -> None:
         additional_ui=_draw_run_status,
         extra_tabs=[
             ('Config', _draw_config),
-            ('Party', _draw_party_plans),
+            ('Party', _draw_party_plan_tab),
             ('Consumables', _draw_consumables),
         ],
     )
