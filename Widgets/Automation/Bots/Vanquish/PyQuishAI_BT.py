@@ -1453,11 +1453,12 @@ def _build_run_preparation(definition: VanquishDefinition) -> BehaviorTree:
         name=f'Prepare:{definition.map_name}',
         map_id_or_name=definition.outpost_id,
         # A low-traffic district: the wrapper prepends `BT.Travel(..., random_travel=True)`,
-        # which skips the trip when the map is current and picks a district at random from
-        # the pool otherwise. `eu_asia` is the widest pool the library offers; the default
-        # is `eu`.
+        # which skips the trip when the map is current and otherwise picks a district at
+        # random from the pool. `eu` is the wrapper's own default (the Italian, Spanish,
+        # Polish and Russian channels); it is spelled out so nobody has to go looking for
+        # which pool the run uses.
         random_travel=True,
-        region_pool='eu_asia',
+        region_pool='eu',
         hard_mode=True,
         children=children,
     )
