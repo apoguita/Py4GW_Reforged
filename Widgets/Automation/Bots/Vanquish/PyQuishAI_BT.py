@@ -2,6 +2,7 @@ from __future__ import annotations
 from typing import cast
 
 import importlib
+import inspect
 import os
 import time
 from collections.abc import Callable
@@ -1232,6 +1233,25 @@ def _build_hero_load(hero_ids: Sequence[int]) -> BehaviorTree:
     )
 
 
+def _invite_accepts_only_emails() -> bool:
+    """Whether the loaded library's invite takes a recipient list.
+
+    `InviteAllAccounts` gained `only_emails` for the party plans. A client keeps the
+    library it imported at injection, so a widget reload can find the older signature;
+    the plan then stands down instead of raising inside the tree, where a failure would
+    make the planner restart the step on every tick.
+    """
+    try:
+        parameters = inspect.signature(RoutinesBT.Multibox.InviteAllAccounts).parameters
+    except (TypeError, ValueError):
+        return False
+    return 'only_emails' in parameters
+
+
+_INVITE_ACCEPTS_ONLY_EMAILS = _invite_accepts_only_emails()
+_PLAN_FALLBACK_LOGGED = False
+
+
 def _build_party_from_plan_or_all(_node: BehaviorTree.Node) -> BehaviorTree:
     """The party tree for this outpost, shared by the form and the rebuild steps.
 
@@ -1259,6 +1279,25 @@ def _build_party_from_plan_or_all(_node: BehaviorTree.Node) -> BehaviorTree:
         )
 
     hero_ids, plan_emails = _split_plan(plan)
+
+    global _PLAN_FALLBACK_LOGGED
+    if plan_emails and not _INVITE_ACCEPTS_ONLY_EMAILS:
+        if not _PLAN_FALLBACK_LOGGED:
+            _PLAN_FALLBACK_LOGGED = True
+            PySystem.Console.Log(
+                MODULE_NAME,
+                'The loaded library predates InviteAllAccounts(only_emails): the party '
+                'plan stands down and every account on the map is invited, as before. '
+                'Restart the client to apply the plan.',
+                PySystem.Console.MessageType.Warning,
+            )
+        return BT.CreateParty(
+            multibox_invite=True,
+            timeout_ms=REMOTE_PARTY_TIMEOUT_MS,
+            poll_interval_ms=100,
+            log=True,
+        )
+
     children: list[BehaviorTree] = [
         BT.CreateParty(multibox_invite=False, log=True),
     ]
