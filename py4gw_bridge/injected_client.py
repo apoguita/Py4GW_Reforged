@@ -120,8 +120,20 @@ class BridgeClientState:
         self.socket_thread.start()
 
     def stop(self):
+        """Ask the socket thread to flush what is queued and close.
+
+        The reply to the command that triggered a widget reload is queued before the
+        manager disables this widget at the end of the same frame, so it may still be in
+        the outbox when the reload reaches here. Closing the socket first loses it and
+        the caller sees a timeout for a command that did happen, which is exactly what
+        `widgets.reload` reports today. The loop owns the socket, so it flushes and
+        closes; this waits for it, bounded, because a module reload follows.
+        """
         self.stop_evt.set()
         self.connected = False
+        thread = self.socket_thread
+        if thread is not None and thread.is_alive() and thread is not threading.current_thread():
+            thread.join(timeout=1.0)
         try:
             if self.sock:
                 self.sock.close()
@@ -192,6 +204,8 @@ class BridgeClientState:
     def _socket_loop(self):
         while not self.stop_evt.is_set():
             if not self.connected:
+                if self.stop_evt.is_set():
+                    break
                 self._try_connect()
                 time.sleep(0.25)
                 continue
@@ -216,6 +230,19 @@ class BridgeClientState:
                     pass
                 self.sock = None
                 time.sleep(1.0)
+
+        # Leaving: the outbox can still hold the reply to the command that stopped this
+        # client (a widget reload does exactly that), so flush before closing.
+        try:
+            self._flush_outbox()
+        except Exception:
+            pass
+        try:
+            if self.sock:
+                self.sock.close()
+        except Exception:
+            pass
+        self.sock = None
 
 
 STATE = BridgeClientState()
