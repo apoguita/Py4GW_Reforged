@@ -1,4 +1,5 @@
 from __future__ import annotations
+from typing import Any
 from typing import cast
 
 import importlib
@@ -789,6 +790,136 @@ def _selected_maps() -> tuple[str, ...]:
 def _selected_map() -> str:
     maps = _selected_maps()
     return maps[max(0, min(map_index, len(maps) - 1))]
+
+
+# ---- Bridge config surface ---------------------------------------------------
+# The bridge resolves these two by name, the same way it resolves
+# `ensure_botting_tree`, so a caller never has to poke module globals: a write goes
+# through the same path the Config tab uses, including the rebuild request, and is
+# refused while a run is in progress for the same reason the tab disables its panel.
+_BRIDGE_CONFIG_WRITABLE: tuple[str, ...] = (
+    'region',
+    'map',
+    'loop_runs',
+    'auto_loot',
+    'forward_clear_radius',
+    'reverse_clear_radius_1',
+    'reverse_clear_radius_2',
+)
+
+
+def _config_error(code: str, message: str) -> dict[str, Any]:
+    return {'error': {'code': code, 'message': message}}
+
+
+def _config_locked() -> dict[str, Any] | None:
+    """The condition the Config tab uses to disable its whole panel."""
+    tree = botting_tree
+    if tree is not None and tree.IsStarted():
+        return _config_error(
+            'locked',
+            'a run is in progress; stop the bot before changing its configuration',
+        )
+    return None
+
+
+def bridge_config_get() -> dict[str, Any]:
+    """Report the configuration a bridge caller may read, and what it may write."""
+    tree = botting_tree
+    locked = bool(tree is not None and tree.IsStarted())
+    return {
+        'region': _selected_region(),
+        'map': _selected_map(),
+        'loop_runs': bool(loop_runs),
+        'auto_loot': bool(auto_loot),
+        'forward_clear_radius': int(forward_clear_radius),
+        'reverse_clear_radius_1': int(reverse_clear_radius_1),
+        'reverse_clear_radius_2': int(reverse_clear_radius_2),
+        'regions': list(REGIONS),
+        'maps': list(_selected_maps()),
+        'locked': locked,
+        'writable': not locked,
+        'writable_keys': list(_BRIDGE_CONFIG_WRITABLE),
+    }
+
+
+def bridge_config_set(values: dict[str, Any] | None) -> dict[str, Any]:
+    """Apply a subset of the writable keys, or refuse with a reason.
+
+    Every value is validated before anything is applied, so a call that names an
+    unknown region leaves the configuration untouched instead of half-written. The
+    order mirrors the Config tab: a region change resets the map to the first one,
+    and anything that alters the plan asks for a rebuild.
+    """
+    global region_index
+    global map_index
+    global loop_runs
+    global auto_loot
+    global forward_clear_radius
+    global reverse_clear_radius_1
+    global reverse_clear_radius_2
+
+    changes = dict(values or {})
+    unknown = sorted(key for key in changes if key not in _BRIDGE_CONFIG_WRITABLE)
+    if unknown:
+        return _config_error(
+            'unknown_key',
+            f"not writable: {', '.join(unknown)}; writable: {', '.join(_BRIDGE_CONFIG_WRITABLE)}",
+        )
+
+    refused = _config_locked()
+    if refused is not None:
+        return refused
+
+    current_region = _selected_region()
+    region = str(changes.get('region', current_region) or '')
+    if region not in REGIONS:
+        return _config_error(
+            'unknown_region',
+            f"{region!r} is not a region; regions: {', '.join(REGIONS)}",
+        )
+
+    maps = list(MAP_CATALOG.get(region, ()))
+    if 'map' in changes:
+        map_name = str(changes.get('map') or '')
+    elif region == current_region:
+        map_name = _selected_map()
+    else:
+        map_name = maps[0] if maps else ''
+    if map_name and map_name not in maps:
+        return _config_error(
+            'unknown_map',
+            f"{map_name!r} is not in {region}; maps: {', '.join(maps)}",
+        )
+
+    radii: dict[str, int] = {}
+    for key in ('forward_clear_radius', 'reverse_clear_radius_1', 'reverse_clear_radius_2'):
+        if key not in changes:
+            continue
+        try:
+            radii[key] = max(1200, min(10000, int(changes[key])))
+        except (TypeError, ValueError):
+            return _config_error('invalid_value', f'{key} must be an integer')
+
+    if 'region' in changes:
+        region_index = REGIONS.index(region)
+        map_index = 0
+    if map_name:
+        map_index = maps.index(map_name)
+    if 'loop_runs' in changes:
+        loop_runs = bool(changes['loop_runs'])
+    if 'auto_loot' in changes:
+        auto_loot = bool(changes['auto_loot'])
+    for key, value in radii.items():
+        if key == 'forward_clear_radius':
+            forward_clear_radius = value
+        elif key == 'reverse_clear_radius_1':
+            reverse_clear_radius_1 = value
+        else:
+            reverse_clear_radius_2 = value
+
+    _request_rebuild()
+    return bridge_config_get()
 
 
 def _load_transit_data(module: object, map_name: str) -> tuple[tuple[int, ...], tuple[list[object], ...]]:
