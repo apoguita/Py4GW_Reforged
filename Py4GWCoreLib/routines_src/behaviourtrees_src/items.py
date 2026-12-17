@@ -69,7 +69,6 @@ from ...UIManager import (
 )
 from ...enums import CONSUMABLE_MODELID_TO_EFFECT_NAME
 from ...enums_src.Item_enums import Bags, Rarity, SalvageMode
-from ...enums_src.GameData_enums import Range
 from ...Item import Bag, Item
 from Sources.frenkeyLib.ItemHandling.Items.item_snapshot import ItemSnapshot
 from Sources.frenkeyLib.ItemHandling.UIManagerExtensions import UIManagerExtensions
@@ -79,7 +78,6 @@ from ...py4gwcorelib_src.system_settings.loot_filters import LootFilters
 from ...py4gwcorelib_src.BehaviorTree import BehaviorTree
 from .composite import BTComposite
 from .player import BTPlayer
-from .movement import BTMovement
 from ...FrameTree import Frame, FrameId, FrameKeyError
 
 
@@ -258,6 +256,120 @@ def select_salvage_kit(
     else:
         preferred = []
     return min(preferred, key=lambda kit: (kit.uses, kit.item_id)) if preferred else None
+
+
+class _GroundItemPickup:
+    """Shared BT item interaction: native click first, avoidance only on a stall."""
+
+    def __init__(self) -> None:
+        self.target_id = 0
+        self.map_id: int | None = None
+        self.best_distance: float | None = None
+        self.progress_at: float | None = None
+        self.last_click_at: float | None = None
+        self.first_click_at = 0.0
+        self.approach: BehaviorTree | None = None
+        self.approach_deadline = 0.0
+        self.recovery_attempted = False
+
+    def _clear_approach(self) -> None:
+        if self.approach is not None:
+            self.approach.reset()
+        self.approach = None
+        self.approach_deadline = 0.0
+
+    def reset(self) -> None:
+        self._clear_approach()
+        self.target_id = 0
+        self.map_id = None
+        self.best_distance = None
+        self.progress_at = None
+        self.last_click_at = None
+        self.first_click_at = 0.0
+        self.recovery_attempted = False
+
+    def tick(self, agent_id: int, now: float, remaining_ms: int,
+             interval_ms: int, log: bool = False) -> bool:
+        """Return True only when a native interaction was dispatched."""
+        from ...Map import Map
+        from ..Checks import Checks
+        from ...enums_src.GameData_enums import Range
+
+        if not Checks.Map.MapValid() or Map.IsMapLoading() or not Agent.IsValid(agent_id):
+            self.reset()
+            return False
+        map_id = Map.GetMapID()
+        if self.map_id is not None and self.map_id != map_id:
+            self.reset()
+            return False
+        if self.target_id != agent_id:
+            self.reset()
+            self.target_id = agent_id
+            self.map_id = map_id
+
+        # Observe native movement without replacing normal successful pickups.
+        try:
+            target_xy = Agent.GetXY(agent_id)
+            distance = math.dist(Player.GetXY(), target_xy)
+            if not math.isfinite(distance):
+                raise ValueError("non-finite item distance")
+        except Exception as exc:
+            _log("GroundItemPickup", f"Cannot measure item distance: {exc}",
+                 log=log, message_type=Console.MessageType.Warning)
+            self._clear_approach()
+            distance = None
+            target_xy = None
+            self.best_distance = None
+            self.progress_at = None
+
+        tolerance = max(80.0, float(Range.Touch.value))
+        if distance is not None:
+            if self.best_distance is None or distance < self.best_distance - 20.0:
+                self.best_distance = distance
+                self.progress_at = now
+
+            if distance <= tolerance:
+                self._clear_approach()
+            elif (self.approach is None and not self.recovery_attempted
+                  and self.last_click_at is not None and self.progress_at is not None
+                  and now - max(self.progress_at, self.first_click_at) >= 1.5
+                  and remaining_ms >= 1500 and target_xy is not None):
+                # Reuse the official movement implementation, once per target.
+                # Leave time for the native click to finish the pickup.
+                from .movement import BTMovement
+
+                budget_ms = min(4000, remaining_ms - 500)
+                self.recovery_attempted = True
+                self.approach_deadline = now + budget_ms / 1000.0
+                self.approach = BTMovement.Move(
+                    x=target_xy[0], y=target_xy[1], tolerance=tolerance,
+                    timeout_ms=budget_ms, pause_on_combat=False,
+                    flag_heroes_to_waypoint=False, avoid_obstacles=True,
+                    avoid_gadgets=True, allow_strafe_recovery=False, log=log,
+                )
+                _log("GroundItemPickup", f"Native pickup stalled for {agent_id}; trying BT avoidance.", log=log)
+
+        if self.approach is not None:
+            if now < self.approach_deadline:
+                result = self.approach.tick()
+                if result == BehaviorTree.NodeState.RUNNING:
+                    return False
+            self._clear_approach()
+            # Move may finish on a map transition; never interact in that case.
+            if (not Checks.Map.MapValid() or Map.IsMapLoading()
+                    or Map.GetMapID() != map_id or not Agent.IsValid(agent_id)):
+                self.reset()
+                return False
+            # Whether avoidance succeeded or failed, resume the existing native pickup.
+
+        if self.last_click_at is not None and now - self.last_click_at < max(0, interval_ms) / 1000.0:
+            return False
+        if self.last_click_at is None:
+            self.first_click_at = now
+        self.last_click_at = now
+        Player.ChangeTarget(agent_id)
+        Player.Interact(agent_id, False)
+        return True
 
 
 class BTItems:
@@ -1146,6 +1258,7 @@ class BTItems:
     def LootItems(distance: float, timeout_ms: int = 10000, aftercast_ms: int = 500) -> BehaviorTree:
         """
         Build a tree that loots nearby items until no loot remains, inventory fills, or timeout expires.
+        Uses native pickup with shared, bounded obstacle-avoidance recovery if movement stalls.
 
         Meta:
           Expose: true
@@ -1161,27 +1274,36 @@ class BTItems:
             "claimed_item_agent_id": 0,
         }
 
+        pickup = _GroundItemPickup()
+
+        def _clear_claim() -> None:
+            if state["claimed_item_agent_id"]:
+                clear_loot_lock(int(state["claimed_item_agent_id"]))
+                state["claimed_item_agent_id"] = 0
+
+        def _reset() -> None:
+            pickup.reset()
+            _clear_claim()
+            state["started_at"] = 0.0
+            state["last_item_agent_id"] = 0
+
         def _loot_items() -> BehaviorTree.NodeState:
             if state["started_at"] == 0.0:
                 state["started_at"] = time.monotonic()
 
             if GLOBAL_CACHE.Inventory.GetFreeSlotCount() <= 0:
-                state["started_at"] = 0.0
+                _reset()
                 return BehaviorTree.NodeState.SUCCESS
 
             loot_array = LootFilters().GetLootArray(distance)
             if not loot_array:
-                state["started_at"] = 0.0
-                if state["claimed_item_agent_id"]:
-                    clear_loot_lock(state["claimed_item_agent_id"])
-                    state["claimed_item_agent_id"] = 0
+                _reset()
                 return BehaviorTree.NodeState.SUCCESS
 
-            if (time.monotonic() - state["started_at"]) * 1000 >= timeout_ms:
-                state["started_at"] = 0.0
-                if state["claimed_item_agent_id"]:
-                    clear_loot_lock(state["claimed_item_agent_id"])
-                    state["claimed_item_agent_id"] = 0
+            now = time.monotonic()
+            remaining_ms = int(timeout_ms - (now - state["started_at"]) * 1000)
+            if remaining_ms <= 0:
+                _reset()
                 return BehaviorTree.NodeState.SUCCESS
 
             item_agent_id = 0
@@ -1190,30 +1312,36 @@ class BTItems:
                 if owner_id == 0:
                     if post_loot_lock(candidate_item_id) < 0:
                         continue
+                    if state["claimed_item_agent_id"] != candidate_item_id:
+                        _clear_claim()
                     state["claimed_item_agent_id"] = candidate_item_id
                 else:
-                    state["claimed_item_agent_id"] = 0
+                    _clear_claim()
                 item_agent_id = candidate_item_id
                 break
             if item_agent_id == 0:
-                state["started_at"] = 0.0
+                _reset()
                 return BehaviorTree.NodeState.SUCCESS
 
             state["last_item_agent_id"] = item_agent_id
-            Player.ChangeTarget(item_agent_id)
-            Player.Interact(item_agent_id, False)
+            pickup.tick(item_agent_id, now, remaining_ms, interval_ms=0)
             if not Agent.IsValid(item_agent_id) and state["claimed_item_agent_id"]:
-                clear_loot_lock(state["claimed_item_agent_id"])
-                state["claimed_item_agent_id"] = 0
+                _clear_claim()
+                pickup.reset()
             elif Agent.IsValid(item_agent_id):
                 live_loot = LootFilters().GetLootArray(distance)
                 if item_agent_id not in live_loot and state["claimed_item_agent_id"]:
-                    clear_loot_lock(state["claimed_item_agent_id"])
-                    state["claimed_item_agent_id"] = 0
+                    _clear_claim()
+                    pickup.reset()
             return BehaviorTree.NodeState.RUNNING
 
+        class _LootActionNode(BehaviorTree.ActionNode):
+            def reset(self) -> None:
+                _reset()
+                super().reset()
+
         return BehaviorTree(
-            BehaviorTree.ActionNode(
+            _LootActionNode(
                 name="LootItems",
                 action_fn=_loot_items,
                 aftercast_ms=aftercast_ms,
@@ -2557,8 +2685,8 @@ class BTItems:
         """
         Pick up the nearest ground item matching one of the supplied model IDs.
 
-        The routine resolves the matching ground-item agent, approaches it through
-        the shared BTMovement reactive-avoidance core, then interacts at pickup range.
+        Uses the shared BT ground-item interaction, with native pickup first
+        and bounded obstacle avoidance recovery if the native approach stalls.
 
         Meta:
         Expose: true
@@ -2567,7 +2695,7 @@ class BTItems:
         Purpose: Find and pick up a specific nearby ground item by model ID.
         UserDescription: Use this for bundles, torches, quest objects, or other
         ground items that should be picked up by the local account.
-        Notes: Does not use LootConfig, multibox loot, or shared loot locks. Ground-item approach inherits BTMovement obstacle avoidance.
+        Notes: Does not use LootConfig, multibox loot, or shared loot locks.
         """
         accepted_model_ids = (
             {int(model_ids)}
@@ -2581,11 +2709,10 @@ class BTItems:
         state = {
             "started_at": 0.0,
             "target_agent_id": 0,
-            "last_interaction_at": 0.0,
             "interacted": False,
-            "approach_tree": None,
-            "approach_target_xy": None,
         }
+
+        pickup = _GroundItemPickup()
 
         def _trace(message: str) -> None:
             if log:
@@ -2598,13 +2725,8 @@ class BTItems:
         def _reset() -> None:
             state["started_at"] = 0.0
             state["target_agent_id"] = 0
-            state["last_interaction_at"] = 0.0
+            pickup.reset()
             state["interacted"] = False
-            approach_tree = state.get("approach_tree")
-            if isinstance(approach_tree, BehaviorTree):
-                approach_tree.reset()
-            state["approach_tree"] = None
-            state["approach_target_xy"] = None
 
         def _item_exists(agent_id: int) -> bool:
             if agent_id <= 0:
@@ -2684,7 +2806,7 @@ class BTItems:
 
             return 0
 
-        def _pickup_item(node: BehaviorTree.Node) -> BehaviorTree.NodeState:
+        def _pickup_item() -> BehaviorTree.NodeState:
             now = time.monotonic()
 
             if not accepted_model_ids:
@@ -2720,6 +2842,7 @@ class BTItems:
                         return BehaviorTree.NodeState.SUCCESS
 
                     state["target_agent_id"] = 0
+                    pickup.reset()
                     return BehaviorTree.NodeState.RUNNING
 
             if target_agent_id <= 0:
@@ -2740,99 +2863,21 @@ class BTItems:
                     f"{target_agent_id}."
                 )
 
-            try:
-                target_x, target_y = Agent.GetXY(target_agent_id)
-                player_x, player_y = Player.GetXY()
-                target_xy = (float(target_x), float(target_y))
-                distance_to_item = math.dist((float(player_x), float(player_y)), target_xy)
-            except Exception:
-                target_xy = None
-                distance_to_item = 0.0
-
-            pickup_tolerance = max(80.0, float(Range.Touch.value))
-            if target_xy is not None and distance_to_item > pickup_tolerance:
-                approach_tree = state.get("approach_tree")
-                approach_target_xy = state.get("approach_target_xy")
-                if (
-                    not isinstance(approach_tree, BehaviorTree)
-                    or approach_target_xy is None
-                    or math.dist(approach_target_xy, target_xy) > 20.0
-                ):
-                    if isinstance(approach_tree, BehaviorTree):
-                        approach_tree.reset()
-                    approach_tree = BTMovement.Move(
-                        x=target_xy[0],
-                        y=target_xy[1],
-                        tolerance=pickup_tolerance,
-                        timeout_ms=max(1_000, int(timeout_ms)),
-                        pause_on_combat=False,
-                        flag_heroes_to_waypoint=False,
-                        avoid_obstacles=True,
-                        avoid_gadgets=True,
-                        log=log,
-                    )
-                    state["approach_tree"] = approach_tree
-                    state["approach_target_xy"] = target_xy
-                    _trace(
-                        f"Approaching item agent {target_agent_id} through the shared reactive movement core."
-                    )
-
-                approach_tree.blackboard = node.blackboard
-                approach_result = approach_tree.tick()
-                if approach_result == BehaviorTree.NodeState.RUNNING:
-                    return BehaviorTree.NodeState.RUNNING
-                if approach_result == BehaviorTree.NodeState.FAILURE:
-                    _trace(
-                        f"Reactive approach failed for item agent {target_agent_id}."
-                    )
-                    approach_tree.reset()
-                    state["approach_tree"] = None
-                    state["approach_target_xy"] = None
-                    return BehaviorTree.NodeState.FAILURE
-
-                approach_tree.reset()
-                state["approach_tree"] = None
-                state["approach_target_xy"] = None
-
-            interval_s = (
-                max(
-                    0,
-                    int(interaction_interval_ms),
-                )
-                / 1000.0
-            )
-
-            if (
-                now
-                - float(
-                    state["last_interaction_at"]
-                )
-                < interval_s
-            ):
-                return BehaviorTree.NodeState.RUNNING
-
-            # Remember whether this is the first interaction attempt.
-            first_interaction = not bool(
-                state["interacted"]
-            )
-
-            state["last_interaction_at"] = now
-            state["interacted"] = True
-
-            Player.ChangeTarget(target_agent_id)
-            Player.Interact(target_agent_id, False)
-
-            # Keep retrying every tick, but only log the first attempt.
-            if first_interaction:
-                _trace(
-                    f"Interacting with item agent "
-                    f"{target_agent_id}."
-                )
+            remaining_ms = int(max(1, int(timeout_ms)) - (now - float(state["started_at"])) * 1000.0)
+            if pickup.tick(target_agent_id, now, remaining_ms, interaction_interval_ms, log):
+                if not state["interacted"]:
+                    _trace(f"Interacting with item agent {target_agent_id}.")
+                state["interacted"] = True
 
             return BehaviorTree.NodeState.RUNNING
 
+        class _PickupActionNode(BehaviorTree.ActionNode):
+            def reset(self) -> None:
+                _reset()
+                super().reset()
+
         return BehaviorTree(
-            BehaviorTree.ActionNode(
+            _PickupActionNode(
                 name="PickupGroundItemByModelID",
                 action_fn=_pickup_item,
                 aftercast_ms=aftercast_ms,
