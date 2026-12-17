@@ -140,6 +140,7 @@ for _support_module in ("_modules.NicholasFarmBase", "_modules.NicholasFarms"):
 importlib.invalidate_caches()
 
 from _modules.NicholasFarmBase import (
+    bind_guild_hall_option,
     build_exchange_steps,
     build_execution_steps,
     check_target_item_count,
@@ -188,6 +189,19 @@ Credits:
 
 _SETTINGS_FILE = "Widgets/Automation/Bots/Farmers/Nicholas/Nicholas Farm Manager.ini"
 _settings = Settings(_SETTINGS_FILE, "global")
+
+_GH_SECTION = "Config"
+_GH_KEY = "TravelToGuildHallAfterRun"
+
+
+def _travel_to_guild_hall() -> bool:
+    """The guild hall return option, read from this widget's own settings."""
+    return bool(_settings.get_bool(_GH_SECTION, _GH_KEY, False))
+
+
+# The bot module asks this widget for the option instead of opening the settings
+# file a second time.
+bind_guild_hall_option(_travel_to_guild_hall)
 
 _initialized = False
 _selected_index = 0
@@ -875,6 +889,16 @@ def _draw_config_tab() -> None:
     if new_gift_accounts != gift_accounts:
         _set_gift_account_count(new_gift_accounts)
         gift_accounts = new_gift_accounts
+
+    travel_gh = _travel_to_guild_hall()
+    new_travel_gh = bool(
+        PyImGui.checkbox(
+            "Travel to the guild hall when a run finishes",
+            travel_gh,
+        )
+    )
+    if new_travel_gh != travel_gh:
+        _settings.set(_GH_SECTION, _GH_KEY, bool(new_travel_gh))
 
     target = _target_for_farm(farm)
 
