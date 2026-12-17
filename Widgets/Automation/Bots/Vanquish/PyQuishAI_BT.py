@@ -333,7 +333,6 @@ loop_runs = False
 # repeats Prepare, route, sweeps and completion; a filled queue owns the plan shape and
 # an empty one runs the map selected in the combos.
 vanquish_queue: list[tuple[str, str]] = []
-auto_loot = True
 # Staging flow: take the Zaishen vanquish at Embark Beach before running the map.
 take_zquest = True
 forward_clear_radius = 2500
@@ -832,7 +831,6 @@ _BRIDGE_CONFIG_WRITABLE: tuple[str, ...] = (
     'region',
     'map',
     'loop_runs',
-    'auto_loot',
     'forward_clear_radius',
     'reverse_clear_radius_1',
     'reverse_clear_radius_2',
@@ -862,7 +860,6 @@ def bridge_config_get() -> dict[str, Any]:
         'region': _selected_region(),
         'map': _selected_map(),
         'loop_runs': bool(loop_runs),
-        'auto_loot': bool(auto_loot),
         'forward_clear_radius': int(forward_clear_radius),
         'reverse_clear_radius_1': int(reverse_clear_radius_1),
         'reverse_clear_radius_2': int(reverse_clear_radius_2),
@@ -885,7 +882,6 @@ def bridge_config_set(values: dict[str, Any] | None) -> dict[str, Any]:
     global region_index
     global map_index
     global loop_runs
-    global auto_loot
     global forward_clear_radius
     global reverse_clear_radius_1
     global reverse_clear_radius_2
@@ -939,8 +935,6 @@ def bridge_config_set(values: dict[str, Any] | None) -> dict[str, Any]:
         map_index = maps.index(map_name)
     if 'loop_runs' in changes:
         loop_runs = bool(changes['loop_runs'])
-    if 'auto_loot' in changes:
-        auto_loot = bool(changes['auto_loot'])
     for key, value in radii.items():
         if key == 'forward_clear_radius':
             forward_clear_radius = value
@@ -1457,7 +1451,6 @@ def _build_run_preparation(definition: VanquishDefinition) -> BehaviorTree:
             # drops the party traffic and `_build_form_party` skips itself, leaving the
             # run working the map with the leader alone.
             multi_account=True,
-            auto_loot=auto_loot,
             resurrection_scroll=False,
         ),
     ]
@@ -2016,7 +2009,10 @@ def _configure_upkeep(tree: BottingTree) -> None:
     and Shards Of Orr BTs use).
     """
     tree.Config.ConfigureUpkeep(
-        looting_enabled=auto_loot,
+        # The tree owns this switch: its Settings tab has the `Looting` checkbox that calls
+        # `SetLootingEnabled`. Re-pushing a value from here would silently undo that choice
+        # every time the upkeep is reconfigured, so the current state is passed through.
+        looting_enabled=bool(tree.looting_enabled),
         resurrection_scroll=False,
         enable_party_wipe_recovery=True,
         heroai_state_logging=True,
@@ -2045,7 +2041,6 @@ def ensure_botting_tree() -> BottingTree:
             repeat=loop_runs,
             reset=False,
             multi_account=True,
-            auto_loot=auto_loot,
             configure_fn=_configure_upkeep,
         )
         botting_tree.UI.override_draw_help(_draw_help)
@@ -2563,7 +2558,6 @@ def _draw_config() -> None:
     global region_index
     global map_index
     global loop_runs
-    global auto_loot
     global take_zquest
     global forward_clear_radius
     global reverse_clear_radius_1
@@ -2594,11 +2588,6 @@ def _draw_config() -> None:
     new_loop_runs = PyImGui.checkbox('Repeat completed vanquish', loop_runs)
     if new_loop_runs != loop_runs:
         loop_runs = new_loop_runs
-        _request_rebuild()
-
-    new_auto_loot = PyImGui.checkbox('Automatic looting', auto_loot)
-    if new_auto_loot != auto_loot:
-        auto_loot = new_auto_loot
         _request_rebuild()
 
     PyImGui.begin_disabled(loop_runs)
