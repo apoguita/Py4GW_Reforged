@@ -1426,10 +1426,6 @@ def _build_run_preparation(definition: VanquishDefinition) -> BehaviorTree:
     children.extend(
         [
             _action('RecordRunStart', _mark_run_started),
-            # The destination outpost has its own party size, and the game refuses to
-            # travel with a larger group: disband here, travel alone and let the rebuild
-            # at the outpost form the party that size allows.
-            _build_disband_for_travel(),
             _build_transit_tree(definition),
             # The run only learns this outpost's party size by standing in it, so the
             # plan is applied here, after the travel, not when the planner is built.
@@ -1729,11 +1725,16 @@ def _build_form_party() -> BehaviorTree:
 
 
 def _build_disband_for_travel() -> BehaviorTree:
-    """Leave the party before the travel step.
+    """Leave the party before the run travels to the outpost.
 
-    `CreateParty(multibox_invite=False)` is the owning wrapper's "leave the group" flow:
-    it drops players and heroes without summoning or inviting anyone. The party is formed
-    again at the outpost, where the size that applies is that outpost's.
+    `BT.Sequence(map_id_or_name=...)` prepends a travel node to the Prepare step, so the
+    travel happens before any child of that sequence runs; a party larger than the
+    destination allows is refused there and the step times out waiting for the map. This
+    step runs before Prepare for exactly that reason: the leader travels alone and the
+    rebuild at the outpost forms the party its size allows.
+
+    `CreateParty(multibox_invite=False)` is the owning wrapper's leave flow: it drops
+    players and heroes without summoning or inviting anyone.
     """
     return BT.CreateParty(multibox_invite=False, log=True)
 
@@ -1842,6 +1843,12 @@ def get_execution_steps(definition: VanquishDefinition) -> list[tuple[str, Calla
     steps.extend(_staging_steps())
     steps.append(
         (
+            'Leave Party',
+            _build_disband_for_travel,
+        )
+    )
+    steps.append(
+        (
             f'Prepare {definition.map_name}',
             lambda definition=definition: _build_run_preparation(definition),
         )
@@ -1895,6 +1902,10 @@ def _queue_entry_steps(
     """
     suffix = f' (map {int(definition.explorable_id or definition.outpost_id)})'
     steps: list[tuple[str, Callable[[], BehaviorTree]]] = [
+        (
+            f'Leave Party {definition.map_name}',
+            _build_disband_for_travel,
+        ),
         (
             f'Prepare {definition.map_name}',
             lambda definition=definition: _build_run_preparation(definition),
