@@ -1,3 +1,9 @@
+from typing import Callable, cast, Protocol, TypeVar
+from Py4GWCoreLib.HeroAI.custom_skill_src.skill_types import CustomSkill
+
+class _SkillIDLike(Protocol):
+    skill_id: int
+
 from Py4GWCoreLib.HeroAI.custom_skill import CustomSkillClass
 from Py4GWCoreLib.HeroAI.types import SkillType,SkillNature, Skilltarget
 
@@ -26,6 +32,16 @@ from .Quest import Quest
 
 MAX_SKILLS = 8
 MAX_NUM_PLAYERS = 8
+
+class _CustomSkillDataLike(Protocol):
+    custom_skill_data: CustomSkill
+
+
+class _SortableSkillDataLike(_SkillIDLike, _CustomSkillDataLike, Protocol):
+    pass
+
+
+_SortSkill = TypeVar("_SortSkill", bound=_SortableSkillDataLike)
 
 class UniqueSkills:
     def __init__(self):
@@ -125,20 +141,28 @@ def _matches_required_weapon(required_weapon: str) -> bool:
         _, current_weapon_name = Agent.GetWeaponType(player_id)
         return _normalize_weapon_requirement_name(current_weapon_name) == normalized_required_weapon
 
-def _PrioritizeSkills(Skill_Data, Skill_Order):
+def _PrioritizeSkills(
+    Skill_Data: Callable[[int], _SortSkill],
+    Skill_Order: list[int],
+    combat_distance: float = Range.Spellcast.value,
+) -> list[_SortSkill]:
         """
         Create a priority-based skill execution order.
         """
         #initialize skillbar
-        original_skills = []
+        original_skills: list[_SortSkill] = []
         for i in range(MAX_SKILLS):
             original_skills.append(Skill_Data(i+1))
 
         # Initialize the pointer and tracking list
         ptr = 0
         ptr_chk = [False] * MAX_SKILLS
-        ordered_skills = []
-        
+        ordered_skills: list[_SortSkill] = []
+        effective_natures = {
+            id(skill): skill.custom_skill_data.GetDecision(combat_distance).nature
+            for skill in original_skills
+        }
+
         priorities = [
             SkillNature.CustomA,
             SkillNature.Interrupt,
@@ -173,7 +197,8 @@ def _PrioritizeSkills(Skill_Data, Skill_Order):
             #for i in range(ptr,MAX_SKILLS):
             for i in range(MAX_SKILLS):
                 skill = original_skills[i]
-                if not ptr_chk[i] and skill.custom_skill_data.Nature == priority.value:
+                effective_nature = effective_natures[id(skill)]
+                if not ptr_chk[i] and effective_nature == priority.value:
                     Skill_Order[ptr] = i
                     ptr_chk[i] = True
                     ptr += 1
@@ -232,6 +257,7 @@ def _PrioritizeSkills(Skill_Data, Skill_Order):
                 ordered_skills.append(original_skills[i])
         
         return ordered_skills
+
     
 def _IsSkillReady(slot, skill_order, skills, is_skill_enabled):
         original_index = skill_order[slot]
@@ -1253,6 +1279,9 @@ class SkillManager:
     class Autocombat: 
         custom_skill_data_handler = CustomSkillClass()
         class _SkillData:
+            skill_id: int
+            custom_skill_data: CustomSkill
+
             def __init__(self, slot):
                 self.skill_id = GLOBAL_CACHE.SkillBar.GetSkillIDBySlot(slot)  # slot is 1 based
                 self.skillbar_data = GLOBAL_CACHE.SkillBar.GetSkillData(slot)  # Fetch additional data from the skill bar
@@ -1347,7 +1376,7 @@ class SkillManager:
             """
             Create a priority-based skill execution order.
             """
-            self.skills = _PrioritizeSkills(self._SkillData, self.skill_order)
+            self.skills = _PrioritizeSkills(self._SkillData, self.skill_order, self.get_combat_distance())
             
   
         def GetSkills(self):
@@ -1444,6 +1473,10 @@ class SkillManager:
             #return _GetAppropiateTarget(self, slot, Routines.Agents, Routines.Targeting)
  
             v_target = 0
+
+            decision = cast(_CustomSkillDataLike, self.skills[slot]).custom_skill_data.GetDecision(self.get_combat_distance())
+            if decision.target_agent_id is not None:
+                return decision.target_agent_id
 
             targeting_strict = self.skills[slot].custom_skill_data.Conditions.TargetingStrict
             target_allegiance = self.skills[slot].custom_skill_data.TargetAllegiance

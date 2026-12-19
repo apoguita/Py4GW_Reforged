@@ -1,3 +1,5 @@
+from dataclasses import dataclass
+from collections.abc import Callable
 from Py4GWCoreLib import Range
 
 from ..types import SkillNature
@@ -100,12 +102,23 @@ class CastConditions:
     def EnemiesInRangeArea(self, value):
         self.EnemiesInRange = value
 
+@dataclass(frozen=True)
+class SkillDecision:
+    """One skill-owned priority and optional target for a decision frame."""
+
+    nature: int
+    target_agent_id: int | None = None
+
+
 class CustomSkill:
     def __init__(self):
         self.SkillID = 0
         self.SkillType = SkillType.Skill.value
         self.TargetAllegiance = Skilltarget.Enemy.value
         self.Nature = SkillNature.Offensive.value
+        self.DecisionSelector: Callable[[float], SkillDecision] | None = None
+        self._decision_key: tuple[int, int, int, float] | None = None
+        self._decision: SkillDecision | None = None
         self.Conditions = CastConditions()
         # When True, this skill participates in the cross-hero whiteboard:
         # before casting, other heroes in the same IsolationGroupID who see an
@@ -123,3 +136,24 @@ class CustomSkill:
         # CALL_TARGET whiteboard lock before casting, so party members converge
         # on the same spike target.
         self.SpikeLock: bool = False
+
+    def GetDecision(self, combat_distance: float) -> SkillDecision:
+        """Evaluate an opted-in policy once per client frame and context.
+
+        None targets retain the engine's normal targeting; zero explicitly
+        refuses a target. Fixed-priority skills do not touch the runtime cache.
+        """
+        selector = self.DecisionSelector
+        if selector is None:
+            return SkillDecision(self.Nature)
+
+        import PyImGui
+        from Py4GWCoreLib import Map, Player
+
+        key = (PyImGui.get_frame_count(), Map.GetMapID(),
+               Player.GetAgentID(), float(combat_distance))
+        if self._decision_key != key or self._decision is None:
+            decision = selector(combat_distance)
+            self._decision = decision
+            self._decision_key = key
+        return self._decision
