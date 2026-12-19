@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Optional, Protocol
+from typing import TYPE_CHECKING, Optional, Protocol, cast
 
 import Py4GW
 import PyPing
@@ -16,7 +16,7 @@ from .targeting import GetEnemyHexed, GetEnemyDegenHexed, GetEnemyEnchanted, Get
 from .targeting import GetEnemyBleeding, GetEnemyPoisoned, GetEnemyCrippled
 from .interrupt import is_interrupt_feasible, _queue_outcome
 from .types import SkillNature, Skilltarget, SkillType
-from .constants import MAX_NUM_PLAYERS, should_use_junundu_wail
+from .constants import MAX_NUM_PLAYERS
 from .call_target import CallTarget
 from .settings import Settings
 
@@ -30,6 +30,19 @@ if TYPE_CHECKING:
 
 MAX_SKILLS = 8
 custom_skill_data_handler = CustomSkillClass()
+
+
+def should_use_junundu_wail(
+    player_health: float,
+    health_threshold: float,
+    dead_party_members_in_earshot: int,
+    has_enemy_in_earshot: bool,
+) -> bool:
+    """Heal or resurrect after combat; mass-resurrect during combat."""
+    if has_enemy_in_earshot:
+        return dead_party_members_in_earshot >= 2
+    return dead_party_members_in_earshot >= 1 or player_health < health_threshold
+
 
 class SkillbarDataLike(Protocol):
     @property
@@ -1199,9 +1212,9 @@ class CombatClass:
                     player_health=Agent.GetHealth(Player.GetAgentID()),
                     health_threshold=Conditions.LessLife,
                     dead_party_members_in_earshot=len(
-                        Routines.Agents.GetDeadAllyArray(Range.Earshot.value)
+                        cast(list[int], Routines.Agents.GetDeadAllyArray(Range.Earshot.value))
                     ),
-                    has_enemy_in_earshot=Routines.Agents.GetNearestEnemy(Range.Earshot.value) != 0,
+                    has_enemy_in_earshot=cast(int, Routines.Agents.GetNearestEnemy(Range.Earshot.value)) != 0,
                 )
 
             if (self.skills[slot].skill_id == self.junundu_tunnel):
