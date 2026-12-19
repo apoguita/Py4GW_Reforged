@@ -86,7 +86,15 @@ def _fail_log(source: str, message: str, message_type=Console.MessageType.Warnin
 DEFAULT_MOVE_TOLERANCE = 150.0
 
 # Move failure reasons that mean "this waypoint could not be reached" rather than "the path is over".
-_BLOCKED_MOVE_REASONS = ("timeout", "autopath_failed")
+_BLOCKED_MOVE_REASONS = ("timeout", "autopath_failed", "stuck")
+# Opt-in unstick (Move unstick_stages): attempts per waypoint, then Move fails with reason "stuck".
+_UNSTICK_TRIES = 4
+_UNSTICK_BACK_OFF = 450.0
+_UNSTICK_BACK_OFF_FAR = 1000.0
+_UNSTICK_SIDESTEP = 500.0
+_UNSTICK_STEP_MAX_MS = 4000
+_UNSTICK_STEP_NEAR = 100.0
+_UNSTICK_STILL_DISTANCE = 40.0
 # Move completion reasons that mean the map changed under the path, which ends it.
 _MAP_TRANSITION_MOVE_REASONS = ("map_loading", "map_changed")
 
@@ -374,7 +382,18 @@ class BTMovement:
         avoidance_logged_ignored_target_ids: set[int]
         combat_release_pending: bool
         combat_release_started_ms: int | None
-        
+        unstick_window_pos: Point2D | None
+        unstick_window_ms: int | None
+        unstick_last_tick_ms: int | None
+        unstick_moving_still: int
+        unstick_tries: int
+        unstick_target: Point2D | None
+        unstick_sidestep: float
+        unstick_back_vector: Point2D | None
+        unstick_step_started_ms: int | None
+        unstick_step_checked_ms: int | None
+        unstick_step_checked_pos: Point2D | None
+
     #region Move
     @staticmethod
     def Move(
@@ -408,9 +427,21 @@ class BTMovement:
         progress_timeout: bool = False,
         progress_hard_timeout_ms: int | None = None,
         pause_on_combat_stance: bool = False,
+        unstick_stages: bool = False,
+        unstick_after_ms: int = 3000,
     ) -> BehaviorTree:
         """
         Build a tree that moves the player to target coordinates using autopathing, proactive local avoidance, and runtime recovery logic.
+
+        Set unstick_stages=True to add a staged recovery for a player that has
+        barely moved for unstick_after_ms: back off toward the previous waypoint
+        (or away from the target), then back off and sidestep left, then right,
+        then back well off. After four attempts at one waypoint Move fails with
+        reason "stuck". It runs whether or not pause_on_combat is set, and a
+        position that reads still while the game reports the player moving is
+        not taken as stuck until it happens three windows running. The attempts
+        count toward timeout_ms, so raise timeout_ms or use progress_timeout
+        when enabling it.
 
         Set log_avoidance=False to suppress routine local-avoidance messages
         while retaining other movement logs and failure diagnostics.
@@ -480,6 +511,17 @@ class BTMovement:
             "avoidance_logged_ignored_target_ids": set(),
             "combat_release_pending": bool(pause_on_combat and int(combat_release_delay_ms) > 0),
             "combat_release_started_ms": None,
+            "unstick_window_pos": None,
+            "unstick_window_ms": None,
+            "unstick_last_tick_ms": None,
+            "unstick_moving_still": 0,
+            "unstick_tries": 0,
+            "unstick_target": None,
+            "unstick_sidestep": 0.0,
+            "unstick_back_vector": None,
+            "unstick_step_started_ms": None,
+            "unstick_step_checked_ms": None,
+            "unstick_step_checked_pos": None,
         }
 
         def _reset_runtime() -> None:
@@ -531,6 +573,8 @@ class BTMovement:
             state["avoidance_logged_ignored_target_ids"] = set()
             state["combat_release_pending"] = bool(pause_on_combat and int(combat_release_delay_ms) > 0)
             state["combat_release_started_ms"] = None
+            state["unstick_tries"] = 0
+            _reset_unstick()
 
         def _reset_result() -> None:
             """
@@ -1221,6 +1265,183 @@ class BTMovement:
             _stop_strafe()
             return False
 
+        def _reset_unstick() -> None:
+            """Drop the stillness window and any unstick step in progress; the per-waypoint try count is kept."""
+            state["unstick_window_pos"] = None
+            state["unstick_window_ms"] = None
+            state["unstick_last_tick_ms"] = None
+            state["unstick_moving_still"] = 0
+            state["unstick_target"] = None
+            state["unstick_sidestep"] = 0.0
+            state["unstick_back_vector"] = None
+            state["unstick_step_started_ms"] = None
+            state["unstick_step_checked_ms"] = None
+            state["unstick_step_checked_pos"] = None
+
+        def _begin_unstick_step(
+            node: BehaviorTree.Node,
+            target: Point2D,
+            waypoint: Point2D,
+            now: int,
+            current_pos: Point2D,
+        ) -> BehaviorTree.NodeState:
+            state["unstick_target"] = target
+            state["unstick_step_started_ms"] = now
+            state["unstick_step_checked_ms"] = now
+            state["unstick_step_checked_pos"] = current_pos
+            _issue_move(target[0], target[1], flag_target=waypoint)
+            _set_blackboard(node, "running", f"unstick_{state['unstick_tries']}")
+            return BehaviorTree.NodeState.RUNNING
+
+        def _tick_unstick_step(
+            node: BehaviorTree.Node,
+            current_pos: Point2D,
+            waypoint: Point2D,
+            target: Point2D,
+            now: int,
+        ) -> BehaviorTree.NodeState:
+            """Run one back-off or sidestep leg until it is reached, stalls, or runs out of time."""
+            started_ms = state["unstick_step_started_ms"] or now
+            checked_ms = state["unstick_step_checked_ms"] or now
+            checked_pos = state["unstick_step_checked_pos"] or current_pos
+            done = (
+                math.dist(current_pos, target) < _UNSTICK_STEP_NEAR
+                or now - started_ms >= _UNSTICK_STEP_MAX_MS
+            )
+            if not done and now - checked_ms >= 500:
+                if now - started_ms > 1000 and math.dist(current_pos, checked_pos) < 20.0:
+                    done = True
+                else:
+                    state["unstick_step_checked_ms"] = now
+                    state["unstick_step_checked_pos"] = current_pos
+                    _issue_move(target[0], target[1], flag_target=waypoint)
+            if not done:
+                _set_blackboard(node, "running", f"unstick_{state['unstick_tries']}")
+                return BehaviorTree.NodeState.RUNNING
+
+            sidestep = state["unstick_sidestep"]
+            back_vector = state["unstick_back_vector"]
+            if sidestep != 0.0 and back_vector is not None:
+                # Back-off leg done: sidestep square to it, from wherever it ended.
+                state["unstick_sidestep"] = 0.0
+                return _begin_unstick_step(
+                    node,
+                    (
+                        current_pos[0] + back_vector[1] * sidestep,
+                        current_pos[1] - back_vector[0] * sidestep,
+                    ),
+                    waypoint,
+                    now,
+                    current_pos,
+                )
+
+            _reset_unstick()
+            state["move_issued"] = False
+            state["last_distance"] = None
+            state["last_progress_ms"] = now
+            state["last_move_point"] = None
+            state["stall_retry_count"] = 0
+            _set_blackboard(node, "running", f"unstick_{state['unstick_tries']}_done")
+            return BehaviorTree.NodeState.RUNNING
+
+        def _tick_unstick(
+            node: BehaviorTree.Node,
+            current_pos: Point2D,
+            waypoint: Point2D,
+            now: int,
+        ) -> BehaviorTree.NodeState | None:
+            """
+            Staged recovery for a player that has barely moved for unstick_after_ms.
+
+            Returns a node state while it owns the tick (a leg is running, or the waypoint
+            is given up on), and None while it only watches.
+            """
+            last_tick_ms = state["unstick_last_tick_ms"]
+            state["unstick_last_tick_ms"] = now
+            target = state["unstick_target"]
+            if target is not None:
+                return _tick_unstick_step(node, current_pos, waypoint, target, now)
+            if last_tick_ms is not None and now - last_tick_ms > 1000:
+                # A pause, a detour or a path load owned the player: judge stillness from here.
+                _reset_unstick()
+                state["unstick_last_tick_ms"] = now
+
+            window_pos = state["unstick_window_pos"]
+            window_ms = state["unstick_window_ms"]
+            if window_pos is None or window_ms is None:
+                state["unstick_window_pos"] = current_pos
+                state["unstick_window_ms"] = now
+                return None
+            if now - window_ms < max(500, int(unstick_after_ms)):
+                return None
+
+            still = math.dist(current_pos, window_pos) < _UNSTICK_STILL_DISTANCE
+            state["unstick_window_pos"] = current_pos
+            state["unstick_window_ms"] = now
+            if still and Agent.IsMoving(Player.GetAgentID()):
+                # Position can read stale while the game has the player moving: not stuck
+                # unless it happens three windows running.
+                state["unstick_moving_still"] += 1
+                if state["unstick_moving_still"] < 3:
+                    still = False
+            else:
+                state["unstick_moving_still"] = 0
+            if not still:
+                return None
+
+            tries = state["unstick_tries"]
+            if tries >= _UNSTICK_TRIES:
+                state["failure_details"] = {
+                    "unstick_tries": int(tries),
+                    "current_pos": current_pos,
+                    "current_waypoint": waypoint,
+                    "distance_to_waypoint": math.dist(current_pos, waypoint),
+                }
+                _finalize_move(node, "failed", "stuck")
+                return BehaviorTree.NodeState.FAILURE
+
+            back_x = current_pos[0] - waypoint[0]
+            back_y = current_pos[1] - waypoint[1]
+            path_points = state["path_points"]
+            path_index = state["path_index"]
+            if path_points is not None and 1 <= path_index < len(path_points):
+                previous = path_points[path_index - 1]
+                if math.dist(previous, current_pos) > 100.0:
+                    back_x = previous[0] - current_pos[0]
+                    back_y = previous[1] - current_pos[1]
+            length = math.hypot(back_x, back_y)
+            if length < 1.0:
+                return None
+            back_vector: Point2D = (back_x / length, back_y / length)
+
+            tries += 1
+            state["unstick_tries"] = tries
+            distance_to_waypoint = math.dist(current_pos, waypoint)
+            ways = ("", "backing off", "backing off to the left", "backing off to the right", "backing well off")
+            _log(
+                "Move",
+                (
+                    f"Not moving, {round(distance_to_waypoint)} short of waypoint at "
+                    f"({round(current_pos[0])}, {round(current_pos[1])}) -- {ways[tries]} and "
+                    f"trying again ({tries} of {_UNSTICK_TRIES})."
+                ),
+                log=log,
+                message_type=Console.MessageType.Warning,
+            )
+            _stop_strafe()
+            state["unstick_back_vector"] = back_vector
+            state["unstick_sidestep"] = (
+                _UNSTICK_SIDESTEP if tries == 2 else -_UNSTICK_SIDESTEP if tries == 3 else 0.0
+            )
+            back = _UNSTICK_BACK_OFF_FAR if tries == 4 else _UNSTICK_BACK_OFF
+            return _begin_unstick_step(
+                node,
+                (current_pos[0] + back_vector[0] * back, current_pos[1] + back_vector[1] * back),
+                waypoint,
+                now,
+                current_pos,
+            )
+
         def _move(node: BehaviorTree.Node) -> BehaviorTree.NodeState:
             """
             Drive the main movement execution loop.
@@ -1316,6 +1537,7 @@ class BTMovement:
             if Checks.Player.IsDead():
                 _stop_strafe()
                 _clear_avoidance()
+                _reset_unstick()
                 if log and state["current_pause_reason"] != "player_dead":
                     _log("Move", "Player is dead; movement remains active and waiting.", message_type=Console.MessageType.Warning, log=log)
                 state["was_paused"] = True
@@ -1336,6 +1558,7 @@ class BTMovement:
             if pause_reason:
                 _stop_strafe()
                 _clear_avoidance()
+                _reset_unstick()
                 if pause_on_combat and int(combat_release_delay_ms) > 0:
                     # Any active pause breaks the quiet window. Combat explicitly
                     # arms the release delay so a short COMBAT_ACTIVE drop cannot
@@ -1419,6 +1642,8 @@ class BTMovement:
                 _stop_strafe()
                 _clear_avoidance()
                 state["path_index"] += 1
+                state["unstick_tries"] = 0
+                _reset_unstick()
                 state["move_issued"] = False
                 state["last_distance"] = None
                 state["last_progress_ms"] = now
@@ -1455,8 +1680,14 @@ class BTMovement:
                 state["move_issued"] = True
                 state["last_distance"] = current_distance
                 state["last_progress_ms"] = now
+                _reset_unstick()
                 _set_blackboard(node, "running", "avoiding_obstacle")
                 return BehaviorTree.NodeState.RUNNING
+
+            if unstick_stages and state["move_issued"]:
+                unstick_state = _tick_unstick(node, current_pos, (float(target_x), float(target_y)), now)
+                if unstick_state is not None:
+                    return unstick_state
 
             if pause_on_combat and allow_strafe_recovery and _tick_strafe(now):
                 _set_blackboard(node, "running", f"strafing_{state['strafe_side']}")
@@ -2131,6 +2362,8 @@ class BTMovement:
         resume_skip_ahead: int = 0,
         abort_when: Callable[[], bool] | None = None,
         path_progress_timeout_ms: int = 0,
+        unstick_stages: bool = False,
+        unstick_after_ms: int = 3000,
     ) -> BehaviorTree:
         """
         Build a tree that walks a path of one or more points.
@@ -2141,7 +2374,7 @@ class BTMovement:
           Display: Move Path
           Purpose: Move through a path of world coordinates in order.
           UserDescription: Use this when you want to walk through multiple points instead of a single destination.
-          Notes: A single point collapses to one move step; an empty path succeeds immediately. Local obstacle avoidance can be disabled for the whole path. Destination-obstacle exclusion uses the final path point, can filter NPCs and gadgets independently, and activates only during the configured final approach distance. The keyword-only options default to off and leave a plain path unchanged. reverse walks the path backwards; hook indices still refer to the path as given. after_point builds a tree to run after each point is reached or given up on, and its failure fails the path. continue_on_blocked goes on to the next point when a point times out or cannot be pathed, instead of failing the path. resume_skip_ahead is how many points ahead to look, once a combat or loot pause ends, for a later point the pause carried the player past. abort_when is polled every tick and fails the path when it returns True. path_progress_timeout_ms fails the path when no point is reached for that long; paused and hook time do not count. Any of these options other than reverse walks the path with one stateful node that reports move_path_state and move_path_reason on the blackboard.
+          Notes: A single point collapses to one move step; an empty path succeeds immediately. Local obstacle avoidance can be disabled for the whole path. Destination-obstacle exclusion uses the final path point, can filter NPCs and gadgets independently, and activates only during the configured final approach distance. The keyword-only options default to off and leave a plain path unchanged. reverse walks the path backwards; hook indices still refer to the path as given. after_point builds a tree to run after each point is reached or given up on, and its failure fails the path. continue_on_blocked goes on to the next point when a point times out or cannot be pathed, instead of failing the path. resume_skip_ahead is how many points ahead to look, once a combat or loot pause ends, for a later point the pause carried the player past. abort_when is polled every tick and fails the path when it returns True. path_progress_timeout_ms fails the path when no point is reached for that long; paused and hook time do not count. unstick_stages and unstick_after_ms are passed to every Move (see Move). Any of the path options other than reverse walks the path with one stateful node that reports move_path_state and move_path_reason on the blackboard.
         """
         points = BTMovement._as_path(pos)
         if not points:
@@ -2176,6 +2409,8 @@ class BTMovement:
                 pause_on_nearby_enemy_range=pause_on_nearby_enemy_range,
                 log=log,
                 progress_timeout=progress_timeout,
+                unstick_stages=unstick_stages,
+                unstick_after_ms=unstick_after_ms,
             )
 
         if (
