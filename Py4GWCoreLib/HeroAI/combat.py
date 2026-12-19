@@ -357,11 +357,11 @@ class CombatClass:
         ptr = 0
         ptr_chk = [False] * MAX_SKILLS
         ordered_skills  : list[CombatClass.SkillData] = []
-        
-        effective_natures = {}
-        for candidate in original_skills:
-            selector = candidate.custom_skill_data.PrioritySelector
-            effective_natures[id(candidate)] = selector(self.get_combat_distance()) if selector is not None else candidate.custom_skill_data.Nature
+        combat_distance = self.get_combat_distance()
+        effective_natures = {
+            id(skill): skill.custom_skill_data.GetDecision(combat_distance).nature
+            for skill in original_skills
+        }
 
         priorities = [
             SkillNature.CustomA,
@@ -397,7 +397,8 @@ class CombatClass:
             #for i in range(ptr,MAX_SKILLS):
             for i in range(MAX_SKILLS):
                 skill = original_skills[i]
-                if not ptr_chk[i] and effective_natures[id(skill)] == priority.value:
+                effective_nature = effective_natures[id(skill)]
+                if not ptr_chk[i] and effective_nature == priority.value:
                     self.skill_order[ptr] = i
                     ptr_chk[i] = True
                     ptr += 1
@@ -456,6 +457,7 @@ class CombatClass:
                 ordered_skills.append(original_skills[i])
         
         self.skills = ordered_skills
+
         
         
     def GetSkills(self) -> list[CombatClass.SkillData]:
@@ -782,11 +784,12 @@ class CombatClass:
         if not self.is_targeting_enabled:
             return Player.GetTargetID()
 
+        decision = self.skills[slot].custom_skill_data.GetDecision(self.get_combat_distance())
+        if decision.target_agent_id is not None:
+            return decision.target_agent_id
+
         targeting_strict = self.skills[slot].custom_skill_data.Conditions.TargetingStrict
         target_allegiance = self.skills[slot].custom_skill_data.TargetAllegiance
-        selector = self.skills[slot].custom_skill_data.TargetSelector
-        if selector is not None:
-            return int(selector(self.get_combat_distance()) or 0)
         conditions = self.skills[slot].custom_skill_data.Conditions
         preferred_enemy_target: int = 0
 
