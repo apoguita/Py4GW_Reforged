@@ -770,6 +770,9 @@ RoutinesBT.Player.MoveDirect(
 | `abort_when()` | Polled every tick. Fails the path with `aborted` when it returns `True`. |
 | `path_progress_timeout_ms` | Fails the path when no point is reached for that long. Paused and hook time do not count. |
 | `reverse` | Walks the points backwards. |
+| `point_timeout_ms(index, point)` | Returns the timeout in ms for each point and replaces `timeout_ms`, for example a time that grows with the distance to walk. |
+| `direct` | Walks straight at each point with no autopath, as a mission route of hand-placed points expects. |
+| `index_offset` | Added to the index given to `after_point` and `point_timeout_ms`, for a path that is a slice of a longer one. |
 | `timeout_ms`, `progress_timeout`, `pause_on_nearby_enemy_range`, `combat_release_delay_ms` | Passed to every `Move`. |
 | `unstick_stages`, `unstick_after_ms` | Passed to every `Move` (see below). |
 
@@ -777,7 +780,9 @@ Setting any of `after_point`, `continue_on_blocked`, `resume_skip_ahead`, `abort
 
 `BTMovement.Move(..., unstick_stages=True)` adds an opt-in four-stage recovery when the player has barely moved for `unstick_after_ms`: 1) back off 450 units, 2) back off then sidestep 500 units to one side, 3) back off then sidestep to the other side, 4) back well off 1000 units. After the fourth attempt the move fails with `move_reason = "stuck"`. Attempts count toward `timeout_ms` (15 s by default), so raise it or use `progress_timeout` when enabling this.
 
-Verification status: a live run in an explorable area through the bridge exercised hooks, `reverse`, `continue_on_blocked`, `abort_when`, `resume_skip_ahead` and all four unstick stages. `resume_skip_ahead` was driven by the external pause flag, not a real fight. `_next_point_ahead` also has offline tests in `Examples and tests/tests/test_move_path_skip_ahead.py`.
+`MovePath` does not fight, leash or skip cinematics. A mission layer drives those through the existing hooks: set the `PAUSE_MOVEMENT` blackboard flag (or `COMBAT_ACTIVE`) while it fights or skips a cinematic, so `Move` pauses and `resume_skip_ahead` picks the resume point, and use `abort_when` to stop the walk when the mission ends or the map changes. When `unstick_stages` backs off, it steps toward the previous point of the route, which `MovePath` passes to each `Move` as `previous_point`.
+
+Verification status: a live run in an explorable area through the bridge exercised hooks, `reverse`, `continue_on_blocked`, `abort_when`, `resume_skip_ahead` and all four unstick stages. `resume_skip_ahead` was driven by the external pause flag, not a real fight. A second live run covered `direct`, `point_timeout_ms` with `index_offset`, a failing hook (`hook_failed`), `path_progress_timeout_ms` (`no_progress`) and the unstick back-off toward `previous_point`. `_next_point_ahead` also has offline tests in `Examples and tests/tests/test_move_path_skip_ahead.py`.
 
 ## Agent Helpers
 
