@@ -758,6 +758,27 @@ RoutinesBT.Player.MoveDirect(
 )
 ```
 
+### BTMovement.MovePath Options
+
+`BTMovement.MovePath(...)` in `Py4GWCoreLib/routines_src/behaviourtrees_src/movement.py` walks a list of points, one `Move` per point. Its keyword-only options default to off, so a plain path builds the same tree as before. Callers that need walking behavior between points should use these options rather than writing a second movement loop.
+
+| Option | Effect |
+|---|---|
+| `after_point(index, point)` | Returns a tree that runs after each point is reached or given up on. If it fails, the path fails with `hook_failed`. `index` always refers to the path as given, even with `reverse`. |
+| `continue_on_blocked` | When a point ends with `timeout`, `autopath_failed` or `stuck`, go on to the next point instead of failing the path. |
+| `resume_skip_ahead` | How many points ahead to look when a combat or loot pause ends. If the player now stands nearer a later point, resume from it. The scan stops where the route doubles back. |
+| `abort_when()` | Polled every tick. Fails the path with `aborted` when it returns `True`. |
+| `path_progress_timeout_ms` | Fails the path when no point is reached for that long. Paused and hook time do not count. |
+| `reverse` | Walks the points backwards. |
+| `timeout_ms`, `progress_timeout`, `pause_on_nearby_enemy_range`, `combat_release_delay_ms` | Passed to every `Move`. |
+| `unstick_stages`, `unstick_after_ms` | Passed to every `Move` (see below). |
+
+Setting any of `after_point`, `continue_on_blocked`, `resume_skip_ahead`, `abort_when` or `path_progress_timeout_ms` walks the path with one stateful node. It writes `move_path_state` and `move_path_reason` to the blackboard next to the per-point `move_state` and `move_reason`. A map transition (`map_loading`, `map_changed`) ends the path as a success.
+
+`BTMovement.Move(..., unstick_stages=True)` adds an opt-in four-stage recovery when the player has barely moved for `unstick_after_ms`: 1) back off 450 units, 2) back off then sidestep 500 units to one side, 3) back off then sidestep to the other side, 4) back well off 1000 units. After the fourth attempt the move fails with `move_reason = "stuck"`. Attempts count toward `timeout_ms` (15 s by default), so raise it or use `progress_timeout` when enabling this.
+
+Verification status: a live run in an explorable area through the bridge exercised hooks, `reverse`, `continue_on_blocked`, `abort_when`, `resume_skip_ahead` and all four unstick stages. `resume_skip_ahead` was driven by the external pause flag, not a real fight. `_next_point_ahead` also has offline tests in `Examples and tests/tests/test_move_path_skip_ahead.py`.
+
 ## Agent Helpers
 
 `RoutinesBT.Agents` contains target-acquisition helpers.
