@@ -45,7 +45,7 @@ Docstring parsing rules
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 import math
 import random
 from typing import Any, TYPE_CHECKING, Callable, TypedDict, cast
@@ -84,6 +84,208 @@ def _fail_log(source: str, message: str, message_type=Console.MessageType.Warnin
 
 
 DEFAULT_MOVE_TOLERANCE = 150.0
+
+# Move failure reasons that mean "this waypoint could not be reached" rather than "the path is over".
+_BLOCKED_MOVE_REASONS = ("timeout", "autopath_failed")
+# Move completion reasons that mean the map changed under the path, which ends it.
+_MAP_TRANSITION_MOVE_REASONS = ("map_loading", "map_changed")
+
+
+def _next_point_ahead(
+    points: Sequence[Point2D],
+    index: int,
+    position: Point2D,
+    lookahead: int,
+) -> int:
+    """
+    Pick the waypoint to resume from after a pause carried the player along the route.
+
+    Returns the nearest of the next `lookahead` points that is closer to `position` than
+    `points[index]`, else `index`. The scan stops where the route doubles back (route length
+    well beyond the straight line to the candidate), so out-and-back spurs are not skipped.
+    """
+    best = index
+    best_distance = math.dist(position, points[index])
+    route_length = 0.0
+    for offset in range(1, lookahead + 1):
+        candidate = index + offset
+        if candidate >= len(points):
+            break
+        route_length += math.dist(points[candidate - 1], points[candidate])
+        if route_length > math.dist(points[index], points[candidate]) * 1.5 + 200.0:
+            break
+        candidate_distance = math.dist(position, points[candidate])
+        if candidate_distance < best_distance:
+            best, best_distance = candidate, candidate_distance
+    return best
+
+
+class _PathWalkNode(BehaviorTree.Node):
+    """
+    Walk a path one `Move` at a time, keeping path-level state between points.
+
+    Built by `BTMovement.MovePath` only when an opt-in path option is requested; plain paths
+    stay a `Sequence` of `Move` trees. Writes `move_path_state` and `move_path_reason` to the
+    blackboard when it finishes.
+    """
+
+    def __init__(
+        self,
+        name: str,
+        points: list[Vec2f],
+        original_indices: list[int],
+        leaf_factory: Callable[[Vec2f], BehaviorTree],
+        after_point: Callable[[int, Vec2f], BehaviorTree | BehaviorTree.Node] | None,
+        continue_on_blocked: bool,
+        resume_skip_ahead: int,
+        abort_when: Callable[[], bool] | None,
+        progress_timeout_ms: int,
+        log: bool,
+    ) -> None:
+        super().__init__(name=name, node_type="PathWalk", node_category="composite")
+        self.blackboard: dict[str, Any] = {}
+        self._points = points
+        self._original_indices = original_indices
+        self._leaf_factory = leaf_factory
+        self._after_point = after_point
+        self._continue_on_blocked = continue_on_blocked
+        self._resume_skip_ahead = max(0, int(resume_skip_ahead))
+        self._abort_when = abort_when
+        self._progress_timeout_ms = max(0, int(progress_timeout_ms))
+        self._log = log
+        self._index = 0
+        self._move_tree: BehaviorTree | None = None
+        self._hook_tree: BehaviorTree | None = None
+        self._was_paused = False
+        self._progress_ms: int | None = None
+
+    def _clear(self) -> None:
+        if self._move_tree is not None:
+            self._move_tree.reset()
+        if self._hook_tree is not None:
+            self._hook_tree.reset()
+        self._index = 0
+        self._move_tree = None
+        self._hook_tree = None
+        self._was_paused = False
+        self._progress_ms = None
+
+    def reset(self) -> None:
+        super().reset()
+        self._clear()
+
+    def get_children(self) -> list[BehaviorTree.Node]:
+        tree = self._hook_tree or self._move_tree
+        return [tree.root] if tree is not None else []
+
+    def _finish(self, state: BehaviorTree.NodeState, path_state: str, reason: str) -> BehaviorTree.NodeState:
+        self.blackboard["move_path_state"] = path_state
+        self.blackboard["move_path_reason"] = reason
+        if path_state == "failed":
+            _fail_log(
+                "MovePath",
+                f"Path stopped ({reason}) at point {self._index + 1}/{len(self._points)}.",
+            )
+        self._clear()
+        return state
+
+    def _step_to(self, index: int, now: int) -> None:
+        """Make `index` the current point, with a fresh Move and a fresh progress window."""
+        if self._move_tree is not None:
+            self._move_tree.reset()
+        self._move_tree = None
+        self._hook_tree = None
+        self._was_paused = False
+        self._index = index
+        self._progress_ms = now
+
+    def _point_done(self, now: int) -> None:
+        """The current point is reached or given up on: run its hook if there is one, else move on."""
+        if self._move_tree is not None:
+            self._move_tree.reset()
+        self._move_tree = None
+        self._was_paused = False
+        if self._after_point is None:
+            self._step_to(self._index + 1, now)
+            return
+        hook = self._after_point(self._original_indices[self._index], self._points[self._index])
+        self._hook_tree = BTCompositeHelpers.as_tree(hook)
+
+    def _tick_impl(self) -> BehaviorTree.NodeState:
+        from ...Py4GWcorelib import Utils
+
+        now = int(Utils.GetBaseTimestamp())
+        if self._progress_ms is None:
+            self._progress_ms = now
+        if self._abort_when is not None and self._abort_when():
+            return self._finish(BehaviorTree.NodeState.FAILURE, "failed", "aborted")
+        if self._progress_timeout_ms > 0 and now - self._progress_ms > self._progress_timeout_ms:
+            return self._finish(BehaviorTree.NodeState.FAILURE, "failed", "no_progress")
+        if self._index >= len(self._points):
+            return self._finish(BehaviorTree.NodeState.SUCCESS, "finished", "")
+
+        if self._hook_tree is not None:
+            self._hook_tree.root.blackboard = self.blackboard
+            hook_state = self._hook_tree.root.tick()
+            if hook_state == BehaviorTree.NodeState.RUNNING:
+                self._progress_ms = now  # hook time is not walking time
+                return BehaviorTree.NodeState.RUNNING
+            self._hook_tree.reset()
+            self._hook_tree = None
+            if hook_state == BehaviorTree.NodeState.FAILURE:
+                return self._finish(BehaviorTree.NodeState.FAILURE, "failed", "hook_failed")
+            self._step_to(self._index + 1, now)
+            return BehaviorTree.NodeState.RUNNING
+
+        if self._move_tree is None:
+            self._move_tree = self._leaf_factory(self._points[self._index])
+        self._move_tree.root.blackboard = self.blackboard
+        move_state = self._move_tree.root.tick()
+        move_reason = str(self.blackboard.get("move_reason", "") or "")
+
+        if move_state == BehaviorTree.NodeState.SUCCESS:
+            if move_reason in _MAP_TRANSITION_MOVE_REASONS:
+                return self._finish(BehaviorTree.NodeState.SUCCESS, "finished", move_reason)
+            self._point_done(now)
+            return BehaviorTree.NodeState.RUNNING
+
+        if move_state == BehaviorTree.NodeState.FAILURE:
+            if self._continue_on_blocked and move_reason in _BLOCKED_MOVE_REASONS:
+                if self._log:
+                    _log(
+                        "MovePath",
+                        f"Point {self._index + 1}/{len(self._points)} blocked ({move_reason}); going on to the next one.",
+                        log=True,
+                        message_type=Console.MessageType.Warning,
+                    )
+                self._point_done(now)
+                return BehaviorTree.NodeState.RUNNING
+            return self._finish(BehaviorTree.NodeState.FAILURE, "failed", move_reason or "move_failed")
+
+        # Move is still running: a pause (combat, loot, external flag) is progress for the path watchdog,
+        # and the pause ending is the moment to look for a later point the fight carried us past.
+        if self.blackboard.get("move_state") == "paused":
+            self._was_paused = True
+            self._progress_ms = now
+        elif self._was_paused:
+            self._was_paused = False
+            if self._resume_skip_ahead > 0:
+                ahead = _next_point_ahead(
+                    [(float(point.x), float(point.y)) for point in self._points],
+                    self._index,
+                    Player.GetXY(),
+                    self._resume_skip_ahead,
+                )
+                if ahead != self._index:
+                    if self._log:
+                        _log(
+                            "MovePath",
+                            f"The pause carried us past point {self._index + 1}; resuming from point {ahead + 1}.",
+                            log=True,
+                        )
+                    self._step_to(ahead, now)
+        return BehaviorTree.NodeState.RUNNING
+
 
 class BTMovement:
     """
@@ -1918,6 +2120,17 @@ class BTMovement:
         ignore_destination_npcs: bool = True,
         ignore_destination_gadgets: bool = True,
         avoid_obstacles: bool = True,
+        *,
+        timeout_ms: int = 15000,
+        progress_timeout: bool = False,
+        pause_on_nearby_enemy_range: float = 0.0,
+        combat_release_delay_ms: int = 0,
+        reverse: bool = False,
+        after_point: Callable[[int, Vec2f], BehaviorTree | BehaviorTree.Node] | None = None,
+        continue_on_blocked: bool = False,
+        resume_skip_ahead: int = 0,
+        abort_when: Callable[[], bool] | None = None,
+        path_progress_timeout_ms: int = 0,
     ) -> BehaviorTree:
         """
         Build a tree that walks a path of one or more points.
@@ -1928,26 +2141,29 @@ class BTMovement:
           Display: Move Path
           Purpose: Move through a path of world coordinates in order.
           UserDescription: Use this when you want to walk through multiple points instead of a single destination.
-          Notes: A single point collapses to one move step; an empty path succeeds immediately. Local obstacle avoidance can be disabled for the whole path. Destination-obstacle exclusion uses the final path point, can filter NPCs and gadgets independently, and activates only during the configured final approach distance.
+          Notes: A single point collapses to one move step; an empty path succeeds immediately. Local obstacle avoidance can be disabled for the whole path. Destination-obstacle exclusion uses the final path point, can filter NPCs and gadgets independently, and activates only during the configured final approach distance. The keyword-only options default to off and leave a plain path unchanged. reverse walks the path backwards; hook indices still refer to the path as given. after_point builds a tree to run after each point is reached or given up on, and its failure fails the path. continue_on_blocked goes on to the next point when a point times out or cannot be pathed, instead of failing the path. resume_skip_ahead is how many points ahead to look, once a combat or loot pause ends, for a later point the pause carried the player past. abort_when is polled every tick and fails the path when it returns True. path_progress_timeout_ms fails the path when no point is reached for that long; paused and hook time do not count. Any of these options other than reverse walks the path with one stateful node that reports move_path_state and move_path_reason on the blackboard.
         """
-        from .player import BTPlayer
-
         points = BTMovement._as_path(pos)
         if not points:
             return BehaviorTree(
                 BehaviorTree.SucceederNode(name="MovePathEmptyPath")
             )
+        original_indices = list(range(len(points)))
+        if reverse:
+            points = list(reversed(points))
+            original_indices.reverse()
         final_point = points[-1]
         final_destination: Point2D = (
             float(final_point.x),
             float(final_point.y),
         )
-        if len(points) == 1:
-            point = points[0]
+
+        def _leaf(point: Vec2f) -> BehaviorTree:
             return BTMovement.Move(
                 x=point.x,
                 y=point.y,
                 tolerance=tolerance,
+                timeout_ms=timeout_ms,
                 pause_on_combat=pause_on_combat,
                 flag_heroes_to_waypoint=flag_heroes_to_waypoint,
                 ignore_destination_obstacles=ignore_destination_obstacles,
@@ -1956,27 +2172,39 @@ class BTMovement:
                 avoid_obstacles=avoid_obstacles,
                 destination_obstacle_position=final_destination,
                 destination_obstacle_ignore_distance=destination_obstacle_ignore_distance,
+                combat_release_delay_ms=combat_release_delay_ms,
+                pause_on_nearby_enemy_range=pause_on_nearby_enemy_range,
                 log=log,
+                progress_timeout=progress_timeout,
             )
 
-        return BTComposite.Sequence(
-            *[
-                BTMovement.Move(
-                    x=point.x,
-                    y=point.y,
-                    tolerance=tolerance,
-                    pause_on_combat=pause_on_combat,
-                    flag_heroes_to_waypoint=flag_heroes_to_waypoint,
-                    ignore_destination_obstacles=ignore_destination_obstacles,
-                    ignore_destination_npcs=ignore_destination_npcs,
-                    ignore_destination_gadgets=ignore_destination_gadgets,
-                    avoid_obstacles=avoid_obstacles,
-                    destination_obstacle_position=final_destination,
-                    destination_obstacle_ignore_distance=destination_obstacle_ignore_distance,
+        if (
+            after_point is not None
+            or continue_on_blocked
+            or resume_skip_ahead > 0
+            or abort_when is not None
+            or path_progress_timeout_ms > 0
+        ):
+            return BehaviorTree(
+                _PathWalkNode(
+                    name="MovePath",
+                    points=points,
+                    original_indices=original_indices,
+                    leaf_factory=_leaf,
+                    after_point=after_point,
+                    continue_on_blocked=continue_on_blocked,
+                    resume_skip_ahead=resume_skip_ahead,
+                    abort_when=abort_when,
+                    progress_timeout_ms=path_progress_timeout_ms,
                     log=log,
                 )
-                for point in points
-            ],
+            )
+
+        if len(points) == 1:
+            return _leaf(points[0])
+
+        return BTComposite.Sequence(
+            *[_leaf(point) for point in points],
             name="MovePath",
         )
 
