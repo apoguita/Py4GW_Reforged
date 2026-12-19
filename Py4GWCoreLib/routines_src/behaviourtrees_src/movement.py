@@ -142,7 +142,7 @@ class _PathWalkNode(BehaviorTree.Node):
         name: str,
         points: list[Vec2f],
         original_indices: list[int],
-        leaf_factory: Callable[[Vec2f], BehaviorTree],
+        leaf_factory: Callable[[int], BehaviorTree],
         after_point: Callable[[int, Vec2f], BehaviorTree | BehaviorTree.Node] | None,
         continue_on_blocked: bool,
         resume_skip_ahead: int,
@@ -246,7 +246,7 @@ class _PathWalkNode(BehaviorTree.Node):
             return BehaviorTree.NodeState.RUNNING
 
         if self._move_tree is None:
-            self._move_tree = self._leaf_factory(self._points[self._index])
+            self._move_tree = self._leaf_factory(self._index)
         self._move_tree.root.blackboard = self.blackboard
         move_state = self._move_tree.root.tick()
         move_reason = str(self.blackboard.get("move_reason", "") or "")
@@ -429,13 +429,15 @@ class BTMovement:
         pause_on_combat_stance: bool = False,
         unstick_stages: bool = False,
         unstick_after_ms: int = 3000,
+        previous_point: Point2D | None = None,
     ) -> BehaviorTree:
         """
         Build a tree that moves the player to target coordinates using autopathing, proactive local avoidance, and runtime recovery logic.
 
         Set unstick_stages=True to add a staged recovery for a player that has
         barely moved for unstick_after_ms: back off toward the previous waypoint
-        (or away from the target), then back off and sidestep left, then right,
+        (previous_point when the caller walks a longer route one Move at a time,
+        else the previous point of this Move's own path, else away from the target), then back off and sidestep left, then right,
         then back well off. After four attempts at one waypoint Move fails with
         reason "stuck". It runs whether or not pause_on_combat is set, and a
         position that reads still while the game reports the player moving is
@@ -1404,8 +1406,12 @@ class BTMovement:
             back_y = current_pos[1] - waypoint[1]
             path_points = state["path_points"]
             path_index = state["path_index"]
+            previous: Point2D | None = None
             if path_points is not None and 1 <= path_index < len(path_points):
                 previous = path_points[path_index - 1]
+            elif previous_point is not None:
+                previous = previous_point
+            if previous is not None:
                 if math.dist(previous, current_pos) > 100.0:
                     back_x = previous[0] - current_pos[0]
                     back_y = previous[1] - current_pos[1]
@@ -2364,6 +2370,9 @@ class BTMovement:
         path_progress_timeout_ms: int = 0,
         unstick_stages: bool = False,
         unstick_after_ms: int = 3000,
+        point_timeout_ms: Callable[[int, Vec2f], int] | None = None,
+        direct: bool = False,
+        index_offset: int = 0,
     ) -> BehaviorTree:
         """
         Build a tree that walks a path of one or more points.
@@ -2374,14 +2383,14 @@ class BTMovement:
           Display: Move Path
           Purpose: Move through a path of world coordinates in order.
           UserDescription: Use this when you want to walk through multiple points instead of a single destination.
-          Notes: A single point collapses to one move step; an empty path succeeds immediately. Local obstacle avoidance can be disabled for the whole path. Destination-obstacle exclusion uses the final path point, can filter NPCs and gadgets independently, and activates only during the configured final approach distance. The keyword-only options default to off and leave a plain path unchanged. reverse walks the path backwards; hook indices still refer to the path as given. after_point builds a tree to run after each point is reached or given up on, and its failure fails the path. continue_on_blocked goes on to the next point when a point times out or cannot be pathed, instead of failing the path. resume_skip_ahead is how many points ahead to look, once a combat or loot pause ends, for a later point the pause carried the player past. abort_when is polled every tick and fails the path when it returns True. path_progress_timeout_ms fails the path when no point is reached for that long; paused and hook time do not count. unstick_stages and unstick_after_ms are passed to every Move (see Move). Any of the path options other than reverse walks the path with one stateful node that reports move_path_state and move_path_reason on the blackboard.
+          Notes: A single point collapses to one move step; an empty path succeeds immediately. Local obstacle avoidance can be disabled for the whole path. Destination-obstacle exclusion uses the final path point, can filter NPCs and gadgets independently, and activates only during the configured final approach distance. The keyword-only options default to off and leave a plain path unchanged. reverse walks the path backwards; hook indices still refer to the path as given. after_point builds a tree to run after each point is reached or given up on, and its failure fails the path. continue_on_blocked goes on to the next point when a point times out or cannot be pathed, instead of failing the path. resume_skip_ahead is how many points ahead to look, once a combat or loot pause ends, for a later point the pause carried the player past. abort_when is polled every tick and fails the path when it returns True. path_progress_timeout_ms fails the path when no point is reached for that long; paused and hook time do not count. unstick_stages and unstick_after_ms are passed to every Move (see Move). point_timeout_ms(index, point) returns the timeout for each point and replaces timeout_ms. direct walks straight at each point without autopath. index_offset is added to the indices given to after_point and point_timeout_ms, for a path that is a slice of a longer one. Any of the path options other than reverse walks the path with one stateful node that reports move_path_state and move_path_reason on the blackboard.
         """
         points = BTMovement._as_path(pos)
         if not points:
             return BehaviorTree(
                 BehaviorTree.SucceederNode(name="MovePathEmptyPath")
             )
-        original_indices = list(range(len(points)))
+        original_indices = [index_offset + index for index in range(len(points))]
         if reverse:
             points = list(reversed(points))
             original_indices.reverse()
@@ -2391,12 +2400,21 @@ class BTMovement:
             float(final_point.y),
         )
 
-        def _leaf(point: Vec2f) -> BehaviorTree:
+        def _leaf(position: int) -> BehaviorTree:
+            point = points[position]
             return BTMovement.Move(
                 x=point.x,
                 y=point.y,
+                path_points_override=[(float(point.x), float(point.y))] if direct else None,
+                previous_point=(
+                    (float(points[position - 1].x), float(points[position - 1].y)) if position > 0 else None
+                ),
                 tolerance=tolerance,
-                timeout_ms=timeout_ms,
+                timeout_ms=(
+                    int(point_timeout_ms(original_indices[position], point))
+                    if point_timeout_ms is not None
+                    else timeout_ms
+                ),
                 pause_on_combat=pause_on_combat,
                 flag_heroes_to_waypoint=flag_heroes_to_waypoint,
                 ignore_destination_obstacles=ignore_destination_obstacles,
@@ -2436,10 +2454,10 @@ class BTMovement:
             )
 
         if len(points) == 1:
-            return _leaf(points[0])
+            return _leaf(0)
 
         return BTComposite.Sequence(
-            *[_leaf(point) for point in points],
+            *[_leaf(position) for position in range(len(points))],
             name="MovePath",
         )
 
