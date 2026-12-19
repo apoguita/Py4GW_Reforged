@@ -273,6 +273,10 @@ class BuildMgr:
             return True
 
         conditions = custom_skill.Conditions
+        from Py4GWCoreLib import Routines
+        if not Routines.Checks.Skills.GetEnchantmentOrderState(custom_skill.EnchantmentOrder)[0]:
+            return False
+
 
         from Py4GWCoreLib import Agent, AgentArray, Player, Range, Routines
 
@@ -1605,6 +1609,10 @@ class BuildMgr:
         from Py4GWCoreLib.Agent import Agent
         from Py4GWCoreLib.Skill import Skill
         from Py4GWCoreLib.enums_src.GameData_enums import Allegiance
+
+        custom_skill = self.GetCustomSkill(skill_id)
+        if not Routines.Checks.Skills.GetEnchantmentOrderState(custom_skill.EnchantmentOrder)[0]:
+            return False
 
         if not target_agent_id:
             return True

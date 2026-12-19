@@ -1,3 +1,4 @@
+from typing import TYPE_CHECKING, Protocol, cast
 
 from typing import Optional, Tuple
 
@@ -13,6 +14,23 @@ class _RProxy:
 Routines = _RProxy()
 from ..Player import Player
 from ..py4gwcorelib_src.FrameCache import frame_cache
+
+if TYPE_CHECKING:
+    from Py4GWCoreLib.HeroAI.custom_skill_src.skill_types import EnchantmentOrderPolicy
+
+class _EnchantmentSkillCatalogLike(Protocol):
+    def GetType(self, skill_id: int) -> tuple[int, str]: ...
+    def GetProfession(self, skill_id: int) -> tuple[int, str]: ...
+
+
+class _EnchantmentSkillbarLike(Protocol):
+    def GetSkillIDBySlot(self, slot: int) -> int: ...
+
+
+class _EnchantmentEffectLike(Protocol):
+    skill_id: int
+    timestamp: int
+
 
 class Checks:
 #region Player
@@ -952,6 +970,67 @@ class Checks:
 
 #region Skills
     class Skills:
+        @staticmethod
+        def GetNewestEnchantment(agent_id: int, profession: str) -> int | None:
+            """Return the newest live enchantment, or None for unreadable order."""
+            from Py4GWCoreLib import GLOBAL_CACHE
+            try:
+                effects = cast(list[_EnchantmentEffectLike] | None, GLOBAL_CACHE.Effects.GetEffects(agent_id))
+                if effects is None:
+                    return None
+                newest_id = 0
+                newest_timestamp = -1
+                ambiguous = False
+                invalid_timestamp = False
+                get_type = cast(_EnchantmentSkillCatalogLike, GLOBAL_CACHE.Skill).GetType
+                get_profession = cast(_EnchantmentSkillCatalogLike, GLOBAL_CACHE.Skill).GetProfession
+                for effect in effects:
+                    skill_id = int(effect.skill_id)
+                    _, skill_type = get_type(skill_id)
+                    _, effect_profession = get_profession(skill_id)
+                    if skill_type != "Enchantment" or effect_profession != profession:
+                        continue
+                    duration = float(getattr(effect, "duration", 0.0) or 0.0)
+                    elapsed = int(getattr(effect, "time_elapsed", 0) or 0)
+                    if duration > 0.0 and elapsed >= int(duration * 1000.0):
+                        continue
+                    timestamp = int(effect.timestamp)
+                    if timestamp <= 0:
+                        invalid_timestamp = True
+                    elif timestamp > newest_timestamp:
+                        newest_id, newest_timestamp, ambiguous = skill_id, timestamp, False
+                    elif timestamp == newest_timestamp:
+                        ambiguous = True
+                return None if ambiguous or invalid_timestamp else newest_id
+            except (AttributeError, TypeError, ValueError):
+                return None
+
+        @staticmethod
+        def GetEnchantmentOrderState(policy: "EnchantmentOrderPolicy | None") -> tuple[bool, bool, bool]:
+            """Return cast eligibility, recast permission, and OOC permission.
+
+            The configured rule applies only while its feeder skill is equipped.
+            None preserves the existing behavior without reading native state.
+            """
+            if policy is None or policy.effect_skill_id <= 0:
+                return True, False, False
+            from Py4GWCoreLib import GLOBAL_CACHE, Player
+            get_slot = cast(_EnchantmentSkillbarLike, GLOBAL_CACHE.SkillBar).GetSkillIDBySlot
+            equipped = any(
+                get_slot(slot) == policy.effect_skill_id
+                for slot in range(1, 9)
+            )
+            if not equipped:
+                return True, False, False
+            newest = Checks.Skills.GetNewestEnchantment(Player.GetAgentID(), policy.profession)
+            is_newest = newest == policy.effect_skill_id
+            return (
+                not policy.require_newest or is_newest,
+                bool(policy.refresh_when_covered and newest not in (None, 0, policy.effect_skill_id)),
+                bool(policy.allow_ooc_when_newest and is_newest),
+            )
+
+
         @staticmethod
         def HasEnoughEnergy(agent_id, skill_id):
             """
