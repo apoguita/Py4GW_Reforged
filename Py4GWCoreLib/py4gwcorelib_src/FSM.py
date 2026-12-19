@@ -2,7 +2,7 @@
 
 import PySystem
 import traceback
-from typing import Optional
+from typing import Any, Optional
 
 from .Timer import Timer, ThrottledTimer
 from .Console import ConsoleLog, Console
@@ -522,7 +522,7 @@ class FSM:
         :param event_name: The name of the event to trigger.
         :return: True if the event caused a transition, False otherwise.
         """
-        if self.is_paused() or self.finished or not self.current_state:
+        if self.paused or self.operator_paused or self.finished or not self.current_state:
             return False # Cannot transition if paused, finished, or not started
 
         target_state_name = self.current_state.event_transitions.get(event_name)
@@ -594,7 +594,7 @@ class FSM:
                 except ValueError:
                     pass
                 
-        if self.is_paused():
+        if self.paused or self.operator_paused:
             if self.log_actions:
                 ConsoleLog("FSM", f"{self.name}: FSM is paused.", PySystem.Console.MessageType.Warning)
             return
@@ -768,7 +768,7 @@ class FSM:
         except ValueError:
             return False
 
-    def AddManagedCoroutine(self, name: str, routine_or_fn) -> bool:
+    def AddManagedCoroutine(self, name: str, routine_or_fn: Any) -> bool:
         """
         Attach a generator (or factory) under a required name.
         - No-ops if the same name is already attached and still managed.

@@ -719,6 +719,8 @@ def DrawWindow():
 
 # endregion
 # region HeroAI Snapshot
+_blessing_heroai_holds: dict[str, int] = {}
+
 def SnapshotHeroAIOptions(account_email: str):
     global hero_ai_snapshots
     if not account_email:
@@ -817,6 +819,9 @@ def HealStaleHeroAISnapshot(account_email: str) -> None:
     if not account_email:
         return
 
+    if int(_blessing_heroai_holds.get(str(account_email), 0)) > 0:
+        return
+
     account_snapshots = hero_ai_snapshots.get(account_email, [])
     if not account_snapshots:
         return
@@ -869,6 +874,56 @@ def EnableHeroAIOptions(account_email: str):
 
 
 # endregion
+
+def AcquireHeroAIHold(account_email: str) -> None:
+    """Suspend through the existing snapshot owner until its final hold releases."""
+    normalized = str(account_email or "")
+    if not normalized:
+        return
+    existing_holds = int(_blessing_heroai_holds.get(normalized, 0))
+    _blessing_heroai_holds[normalized] = existing_holds + 1
+    if existing_holds > 0:
+        return
+    snapshot_taken = False
+    try:
+        SnapshotHeroAIOptions(normalized)
+        snapshot_taken = True
+        DisableHeroAIOptions(normalized)
+    except Exception:
+        restoration_deferred = False
+        if snapshot_taken:
+            try:
+                RestoreHeroAISnapshot(normalized)
+            except Exception:
+                restoration_deferred = True
+        if not restoration_deferred:
+            _blessing_heroai_holds.pop(normalized, None)
+        raise
+
+
+def ReleaseHeroAIHold(account_email: str) -> None:
+    normalized = str(account_email or "")
+    if not normalized:
+        return
+    existing_holds = int(_blessing_heroai_holds.get(normalized, 0))
+    if existing_holds <= 0:
+        return
+    if existing_holds > 1:
+        _blessing_heroai_holds[normalized] = existing_holds - 1
+        return
+    RestoreHeroAISnapshot(normalized)
+    _blessing_heroai_holds.pop(normalized, None)
+
+
+def AcquireBlessingHeroAIHold(account_email: str) -> None:
+    """Compatibility entrypoint for existing blessing consumers."""
+    AcquireHeroAIHold(account_email)
+
+
+def ReleaseBlessingHeroAIHold(account_email: str) -> None:
+    """Compatibility entrypoint for existing blessing consumers."""
+    ReleaseHeroAIHold(account_email)
+
 
 # region InviteToParty
 
