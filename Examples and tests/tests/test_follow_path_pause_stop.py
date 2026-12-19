@@ -1,39 +1,185 @@
 from __future__ import annotations
+
 import ast
 from pathlib import Path
-from types import SimpleNamespace
-from typing import Any
+import sys
+from types import SimpleNamespace as NS
+from typing import Any, Callable
 import unittest
+from unittest.mock import patch
+
 ROOT = Path(__file__).resolve().parents[2]
-def load(relative: str, names: list[str], scope: dict[str, Any]) -> dict[str, Any]:
+
+
+def constant(value: Any) -> Callable[..., Any]:
+    def result(*args: Any, **kwargs: Any) -> Any:
+        return value
+
+    return result
+
+
+def load(relative: str, name: str, scope: dict[str, Any]) -> Any:
     tree = ast.parse((ROOT / relative).read_text(encoding="utf-8-sig"))
-    nodes: list[ast.stmt] = [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.ClassDef)) and n.name in names]
-    namespace: dict[str, Any] = {"__name__": "offline_owner", **scope}
-    exec(compile(ast.fix_missing_locations(ast.Module(body=nodes, type_ignores=[])), relative, "exec"), namespace)
-    return namespace
+    node = next(
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.FunctionDef, ast.ClassDef)) and node.name == name
+    )
+    if isinstance(node, ast.FunctionDef):
+        node.decorator_list = []
+    exec(
+        compile(
+            ast.fix_missing_locations(ast.Module(body=[node], type_ignores=[])),
+            relative,
+            "exec",
+        ),
+        scope,
+    )
+    return scope[name]
+
+
 class PauseStopTests(unittest.TestCase):
-    def test_real_generator_stops_once_then_resumes(self) -> None:
-        import sys
-        from unittest.mock import patch
-        moves: list[tuple[float, float]] = []
-        state = SimpleNamespace(paused=False, xy=(0., 0.), map_id=1)
+    def setUp(self) -> None:
+        self.moves: list[tuple[float, float]] = []
+        self.pressed: list[int] = []
+        self.held: set[int] = set()
+        self.queue: list[Callable[[], None]] = []
+        self.state = NS(paused=False, xy=(0.0, 0.0), map_id=1)
+
+        def move(x: float, y: float) -> None:
+            self.moves.append((x, y))
+
+        def press(key: int, frame: int) -> None:
+            self.pressed.append(key)
+
+            def down() -> None:
+                self.held.add(key)
+                self.queue.append(lambda: self.held.discard(key))
+
+            self.queue.append(down)
+
+        def distance(a: tuple[float, float], b: tuple[float, float]) -> float:
+            return abs(a[0] - b[0])
+
         def wait(delay: int) -> Any:
             yield delay
-        checks = SimpleNamespace(Map=SimpleNamespace(MapValid=lambda: True), Party=SimpleNamespace(IsPartyWiped=lambda: False))
-        scope: dict[str, Any] = {"__package__": "offline.routines_src.yield_src", "Player": SimpleNamespace(GetXY=lambda: state.xy, GetAgentID=lambda: 1, Move=lambda x, y: moves.append((x, y))), "Agent": SimpleNamespace(IsValid=lambda agent: True, IsCasting=lambda agent: False), "Utils": SimpleNamespace(Distance=lambda a, b: abs(a[0] - b[0]), GetBaseTimestamp=lambda: 0), "GLOBAL_CACHE": SimpleNamespace(Party=SimpleNamespace(IsPartyDefeated=lambda: False)), "ConsoleLog": lambda *args, **kwargs: None, "Console": SimpleNamespace(MessageType=SimpleNamespace(Info=0, Debug=0, Warning=0)), "wait": wait}
-        modules: dict[str, Any] = {"offline.routines_src.Checks": SimpleNamespace(Checks=checks), "offline.Pathing": SimpleNamespace(AutoPathing=object), "offline.Map": SimpleNamespace(Map=SimpleNamespace(GetMapID=lambda: state.map_id, IsInCinematic=lambda: False))}
-        with patch.dict(sys.modules, modules):
-            follow = load("Py4GWCoreLib/routines_src/yield_src/movement.py", ["FollowPath"], scope)["FollowPath"]
-            route = follow([(400., 0.)], custom_pause_fn=lambda: state.paused, stop_on_party_wipe=False, autopath=False)
+
+        checks = NS(
+            Map=NS(MapValid=constant(True)), Party=NS(IsPartyWiped=constant(False))
+        )
+        self.scope: dict[str, Any] = {
+            "__name__": "offline_owner",
+            "__package__": "offline.routines_src.yield_src",
+            "Player": NS(
+                GetXY=lambda: self.state.xy, GetAgentID=constant(1), Move=move
+            ),
+            "Agent": NS(IsValid=constant(True), IsCasting=constant(False)),
+            "Utils": NS(Distance=distance, GetBaseTimestamp=constant(0)),
+            "GLOBAL_CACHE": NS(Party=NS(IsPartyDefeated=constant(False))),
+            "ConsoleLog": constant(None),
+            "Console": NS(MessageType=NS(Info=0, Debug=0, Warning=0)),
+            "ControlAction": NS(ControlAction_MoveBackward=NS(value=123)),
+            "wait": wait,
+            "PyUIManager": NS(UIManager=NS(key_press=press)),
+        }
+        keypress = load("Py4GWCoreLib/UIManager.py", "Keypress", self.scope)
+        ui = NS(Keypress=keypress)
+        modules: dict[str, Any] = {
+            "offline.routines_src.Checks": NS(Checks=checks),
+            "offline.Pathing": NS(AutoPathing=object),
+            "offline.Map": NS(
+                Map=NS(
+                    GetMapID=lambda: self.state.map_id, IsInCinematic=constant(False)
+                )
+            ),
+            "offline.UIManager": NS(UIManager=ui),
+        }
+        context = patch.dict(sys.modules, modules)
+        context.start()
+        self.addCleanup(context.stop)
+        self.movement = load(
+            "Py4GWCoreLib/routines_src/yield_src/movement.py", "Movement", self.scope
+        )
+        self.scope["Movement"] = self.movement
+
+    def pump(self) -> None:
+        current, self.queue = self.queue, []
+        for command in current:
+            command()
+
+    def route(self) -> Any:
+        return self.movement.FollowPath(
+            [(400.0, 0.0)],
+            custom_pause_fn=lambda: self.state.paused,
+            stop_on_party_wipe=False,
+            autopath=False,
+        )
+
+    def test_real_generator_stops_once_then_resumes(self) -> None:
+        route = self.route()
+        next(route)
+        self.assertEqual(self.moves, [(400.0, 0.0)])
+        self.state.paused = True
+        next(route)
+        self.assertEqual(self.pressed, [123])
+        self.pump()
+        self.pump()
+        next(route)
+        next(route)
+        self.assertEqual(self.pressed, [123], "same pause must not repeat stop input")
+        self.assertEqual(self.moves, [(400.0, 0.0)])
+        self.state.paused = False
+        next(route)
+        self.assertEqual(self.moves[-1], (400.0, 0.0))
+        self.state.paused = True
+        next(route)
+        self.assertEqual(self.pressed, [123, 123], "a new pause must stop again")
+        route.close()
+        self.pump()
+        self.pump()
+        self.assertEqual(self.held, set())
+
+    def test_stop_releases_without_any_further_generator_tick(self) -> None:
+        for finish in [False, True]:
+            with self.subTest(close=finish):
+                stop = self.movement.StopMovement()
+                next(stop)
+                self.pump()
+                self.assertEqual(self.held, {123})
+                if finish:
+                    stop.close()
+                self.pump()
+                self.assertEqual(
+                    self.held,
+                    set(),
+                    "native release must not depend on Python resumption",
+                )
+                stop.close()
+
+    def test_cancel_follow_path_during_stop_still_releases(self) -> None:
+        route = self.route()
+        next(route)
+        self.state.paused = True
+        next(route)
+        self.pump()
+        route.close()
+        self.pump()
+        self.assertEqual(self.held, set())
+
+    def test_map_change_during_pause_does_not_leave_input_held(self) -> None:
+        self.scope["ActionQueueManager"] = constant(NS(ResetAllQueues=constant(None)))
+        route = self.route()
+        next(route)
+        self.state.paused = True
+        next(route)
+        self.state.map_id = 2
+        with self.assertRaises(StopIteration):
             next(route)
-            self.assertEqual(moves, [(400., 0.)])
-            state.paused = True
-            next(route)
-            self.assertEqual(moves, [(400., 0.), (0., 0.)], "pause must cancel the outstanding destination")
-            next(route)
-            self.assertEqual(len(moves), 2, "same pause must not issue repeated stop commands")
-            state.paused = False
-            next(route)
-            self.assertEqual(moves[-1], (400., 0.), "existing resume path must dispatch its waypoint again")
-            route.close()
-if __name__ == "__main__": unittest.main(verbosity=2)
+        self.pump()
+        self.pump()
+        self.assertEqual(self.held, set())
+        self.assertEqual(self.moves, [(400.0, 0.0)])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
