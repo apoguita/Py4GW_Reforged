@@ -10,7 +10,7 @@ from Py4GWCoreLib.enums import SPIRIT_BUFF_MAP, ModelID
 from Py4GWCoreLib.GlobalCache.HexRemovalPriority import get_hexed_ally_for_removal
 from Py4GWCoreLib.EnemyBlacklist import EnemyBlacklist
 from .custom_skill import CustomSkillClass
-from .targeting import TargetLowestAlly, TargetLowestAllyEnergy, TargetClusteredEnemy, TargetLowestAllyCaster, TargetLowestAllyMartial, TargetLowestAllyMelee, TargetLowestAllyRanged, TargetSplinterWeapon, GetAllAlliesArray, TargetAllyWeaponSpell, TargetMinionOrAllyNonEnchanted, TargetMinionNonEnchanted, TargetAllyNonEnchanted, TargetAllyNonWeaponSpelled, TargetDeadPartyMember, IsResurrectablePartyMember
+from .targeting import TargetLowestAlly, TargetLowestAllyEnergy, TargetClusteredEnemy, TargetLowestAllyCaster, TargetLowestAllyMartial, TargetLowestAllyMelee, TargetLowestAllyRanged, TargetSplinterWeapon, TargetAllyWithMostAdjacentEnemies, GetAllAlliesArray, TargetAllyWeaponSpell, TargetMinionOrAllyNonEnchanted, TargetMinionNonEnchanted, TargetAllyNonEnchanted, TargetAllyNonWeaponSpelled, TargetDeadPartyMember, IsResurrectablePartyMember
 from .targeting import GetEnemyAttacking, GetEnemyCasting, GetEnemyCastingSpell, GetEnemyCastingSpellOrChant, GetEnemyInjured, GetEnemyConditioned, GetEnemyHealthy
 from .targeting import GetEnemyHexed, GetEnemyDegenHexed, GetEnemyEnchanted, GetEnemyMoving, GetEnemyKnockedDown
 from .targeting import GetEnemyBleeding, GetEnemyPoisoned, GetEnemyCrippled
@@ -937,6 +937,8 @@ class CombatClass:
             v_target = TargetLowestAllyRanged(filter_skill_id=self.skills[slot].skill_id)
             if v_target == 0 and not targeting_strict:
                 v_target = get_lowest_ally()
+        elif target_allegiance == Skilltarget.AllyWithAdjacentEnemies:
+            v_target = TargetAllyWithMostAdjacentEnemies()
         elif target_allegiance == Skilltarget.SplinterWeapon:
             v_target = TargetSplinterWeapon()
         elif target_allegiance == Skilltarget.OtherAlly:
@@ -1680,6 +1682,19 @@ class CombatClass:
                 self.in_casting_routine = False
                 return False, 0
             if min_after_pct > 0 and max_hp > 0 and (hp_after_sacrifice / max_hp) <= min_after_pct:
+                self.in_casting_routine = False
+                return False, 0
+
+        # Comfort Animal has an unusually long pet-only range (a little beyond
+        # compass range). Reject an absent, unloaded or distant pet BEFORE any
+        # cast attempt, including when automatic targeting is disabled.
+        if skill_id == self.comfort_animal:
+            pet_id = int(GLOBAL_CACHE.Party.Pets.GetPetID(player_id) or 0)
+            if (
+                pet_id == 0
+                or not Agent.IsValid(pet_id)
+                or Utils.Distance(Player.GetXY(), Agent.GetXY(pet_id)) > Range.SafeCompass.value
+            ):
                 self.in_casting_routine = False
                 return False, 0
 

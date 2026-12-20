@@ -15,6 +15,8 @@ class _BottingTreeTicksHost(Protocol):
     started: bool
     paused: bool
     pause_on_combat: bool
+    pause_planner_on_combat: bool
+    pause_planner_on_looting: bool
     headless_heroai: Any
     planner_tree: BehaviorTree | None
     _last_heroai_state: str | None
@@ -39,7 +41,9 @@ class _BottingTreeTicksHost(Protocol):
     def EnsureHeroAIOptionsEnabled(self) -> None: ...
     def _should_log_heroai_state(self, state: str) -> bool: ...
     def RestoreAccountIsolation(self) -> bool: ...
+    def _release_runtime_state(self) -> None: ...
     def GetNamedPlannerStepNames(self) -> list[str]: ...
+    def GetServiceTreeNames(self) -> list[str]: ...
 
 
 class BottingTreeTicksMixin:
@@ -188,10 +192,61 @@ class BottingTreeTicksMixin:
             bb['PLANNER_OWNER'] = PlannerStatus.OWNER_PLANNER.value
             return BehaviorTree.NodeState.RUNNING
 
-        if Routines.Checks.Party.IsPartyWiped() or GLOBAL_CACHE.Party.IsPartyDefeated():
+        # Keep the planner frozen for the whole recovery transaction, not only
+        # while the party is physically dead. On the first shrine-revival frame
+        # the party may already be alive, but the recovery service still needs one
+        # tick to resolve and request the correct named step restart.
+        if (
+            bool(bb.get('party_wipe_recovery_active', False))
+            or Routines.Checks.Party.IsPartyWiped()
+            or GLOBAL_CACHE.Party.IsPartyDefeated()
+        ):
             bb['PLANNER_STATUS'] = 'PAUSED: Party wipe recovery'
             bb['PLANNER_OWNER'] = PlannerStatus.OWNER_PLANNER.value
             return BehaviorTree.NodeState.RUNNING
+
+        # A partial party death is owned by the shared member-recovery service.
+        # Freeze the planner immediately, including the first frame before the
+        # parallel service branch has published its active flag.
+        if (
+            'PartyMemberRecoveryService' in self.GetServiceTreeNames()
+            and not bool(bb.get('party_member_recovery_released', False))
+            and (
+                bool(bb.get('party_member_recovery_active', False))
+                or Routines.Checks.Party.IsPartyMemberDead()
+            )
+        ):
+            bb['PLANNER_STATUS'] = 'PAUSED: Party member recovery'
+            bb['PLANNER_OWNER'] = PlannerStatus.OWNER_PLANNER.value
+            return BehaviorTree.NodeState.RUNNING
+
+        # Existing callers keep ticking exactly as before unless they opt in.
+        suspend_for_combat = (
+            self.pause_planner_on_combat
+            and self.pause_on_combat
+            and bool(bb.get('COMBAT_ACTIVE', False))
+        )
+        suspend_for_looting = (
+            self.pause_planner_on_looting
+            and bool(bb.get('LOOTING_ACTIVE', False))
+        )
+        if suspend_for_combat or suspend_for_looting:
+            gate_state = 'paused_on_combat' if suspend_for_combat else 'paused_on_looting'
+            self._last_planner_gate_state = gate_state
+            bb['PLANNER_STATUS'] = (
+                PlannerStatus.PAUSED_ON_COMBAT.value
+                if suspend_for_combat
+                else PlannerStatus.PAUSED_ON_LOOTING.value
+            )
+            bb['PLANNER_OWNER'] = PlannerStatus.OWNER_HEROAI.value
+            # Publish one epoch per suspension, not one increment per frame.
+            # Consumers may use this to recognize an interrupted tick stream.
+            if not bb.get('planner_policy_suspended', False):
+                bb['MOVE_WATCHDOG_PAUSE_EPOCH'] = int(bb.get('MOVE_WATCHDOG_PAUSE_EPOCH', 0) or 0) + 1
+            bb['planner_policy_suspended'] = True
+            return BehaviorTree.NodeState.RUNNING
+
+        bb.pop('planner_policy_suspended', None)
 
         if bb.get('COMBAT_ACTIVE', False) and self.pause_on_combat:
             if self._last_planner_gate_state != 'paused_on_combat':
@@ -226,6 +281,7 @@ class BottingTreeTicksMixin:
             self.started = False
             self.paused = False
             self.RestoreAccountIsolation()
+            self._release_runtime_state()
         elif planner_result == BehaviorTree.NodeState.FAILURE:
             bb['PLANNER_OWNER'] = PlannerStatus.OWNER_PLANNER.value
             current_step_name = str(bb.get('current_step_name', '') or '')
@@ -244,6 +300,7 @@ class BottingTreeTicksMixin:
                 self.started = False
                 self.paused = False
                 self.RestoreAccountIsolation()
+                self._release_runtime_state()
         return BehaviorTree.NodeState.RUNNING
 
     def _tick_service_tree(
