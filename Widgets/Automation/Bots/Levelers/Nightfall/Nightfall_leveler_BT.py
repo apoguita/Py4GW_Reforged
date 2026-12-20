@@ -112,6 +112,7 @@ MOX_HERO_ID = 16
 MOX_SKILLBAR_TEMPLATE = "OgGikys8AdZuD4xrQx+KAKvA"
 
 NEHDUKAH_ENC_STRING = "\\x8101\\x246C\\xFDB5\\xB6AD\\x56AB"
+BENDAH_ENC_STRING = "\\x8101\\x7909\\xFEEA\\xCF27\\x3E65"
 
 botting_tree: BottingTree | None = None
 initialized = False
@@ -1760,7 +1761,12 @@ def ToBorealStation() -> BehaviorTree:
         children=[
             BT.Travel(target_map_id=KAMADAN),
             BT.LeaveParty(),
-            BT.MoveAndDialog(pos=(-8739, 14200), dialog_id=0x833601),
+            # Target Bendah by identity: Grandfather Kringle can be closer on Wintersday.
+            BT.MoveAndDialogByModelID(
+                modelID_or_encStr=BENDAH_ENC_STRING,
+                dialog_id=0x833601,
+                log=True,
+            ),
             # M.O.X. (HeroID 16) joins as hero 1 for the trip to Boreal Station.
             PrepareForBattle(hero_list=[MOX_HERO_ID], henchman_list=[3, 4]),
             EquipSkillBar(),
