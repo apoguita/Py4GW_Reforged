@@ -461,7 +461,7 @@ def PunchOutLap() -> BehaviorTree:
             # fought solo, and heroes are invited back before the reward
             # dialog so they share the quest XP (the original's design).
             BT.LeaveParty(),
-            BT.Travel(target_map_id=GUNNARS_HOLD),
+            BT.Travel(target_map_id=GUNNARS_HOLD, random_travel=True),
             ConfigureAggressiveEnv(),
             BT.MoveAndDialog(pos=QUEST_NPC_XY, dialog_id=0x835803),
             BT.MoveAndDialog(pos=QUEST_NPC_XY, dialog_id=0x835801),
