@@ -1816,9 +1816,9 @@ def UnlockEyeOfTheNorthPool() -> BehaviorTree:
             BT.Move(pos=(-6572.70, 6588.83)),
             BT.MoveAndDialogByModelID(modelID_or_encStr=GWEN_ENC_STRING, dialog_id=0x800001),  # Gwen
             BT.Wait(duration_ms=1000),
-            BT.MoveAndDialogByModelID(modelID_or_encStr=SCRYING_POOL_ENC_STRING, dialog_id=0x63D),  # Scrying Pool
+            BT.MoveAndDialogByModelID(modelID_or_encStr=SCRYING_POOL_ENC_STRING, dialog_id=0x64C),  # Scrying Pool
             BT.Wait(duration_ms=1000),
-            BT.MoveAndDialogByModelID(modelID_or_encStr=SCRYING_POOL_ENC_STRING, dialog_id=0x63F),  # Scrying Pool
+            BT.MoveAndDialogByModelID(modelID_or_encStr=SCRYING_POOL_ENC_STRING, dialog_id=0x64E),  # Scrying Pool
             BT.Wait(duration_ms=1000),
             BT.WaitForMapLoad(map_id=646, timeout_ms=30000),
             BT.MoveAndDialogByModelID(modelID_or_encStr=GWEN_ENC_STRING, dialog_id=0x89),  # Gwen
