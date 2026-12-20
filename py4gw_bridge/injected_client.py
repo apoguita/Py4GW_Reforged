@@ -517,11 +517,13 @@ def _resolve_botting_tree(module: Any) -> "BottingTree | None":
     return cast("BottingTree | None", tree)
 
 
-def _widget_payload(widget: Any) -> dict[str, Any]:
+def _widget_payload(widget: Any, *, include_step_names: bool = True) -> dict[str, Any]:
     """Report one widget without changing its state.
 
     `botting_tree` is null until the widget has built one, which is what a caller
-    needs to know before asking to start or stop it.
+    needs to know before asking to start or stop it. A real tree reports its
+    current named planner step; single-widget responses also list the available
+    step names (the all-widget listing omits them to stay small).
     """
     module = getattr(widget, "module", None)
     tree = _resolve_botting_tree(module) if module is not None else None
@@ -534,10 +536,17 @@ def _widget_payload(widget: Any) -> dict[str, Any]:
     }
     if tree is not None:
         try:
-            payload["botting_tree"] = {
+            current_step = str(tree.GetBlackboardValue("current_step_name", "") or "")
+            tree_payload: dict[str, Any] = {
                 "started": bool(tree.IsStarted()),
                 "paused": bool(tree.IsPaused()),
+                "current_step": current_step or None,
             }
+            if include_step_names:
+                tree_payload["steps"] = [
+                    str(step_name) for step_name in tree.GetNamedPlannerStepNames()
+                ]
+            payload["botting_tree"] = tree_payload
         except Exception as exc:  # a broken tree must not take the listing down
             payload["botting_tree"] = {"error": str(exc)}
     return payload
@@ -856,6 +865,15 @@ def _command_registry() -> list[dict[str, Any]]:
             "note": "Same effect as the Start button of a widget that owns a botting tree.",
         },
         {
+            "command": "widgets.start_at_step",
+            "access": "write",
+            "safety": "guarded",
+            "kind": "curated",
+            "scope": "widgets",
+            "guards": ["widget_must_be_enabled", "widget_must_own_a_botting_tree", "reject_if_loading"],
+            "note": "Rebuild and start the botting tree at a named planner step, like the widget's Start At control.",
+        },
+        {
             "command": "widgets.stop",
             "access": "write",
             "safety": "guarded",
@@ -973,6 +991,7 @@ def _handle_command(request: dict[str, Any]) -> dict[str, Any]:
             "widgets.enable",
             "widgets.disable",
             "widgets.start",
+            "widgets.start_at_step",
             "widgets.stop",
             "widgets.reload",
             "widgets.config.get",
@@ -981,7 +1000,7 @@ def _handle_command(request: dict[str, Any]) -> dict[str, Any]:
             if command == "widgets.list":
                 manager = _widget_handler()
                 records = [
-                    _widget_payload(widget)
+                    _widget_payload(widget, include_step_names=False)
                     for widget in (getattr(manager, "widgets", {}) or {}).values()
                 ]
                 records.sort(key=lambda record: record["name"].lower())
@@ -1015,7 +1034,10 @@ def _handle_command(request: dict[str, Any]) -> dict[str, Any]:
             if not name:
                 return make_error_response(request_id, "validation_name", "name required")
 
-            if command in ("widgets.enable", "widgets.start") and Map.IsMapLoading():
+            if (
+                command in ("widgets.enable", "widgets.start", "widgets.start_at_step")
+                and Map.IsMapLoading()
+            ):
                 return make_error_response(
                     request_id, "guard_map_loading", "map is loading", retryable=True
                 )
@@ -1126,6 +1148,43 @@ def _handle_command(request: dict[str, Any]) -> dict[str, Any]:
                         request_id, "guard_widget_disabled", f"{plain_name} is not enabled"
                     )
                 tree.Start()
+            elif command == "widgets.start_at_step":
+                if not bool(getattr(widget, "enabled", False)):
+                    return make_error_response(
+                        request_id, "guard_widget_disabled", f"{plain_name} is not enabled"
+                    )
+                step_name = str(params.get("step") or "").strip()
+                if not step_name:
+                    return make_error_response(request_id, "validation_step", "step required")
+                step_names = [str(name) for name in tree.GetNamedPlannerStepNames()]
+                if not step_names:
+                    return make_error_response(
+                        request_id,
+                        "widget_has_no_named_planner_steps",
+                        f"{plain_name} has no named planner steps",
+                    )
+                if step_name not in step_names:
+                    return make_error_response(
+                        request_id,
+                        "validation_step",
+                        f"unknown planner step {step_name!r}; valid values: {', '.join(step_names)}",
+                    )
+                try:
+                    restarted = bool(
+                        tree.RestartFromNamedPlannerStep(step_name, auto_start=True)
+                    )
+                except Exception as exc:
+                    return make_error_response(
+                        request_id,
+                        "widget_start_at_step_failed",
+                        f"{plain_name}: {type(exc).__name__}: {exc}",
+                    )
+                if not restarted:
+                    return make_error_response(
+                        request_id,
+                        "widget_has_no_named_planner_steps",
+                        f"{plain_name} did not restart from {step_name!r}",
+                    )
             else:
                 tree.Stop()
             payload = _widget_payload(widget)
