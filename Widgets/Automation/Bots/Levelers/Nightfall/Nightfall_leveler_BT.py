@@ -33,6 +33,7 @@ from Py4GWCoreLib.routines_src.behaviourtrees_src.constants.lists import (
     CONSUMABLE_UPKEEPS,
 )
 from Sources.ApoSource.ApoBottingLib import wrappers as BT
+from Widgets.Automation.Bots.Levelers.KillroyStoneskin import Kilroy_punchout_BT as KilroyPunchOutBT
 
 MODULE_NAME = "Nightfall Leveler BT"
 MODULE_ICON = "Assets\\Textures\\Module_Icons\\Leveler - Nightfall.png"
@@ -62,6 +63,7 @@ MODULE_DESCRIPTION = (
     "• BT conversion for Py4GW widget system by Kendor"
 )
 ROUTINE_NAME = "NightfallLevelerSequence"
+FARM_UNTIL_LEVEL_20_STEP_NAME = "Farm Until Level 20"
 
 # ---------------------------------------------------------------------------
 # Map ids used by the leveler
@@ -164,6 +166,32 @@ def _gated_imp_service(name: str, subtree_factory: Callable[[], BehaviorTree]) -
     )
 
 
+def _kilroy_stand_up_service() -> BehaviorTree:
+    """Run Kilroy's stand-up rescue only while the level-20 farm step is active."""
+    state_key = "KilroyStandUpService_gate_state"
+
+    def _tick(node: BehaviorTree.Node) -> BehaviorTree.NodeState:
+        active_step = str(node.blackboard.get("current_step_name", "") or "")
+        if active_step != FARM_UNTIL_LEVEL_20_STEP_NAME:
+            state = node.blackboard.get(state_key)
+            if state is not None and state.get("subtree") is not None:
+                state["subtree"].reset()
+                state["subtree"] = None
+            return BehaviorTree.NodeState.RUNNING
+        return RoutinesBT.Upkeepers._tick_service_subtree(
+            node,
+            state_key=state_key,
+            subtree_factory=KilroyPunchOutBT.StandUpService,
+        )
+
+    return BehaviorTree(
+        BehaviorTree.ConditionNode(
+            name="Kilroy Stand Up Service",
+            condition_fn=_tick,
+        )
+    )
+
+
 def _configure_upkeep(tree: BottingTree) -> None:
     tree.Config.ConfigureUpkeep(
         looting_enabled=True,
@@ -194,6 +222,10 @@ def _configure_upkeep(tree: BottingTree) -> None:
             "ExplorableImpService",
             lambda: RoutinesBT.Upkeepers.ExplorableImpService(),
         ),
+    )
+    tree.AddServiceTree(
+        "KilroyStandUpService",
+        lambda: _kilroy_stand_up_service(),
     )
 
 
@@ -806,6 +838,7 @@ def _total_xp_for_level(level: int) -> int:
 
 
 LEVEL_10_TOTAL_XP = _total_xp_for_level(10)
+LEVEL_20_TOTAL_XP = _total_xp_for_level(20)
 
 
 
@@ -852,6 +885,35 @@ class RepeatWhileBelowLevel10XP(BehaviorTree.RepeaterUntilFailureNode):
                 return BehaviorTree.NodeState.FAILURE
 
             # Lap completed successfully and XP still below threshold: reset and repeat.
+            self.child.reset()
+
+
+class RepeatWhileBelowLevel20XP(BehaviorTree.RepeaterUntilFailureNode):
+    """Repeat the Punch-Out lap until total XP reaches the level-20 threshold."""
+
+    def _tick_impl(self) -> BehaviorTree.NodeState:
+        while True:
+            xp = int(Player.GetExperience() or 0)
+            if xp >= LEVEL_20_TOTAL_XP:
+                ConsoleLog("FarmUntilLevel20", f"Level 20 XP threshold reached ({xp} >= {LEVEL_20_TOTAL_XP}).", PySystem.Console.MessageType.Info)
+                self._start_time_ms = None
+                self.child.reset()
+                return BehaviorTree.NodeState.SUCCESS
+
+            result = self._normalize_state(self.child.tick())
+            if result is None:
+                ConsoleLog("FarmUntilLevel20", f"Farm lap node '{self.child.name}' returned None!", PySystem.Console.MessageType.Error)
+                self._start_time_ms = None
+                return BehaviorTree.NodeState.FAILURE
+
+            if result == BehaviorTree.NodeState.RUNNING:
+                return BehaviorTree.NodeState.RUNNING
+
+            if result == BehaviorTree.NodeState.FAILURE:
+                ConsoleLog("FarmUntilLevel20", f"Farm lap '{self.child.name}' failed while still below level 20 XP ({xp}/{LEVEL_20_TOTAL_XP}).", PySystem.Console.MessageType.Error)
+                self._start_time_ms = None
+                return BehaviorTree.NodeState.FAILURE
+
             self.child.reset()
 
 
@@ -1977,6 +2039,27 @@ def UnlockKilroyStonekin() -> BehaviorTree:
     )
 
 
+def FarmUntilLevel20() -> BehaviorTree:
+    """Farm Kilroy's Punch-Out until level 20, then resume the leveler."""
+    return BT.Sequence(
+        name=FARM_UNTIL_LEVEL_20_STEP_NAME,
+        children=[
+            # The punch-out mission rejects the fire imp. UnlockKilroyStonekin
+            # re-enabled the service at its end, so turn it off again for the farm.
+            _set_imp_services(enabled=False),
+            # The unlock step restored the normal weapons, so re-equip the
+            # knuckles before the first lap (this also covers starting here).
+            KilroyPunchOutBT.EquipBrassKnuckles(),
+            RepeatWhileBelowLevel20XP(
+                child=BT.Node(KilroyPunchOutBT.PunchOutLap(host_tree=ensure_botting_tree())),
+                name="Repeat Until Level 20",
+            ),
+            _set_imp_services(enabled=True),
+            _restore_equipped_weapons(),
+        ],
+    )
+
+
 def UnlockRemainingSecondaryProfessions() -> BehaviorTree:
     """Mirrors the classic Unlock_Remaining_Secondary_Professions()."""
     return _secondary_training_nodes()
@@ -2204,6 +2287,7 @@ def get_execution_steps() -> list[tuple[str, Callable[[], BehaviorTree]]]:
     steps.append(("Unlock Eye Of The North Pool", UnlockEyeOfTheNorthPool))
     steps.append(("To Gunnar's Hold", ToGunnarsHold))
     steps.append(("Unlock Kilroy Stonekin", UnlockKilroyStonekin))
+    steps.append((FARM_UNTIL_LEVEL_20_STEP_NAME, FarmUntilLevel20))
 
     # Factions content
     steps.append(("To Kaineng Center", ToKainengCenter))

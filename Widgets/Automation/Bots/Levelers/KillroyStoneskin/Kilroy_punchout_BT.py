@@ -155,8 +155,8 @@ def _configure_upkeep(tree: BottingTree) -> None:
 # Environment templates (same convention as Nightfall_leveler_BT_MA)
 # ============================================================================
 
-def ConfigureAggressiveEnv() -> BehaviorTree:
-    return ensure_botting_tree().Config.ConfigureAggressiveEnv(
+def ConfigureAggressiveEnv(host_tree: BottingTree | None = None) -> BehaviorTree:
+    return (host_tree if host_tree is not None else ensure_botting_tree()).Config.ConfigureAggressiveEnv(
         multi_account=False,
         account_isolation=True,
         pause_on_danger=True,
@@ -166,8 +166,8 @@ def ConfigureAggressiveEnv() -> BehaviorTree:
     )
 
 
-def ConfigurePacifistEnv() -> BehaviorTree:
-    return ensure_botting_tree().Config.ConfigurePacifistEnv(
+def ConfigurePacifistEnv(host_tree: BottingTree | None = None) -> BehaviorTree:
+    return (host_tree if host_tree is not None else ensure_botting_tree()).Config.ConfigurePacifistEnv(
         multi_account=False,
         account_isolation=True,
         pause_on_danger=False,
@@ -452,8 +452,13 @@ def EquipBrassKnuckles() -> BehaviorTree:
     )
 
 
-def PunchOutLap() -> BehaviorTree:
-    """One punch-out lap, from the legacy KillroyMap()."""
+def PunchOutLap(host_tree: BottingTree | None = None) -> BehaviorTree:
+    """One punch-out lap, from the legacy KillroyMap().
+
+    ``host_tree`` lets another widget's BottingTree own the two environment
+    templates without creating a second Kilroy BottingTree. The standalone
+    widget keeps its existing default (``None``).
+    """
     return BT.Sequence(
         name="Punch-Out Lap",
         children=[
@@ -462,7 +467,7 @@ def PunchOutLap() -> BehaviorTree:
             # dialog so they share the quest XP (the original's design).
             BT.LeaveParty(),
             BT.Travel(target_map_id=GUNNARS_HOLD),
-            ConfigureAggressiveEnv(),
+            ConfigureAggressiveEnv(host_tree),
             BT.MoveAndDialog(pos=QUEST_NPC_XY, dialog_id=0x835803),
             BT.MoveAndDialog(pos=QUEST_NPC_XY, dialog_id=0x835801),
             BT.MoveAndDialog(pos=QUEST_NPC_XY, dialog_id=0x85),
@@ -492,7 +497,7 @@ def PunchOutLap() -> BehaviorTree:
             BT.Move(pos=ARENA_GADGET_XY),
             BT.InteractWithGadgetAtXY(ARENA_GADGET_XY, target_distance=Range.Area.value),
             BT.Wait(duration_ms=2000),
-            ConfigurePacifistEnv(),
+            ConfigurePacifistEnv(host_tree),
             BT.Wait(duration_ms=3000),
             BT.Resign(wait_for_map_load=True, target_map_id=GUNNARS_HOLD),
             # Heroes must be in the party BEFORE the reward dialog fires,
