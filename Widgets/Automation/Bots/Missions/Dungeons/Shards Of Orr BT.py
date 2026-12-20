@@ -295,6 +295,7 @@ _shrine_recovery_torch_skip_active = False
 _restart_safe_completed_mechanics: set[str] = set()
 _restart_safe_opened_torch_chests: set[str] = set()
 _LEVEL3_BOSS_ROUTE_UNLOCKED_KEY = "level3_boss_route_unlocked"
+_RUN_END_RECORDED_KEY = "run_end_recorded"
 
 # Persistent statistics.
 _statistics_loaded = False
@@ -2264,6 +2265,10 @@ def _record_run_end_node() -> BehaviorTree:
         global _current_l2_time, _current_l3_time
         global _t_run_start, _t_l2_start, _t_l3_start
 
+        # Shrine recovery can replay the Fendi checkpoint after the boss dies.
+        if _RUN_END_RECORDED_KEY in _restart_safe_completed_mechanics:
+            return
+
         now = time.monotonic()
         timings_valid = _t_run_start > 0.0 and _t_l2_start > _t_run_start and (_t_l3_start > _t_l2_start)
 
@@ -2301,6 +2306,7 @@ def _record_run_end_node() -> BehaviorTree:
         _t_run_start = 0.0
         _t_l2_start = 0.0
         _t_l3_start = 0.0
+        _restart_safe_completed_mechanics.add(_RUN_END_RECORDED_KEY)
         _save_statistics()
 
     return _statistics_action_node('Record Successful Run', _record)
@@ -5893,7 +5899,7 @@ def ClearFendiArenaWithBossPriority() -> BehaviorTree:
     Priority:
       1. Any alive enemy with Agent.HasBossGlow().
       2. Any alive enemy whose decoded name contains "Fendi" (safety fallback).
-      3. Nearest remaining enemy.
+      3. Wait for Fendi or his Soul if neither priority target is available.
 
     The selected enemy is also called as the party target so HeroAI can follow
     the same focus. The node deliberately survives every Fendi <-> Soul
@@ -5949,7 +5955,7 @@ def ClearFendiArenaWithBossPriority() -> BehaviorTree:
                 pass
             return target_id, "FendiName"
 
-        return (min(enemies, key=lambda aid: _fendi_distance_sq(aid, player_xy)), 'NearestEnemy')
+        return 0, "WaitingForFendi"
 
     def _fight(node: BehaviorTree.Node) -> BehaviorTree.NodeState:
         now_ms = int(time.monotonic() * 1000.0)
@@ -6000,6 +6006,9 @@ def ClearFendiArenaWithBossPriority() -> BehaviorTree:
             return BehaviorTree.NodeState.SUCCESS
 
         target_id, priority_label = _choose_target(enemies)
+        if not target_id:
+            state["last_target_id"] = 0
+            return BehaviorTree.NodeState.RUNNING
         target_changed = int(state["last_target_id"]) != int(target_id)
         interaction_due = now_ms - int(state["last_interact_ms"]) >= FENDI_TARGET_INTERVAL_MS
 
@@ -6054,6 +6063,8 @@ def Level3_FendiFight() -> BehaviorTree:
                 ClearFendiArenaWithBossPriority(),
                 name="Fendi Priority Combat - Trap Avoid",
             ),
+            # Record the run at boss completion, before final cleanup and chest travel.
+            _record_run_end_node(),
             ShardsCombatTrapAvoid(
                 BT.ClearEnemiesInArea(Vec2f(*FENDI_FIGHT_CENTER), radius=FENDI_FIGHT_RADIUS, log=True),
                 name="Fendi Final Clear - Trap Avoid",
@@ -6079,7 +6090,7 @@ def Level3_FendiFight() -> BehaviorTree:
 # region 26 | Level 3: final chest
 
 def Level3_Chest() -> BehaviorTree:
-    """Stage the party at the chest, stop the timer, suspend consumables,
+    """Stage the party at the chest, suspend consumables,
     then open the final chest in multibox while normal auto-loot remains active.
     """
 
@@ -6088,8 +6099,6 @@ def Level3_Chest() -> BehaviorTree:
         children=[
             ShardsTrapMove(Vec2f(-15198.0, 16839.0), pause_on_combat=False, log=False),
             ShardsTrapMove(FENDI_CHEST_SAFE_POSITION, pause_on_combat=False, log=False),
-            # The timed run ends at the chest, immediately before interaction.
-            _record_run_end_node(),
             # From this point until the next Level 1 start, consets, direct PCons
             # and summoning-stone usage/recovery are all suspended. Auto-loot stays on.
             _runtime_consumable_upkeep_node(False),
@@ -6384,7 +6393,7 @@ def _level3_planner_steps() -> list[PlannerStep]:
         ],
         # Fendi route and final chest stay outside the early-route skip.
         ("Level 3 Brigant Door", Level3_BrigantDoor),
-        *_vanquish_point_steps("Level 3 Route To Fendi", SOO_LEVEL_3, L3_FENDI_PATH),
+        *_vanquish_point_steps("Level 3 Route To Fendi", SOO_LEVEL_3, L3_FENDI_PATH, clear_area_radius=Range.Area.value, pause_on_combat=True),
         ("Level 3 Fendi Boss Fight", Level3_FendiFight),
         ("Level 3 Chest", Level3_Chest),
     ]
