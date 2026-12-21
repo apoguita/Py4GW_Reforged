@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Optional, Protocol
+from typing import TYPE_CHECKING, Optional, Protocol, cast
 
 import Py4GW
 import PyPing
@@ -30,6 +30,19 @@ if TYPE_CHECKING:
 
 MAX_SKILLS = 8
 custom_skill_data_handler = CustomSkillClass()
+
+
+def should_use_junundu_wail(
+    player_health: float,
+    health_threshold: float,
+    dead_party_members_in_earshot: int,
+    has_enemy_in_earshot: bool,
+) -> bool:
+    """Heal or resurrect after combat; mass-resurrect during combat."""
+    if has_enemy_in_earshot:
+        return dead_party_members_in_earshot >= 2
+    return dead_party_members_in_earshot >= 1 or player_health < health_threshold
+
 
 class SkillbarDataLike(Protocol):
     @property
@@ -1197,17 +1210,14 @@ class CombatClass:
                 return Routines.Checks.Agents.IsHexed(Player.GetAgentID()) or Routines.Checks.Agents.IsConditioned(Player.GetAgentID())
             
             if (self.skills[slot].skill_id == self.junundu_wail):
-                nearest_corpse = Routines.Agents.GetDeadAlly(Range.Earshot.value)
-                if nearest_corpse != 0:
-                    return True
-                
-                life = Agent.GetHealth(Player.GetAgentID()) < Conditions.LessLife
-                nearest = Routines.Agents.GetNearestEnemy(self.get_combat_distance())
-                if nearest == 0:
-                    return life
-                
-                return False
-
+                return should_use_junundu_wail(
+                    player_health=Agent.GetHealth(Player.GetAgentID()),
+                    health_threshold=Conditions.LessLife,
+                    dead_party_members_in_earshot=len(
+                        cast(list[int], Routines.Agents.GetDeadAllyArray(Range.Earshot.value))
+                    ),
+                    has_enemy_in_earshot=cast(int, Routines.Agents.GetNearestEnemy(Range.Earshot.value)) != 0,
+                )
 
             if (self.skills[slot].skill_id == self.junundu_tunnel):
                 return Routines.Agents.GetNearestEnemy(self.get_combat_distance()) == 0
