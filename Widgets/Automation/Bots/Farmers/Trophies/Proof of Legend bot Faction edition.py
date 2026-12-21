@@ -92,7 +92,7 @@ def ensure_botting_tree() -> BottingTree:
             routine_name="Factions Leveler Sequence",
             repeat=True,
             reset=False,
-            configure_fn=lambda tree: tree.Config.ConfigureUpkeepTrees(
+            configure_fn=lambda tree: tree.Config.ConfigureUpkeep(
                 looting_enabled=False,
                 restore_isolation_on_stop=True,
                 enable_outpost_imp_service=True,
