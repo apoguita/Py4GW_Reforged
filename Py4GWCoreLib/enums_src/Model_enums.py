@@ -2,6 +2,7 @@ from enum import IntEnum
 import PySkill
 
 class AgentModelID(IntEnum):
+    CHAMPION_OF_BALTHAZAR = 1947
     FLESH_GOLEM = 2795
     CHARR_AXEMASTER = 6630
     FOG_NIGHTMARE = 1732
@@ -864,9 +865,7 @@ class ModelID(IntEnum):
     Ashen_Wurm_Husk = 123654789692  # Dummy modelid's to insure no LootManager Crash - will be changed to correct value
     Bleached_Shell = 123654789693  # Dummy modelid's to insure no LootManager Crash - will be changed to correct value
     Bonesnap_Shell = 123654789696  # Dummy modelid's to insure no LootManager Crash - will be changed to correct value
-    Branch_Of_Juni_Berries = (
-        123654789695  # Dummy modelid's to insure no LootManager Crash - will be changed to correct value
-    )
+    Branch_Of_Juni_Berries = 19194
     Bull_Trainer_Giant_Jawbone = (
         123654789697  # Dummy modelid's to insure no LootManager Crash - will be changed to correct value
     )
