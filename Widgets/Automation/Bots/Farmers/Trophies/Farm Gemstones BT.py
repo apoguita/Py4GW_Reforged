@@ -1499,7 +1499,15 @@ def DefenseLeashService() -> BehaviorTree:
     state: dict[str, float | bool] = {
         "returning": False,
         "last_move_at": 0.0,
+        "retry_at": 0.0,
     }
+    return_move: dict[str, BehaviorTree | None] = {"tree": None}
+
+    def _drop_return_move() -> None:
+        move_tree = return_move["tree"]
+        if move_tree is not None:
+            move_tree.reset()
+        return_move["tree"] = None
 
     def _reset(node: BehaviorTree.Node, *, restore_combat: bool) -> None:
         if restore_combat and bool(state["returning"]):
@@ -1507,6 +1515,8 @@ def DefenseLeashService() -> BehaviorTree:
         node.blackboard["DEFENSE_LEASH_RETURNING"] = False
         state["returning"] = False
         state["last_move_at"] = 0.0
+        state["retry_at"] = 0.0
+        _drop_return_move()
 
     def _tick(node: BehaviorTree.Node) -> BehaviorTree.NodeState:
         if not _defense_leash_enabled:
@@ -1570,6 +1580,8 @@ def DefenseLeashService() -> BehaviorTree:
         if distance_sq <= release_sq:
             state["returning"] = False
             state["last_move_at"] = 0.0
+            state["retry_at"] = 0.0
+            _drop_return_move()
             node.blackboard["DEFENSE_LEASH_RETURNING"] = False
             node.blackboard["combat_enabled_request"] = True
 
@@ -1588,17 +1600,33 @@ def DefenseLeashService() -> BehaviorTree:
             return BehaviorTree.NodeState.RUNNING
 
         now_ms = time.monotonic() * 1000.0
-        if now_ms - float(state["last_move_at"] or 0.0) < DEFENSE_LEASH_REISSUE_MS:
+
+        # Clear any target that another routine may have assigned meanwhile.
+        if now_ms - float(state["last_move_at"] or 0.0) >= DEFENSE_LEASH_REISSUE_MS:
+            Player.ChangeTarget(0)
+            state["last_move_at"] = now_ms
+
+        if now_ms < float(state["retry_at"] or 0.0):
             return BehaviorTree.NodeState.RUNNING
 
-        # Clear any target that another routine may have assigned this frame,
-        # then issue the last movement command of the tick toward the center.
-        Player.ChangeTarget(0)
-        Player.Move(
-            float(FIGHT_POSITION[0]),
-            float(FIGHT_POSITION[1]),
-        )
-        state["last_move_at"] = now_ms
+        # The library movement owns the walk back. Combat is paused on purpose,
+        # so the move must not wait for it to end.
+        move_tree = return_move["tree"]
+        if move_tree is None:
+            move_tree = RoutinesBT.Movement.Move(
+                float(FIGHT_POSITION[0]),
+                float(FIGHT_POSITION[1]),
+                tolerance=DEFENSE_LEASH_RELEASE_DISTANCE,
+                pause_on_combat=False,
+                log=False,
+            )
+            return_move["tree"] = move_tree
+
+        move_tree.blackboard = node.blackboard
+        result = move_tree.tick()
+        if result != BehaviorTree.NodeState.RUNNING:
+            _drop_return_move()
+            state["retry_at"] = now_ms + DEFENSE_LEASH_REISSUE_MS
 
         return BehaviorTree.NodeState.RUNNING
 

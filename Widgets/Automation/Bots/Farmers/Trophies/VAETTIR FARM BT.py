@@ -1078,7 +1078,7 @@ def _press_against_kill_wall() -> BehaviorTree:
                     near_xy = None
                 if distance > 55:
                     if last_move is None or now - last_move >= 750:
-                        Player.Move(*KILL_SPOT)
+                        yield from Routines.Yield.Movement.FollowPath([KILL_SPOT], tolerance=55, timeout=750)
                         last_move = now
                 if now - started >= 12_000:
                     _log(
@@ -1124,7 +1124,7 @@ def _kill_ball() -> BehaviorTree:
                     _build_set(build, "SetKillingRoutine", False)
                     clear_at = None
                     if last_wall_move is None or now - last_wall_move >= 750:
-                        Player.Move(*anchor)
+                        yield from Routines.Yield.Movement.FollowPath([anchor], tolerance=100, timeout=750)
                         last_wall_move = now
                 else:
                     _build_set(build, "SetKillingRoutine", True)
