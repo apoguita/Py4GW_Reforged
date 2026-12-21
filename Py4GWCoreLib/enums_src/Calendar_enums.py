@@ -1016,7 +1016,7 @@ NICHOLAS_CYCLE: list[dict] = [
     {
         "week": date(2026, 12, 21),
         "item": "Water Djinn Essence",
-        "model_id": ModelID.Water_Djinn_Essence,
+        "model_id": ModelID.Water_Djinn_Essence_19189,  # Real model id; the plain name is a dummy.
         "location": "Turai's Procession",
         "region": "The Desolation",
         "campaign": "Nightfall",
