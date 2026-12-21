@@ -1135,7 +1135,15 @@ def ToLionsArch() -> BehaviorTree:
             BT.WaitForMapLoad(map_name="Lion's Gate", timeout_ms=30000),
             BT.VanquishNode(steps=[(-1181, 1038)]),
             BT.DialogAtXY(pos=(-1181, 1038), dialog_id=0x85),
-            BT.Travel(target_map_id=55),
+            # Neiro only opens the gate: Lion's Arch must be entered on foot,
+            # map travel to it is not available yet. Walk up to the gateway,
+            # then push into the portal with raw moves, as the modular quest
+            # recording all_for_one_and_one_for_justice.json does.
+            BT.Move((-1961, 1460)),
+            BT.Nudge((-2000, 1500), pulses=2, pulse_ms=180),
+            BT.WaitForMapLoad(map_id=LIONS_ARCH, timeout_ms=30000),
+            # Settle in Lion's Arch before the next step travels away.
+            BT.Wait(duration_ms=3000),
         ],
     )
 

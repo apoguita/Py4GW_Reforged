@@ -1635,6 +1635,39 @@ def MoveAndExitMap(
         ),
     )
 
+
+def Nudge(pos: PointOrPath, pulses: int = 1, pulse_ms: int = 150) -> BehaviorTree:
+    """
+    Push the player toward `pos` with raw move commands, without pathing.
+
+    Use this to step into a portal that `Move` cannot finish: the pathing finds
+    no route into the trigger, or arrives within its tolerance short of it.
+    Each pulse sends one move command and then waits `pulse_ms`. Follow it with
+    `WaitForMapLoad` to wait for the transition.
+    """
+    from Py4GWCoreLib.Player import Player
+
+    point = _final_point(pos)
+
+    def _move() -> BehaviorTree.NodeState:
+        Player.Move(float(point.x), float(point.y))
+        return BehaviorTree.NodeState.SUCCESS
+
+    return BehaviorTree(
+        BehaviorTree.SequenceNode(
+            name="Nudge",
+            children=[
+                BehaviorTree.ActionNode(
+                    name=f"NudgePulse{index + 1}",
+                    action_fn=_move,
+                    aftercast_ms=max(0, int(pulse_ms)),
+                )
+                for index in range(max(1, int(pulses)))
+            ],
+        )
+    )
+
+
 def MoveAndKill(
     pos: PointOrPath,
     clear_area_radius: float = Range.Spirit.value,
