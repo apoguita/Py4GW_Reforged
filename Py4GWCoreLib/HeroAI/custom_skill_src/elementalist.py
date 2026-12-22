@@ -15,6 +15,15 @@ def _icy_prism_decision(combat_distance: float) -> SkillDecision:
     return SkillDecision(nature.value, int(target or 0))
 
 
+def _swirling_aura_decision(combat_distance: float) -> SkillDecision:
+    from Py4GWCoreLib import Agent, Player
+
+    nature = (SkillNature.SelfTargeted
+              if Agent.GetOvercast(Player.GetAgentID()) > 0
+              else SkillNature.Buff)
+    return SkillDecision(nature.value)
+
+
 class ElementalistSkills:
     def __init__(self, skill_data):
         #region ENERGY_STORAGE
@@ -999,6 +1008,7 @@ class ElementalistSkills:
         skill.SkillType = SkillType.Enchantment.value
         skill.TargetAllegiance = Skilltarget.Self.value
         skill.Nature = SkillNature.Offensive.value
+        skill.DecisionSelector = _swirling_aura_decision
         skill_data[skill.SkillID] = skill
 
         skill = CustomSkill()

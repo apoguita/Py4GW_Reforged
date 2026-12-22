@@ -100,7 +100,7 @@ class Policies(unittest.TestCase):
         load('HeroAI/custom_skill_src/skill_types.py', 'CastConditions', ns)
         self.decision = load('HeroAI/custom_skill_src/skill_types.py', 'SkillDecision', ns)
         self.custom = load('HeroAI/custom_skill_src/skill_types.py', 'CustomSkill', ns)
-        target_ns: dict[str, Any] = {'__name__': 'Py4GWCoreLib.routines_src.Targeting', '__package__': 'Py4GWCoreLib.routines_src', 'Range': self.range, 'Player': self.player}
+        target_ns: dict[str, Any] = {'__name__': 'Py4GWCoreLib.routines_src.Targeting', '__package__': 'Py4GWCoreLib.routines_src', 'Range': self.range, 'Player': self.player, 'cast': cast}
         targeting: Any = type('Targeting', (), {})
         target_ns['Targeting'] = targeting
         for name in ['CountNearbyEnemies', 'PickClusteredTarget', 'PickWaterHexedClusteredTarget']:
@@ -215,8 +215,8 @@ class Policies(unittest.TestCase):
         skills: dict[int, Any] = {}
         register(NS(), skills)
         self.assertIs(skills[ids['Icy_Prism']].DecisionSelector, self.prism)
-        self.assertIsNone(skills[ids['Swirling_Aura']].DecisionSelector)
-        self.assertEqual(sum((s.DecisionSelector is not None for s in skills.values())), 1)
+        self.assertIs(skills[ids['Swirling_Aura']].DecisionSelector, self.swirl)
+        self.assertEqual(sum((s.DecisionSelector is not None for s in skills.values())), 2)
 
 
     def build(self, skill: Any) -> Any:
