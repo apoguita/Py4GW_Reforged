@@ -8,6 +8,7 @@ from Py4GWCoreLib.Builds.Skills import SkillsTemplate
 from Py4GWCoreLib.Player import Player
 from Py4GWCoreLib.Skill import Skill
 from Py4GWCoreLib.enums_src.GameData_enums import Attribute
+from Py4GWCoreLib.enums_src.Model_enums import AgentModelID
 
 
 MASOCHISM_ID = Skill.GetID("Masochism")
@@ -38,8 +39,6 @@ ORDINARY_ANIMATE_SKILLS = [
     (ANIMATE_VAMPIRIC_HORROR_ID, "Animate_Vampiric_Horror"),
 ]
 
-FLESH_GOLEM_MODEL_ID = 2795
-MINION_MASTER_MATCH_PRIORITY = 100
 
 
 def minion_cap_for_death_magic(death_magic_rank: int) -> int:
@@ -82,26 +81,6 @@ class Minion_Master(BuildMgr):
         self.SetSkillCastingFn(self._run_minion_master)
         self.skillbook = SkillsTemplate(self)
 
-    def ScoreMatch(
-        self,
-        current_primary=None,
-        current_secondary=None,
-        current_skills: list[int] | None = None,
-    ) -> int:
-        """Make any guaranteed minion skill authoritative regardless of profession.
-
-        The shared registry otherwise compares only raw skill-hit counts.  A
-        Minion Master bar with one animate skill must not lose ownership merely
-        because several utility skills happen to resemble another build.
-        """
-        score = super().ScoreMatch(
-            current_primary=current_primary,
-            current_secondary=current_secondary,
-            current_skills=current_skills,
-        )
-        if score < 0:
-            return score
-        return MINION_MASTER_MATCH_PRIORITY + score
 
     def GetBlockedSkills(self) -> list[int]:
         blocked_skills = super().GetBlockedSkills()
@@ -130,12 +109,12 @@ class Minion_Master(BuildMgr):
             (
                 attribute
                 for attribute in attributes
-                if int(getattr(attribute, "attribute_id", -1))
+                if int(attribute.attribute_id)
                 == int(Attribute.DeathMagic)
             ),
             None,
         )
-        return int(getattr(death_magic, "level", 0) or 0)
+        return int(death_magic.level) if death_magic is not None else 0
 
     def _has_owned_flesh_golem(self) -> bool:
         player_agent_id = Player.GetAgentID()
@@ -144,7 +123,7 @@ class Minion_Master(BuildMgr):
                 continue
             if Agent.GetOwnerID(minion_agent_id) != player_agent_id:
                 continue
-            if Agent.GetPlayerNumber(minion_agent_id) == FLESH_GOLEM_MODEL_ID:
+            if Agent.GetPlayerNumber(minion_agent_id) == AgentModelID.FLESH_GOLEM:
                 return True
         return False
 
@@ -232,10 +211,8 @@ class Minion_Master(BuildMgr):
                 extra_minion_needs_boost = minion_count > current_cap
                 maintain_for_combat = self.IsInAggro() or self.IsCloseToAggro()
                 if needs_summon or extra_minion_needs_boost or maintain_for_combat:
-                    if (yield from self.CastSkillID(
-                        skill_id=MASOCHISM_ID,
-                        log=False,
-                        aftercast_delay=250,
+                    if (yield from self.skillbook.Necromancer.SoulReaping.Masochism(
+                        require_aggro=False,
                     )):
                         return True
                     if needs_summon:
