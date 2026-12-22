@@ -1,8 +1,9 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Optional, Protocol, cast
+from typing import TYPE_CHECKING, Callable, Optional, Protocol, cast
 
 import Py4GW
+import PySystem
 import PyPing
 from Py4GWCoreLib import Player, GLOBAL_CACHE, SpiritModelID, Timer, Agent, Routines, Range, Allegiance, AgentArray, Utils
 from Py4GWCoreLib import Weapon, Effects
@@ -258,6 +259,9 @@ class CombatClass:
         self._alcohol_pending_model_count: int = 0
         self._next_alcohol_duration_check_ms: int = 0
         
+        self.pending_melee_engagement_target_id: int = 0
+        self.pending_melee_engagement_map_id: int = 0
+
         #junundu
         self.junundu_wail = GLOBAL_CACHE.Skill.GetID("Junundu_Wail")
         self.unknown_junundu_ability = GLOBAL_CACHE.Skill.GetID("Unknown_Junundu_Ability")
@@ -300,6 +304,9 @@ class CombatClass:
     def Update(self, cached_data: CacheData) -> None:
         self.cached_data = cached_data
         self.in_aggro = cached_data.IsHeadlessCombatPauseActive()
+        from Py4GWCoreLib import Map
+        if not self.in_aggro or self.pending_melee_engagement_map_id != Map.GetMapID():
+            self.pending_melee_engagement_target_id = 0
         
         self.fast_casting_exists = cached_data.data.fast_casting_exists
         self.fast_casting_level = cached_data.data.fast_casting_level
@@ -1815,12 +1822,12 @@ class CombatClass:
             
         called_target = self.GetPartyTarget()
         #if Agent.IsAlive(called_target):
-        if called_target != 0:
+        if self._is_valid_current_enemy_target(called_target):
             self.SafeInteract(called_target)
             return True
             
-        nearest = Routines.Agents.GetNearestEnemy(self.get_combat_distance())
-        if nearest != 0:
+        nearest = cast(int, Routines.Agents.GetNearestEnemy(self.get_combat_distance()))
+        if self._is_valid_current_enemy_target(nearest):
             self.SafeInteract(nearest)
             return True
 
@@ -1830,21 +1837,19 @@ class CombatClass:
         if cached_data is None or not self.is_combat_enabled or self.in_casting_routine:
             return False
 
+        from Py4GWCoreLib import Map
+        if not self.in_aggro or self.pending_melee_engagement_map_id != Map.GetMapID():
+            self.pending_melee_engagement_target_id = 0
         player_id = Player.GetAgentID()
-        if Agent.IsHoldingItem(player_id):
+        if Agent.IsCasting(player_id) or Agent.IsHoldingItem(player_id):
             return False
 
         cached_data.auto_attack_time = cached_data.GetWeaponAttackAftercast()
 
         target_id = Player.GetTargetID()
-        _, target_allegiance = Agent.GetAllegiance(target_id)
-        has_valid_enemy_target = (
-            target_id != 0
-            and Agent.IsValid(target_id)
-            and not Agent.IsDead(target_id)
-            and target_allegiance == "Enemy"
-            and not self._is_blacklisted_enemy_target(target_id)
-        )
+        has_valid_enemy_target = self._is_valid_current_enemy_target(target_id)
+        resume_after_spell = bool(self.pending_melee_engagement_target_id and Agent.IsMelee(player_id))
+        self.pending_melee_engagement_target_id = 0
 
         if has_valid_enemy_target and Agent.IsAttacking(player_id):
             self.MaybeCallCombatTarget(target_id, cached_data, source="auto_attack")
@@ -1857,7 +1862,7 @@ class CombatClass:
                 return True
 
         if (
-            cached_data.auto_attack_timer.HasElapsed(cached_data.auto_attack_time)
+            (resume_after_spell or cached_data.auto_attack_timer.HasElapsed(cached_data.auto_attack_time))
             and cached_data.data.weapon_type != 0
         ):
             if self.ChooseTarget():
@@ -2162,10 +2167,51 @@ class CombatClass:
         except Exception:
             pass
 
+    def _is_valid_current_enemy_target(self, target_id: int) -> bool:
+        if not self._is_valid_call_target(target_id):
+            return False
+        if not self._is_target_within_guard_anchor_range(target_id):
+            return False
+
+        try:
+            return (
+                cast(Callable[[tuple[float, float], tuple[float, float]], float], getattr(Utils, "Distance"))(Player.GetXY(), Agent.GetXY(target_id))
+                <= self.get_combat_distance()
+            )
+        except Exception as exc:
+            PySystem.Console.Log("HeroAI", f"Cannot validate melee target {target_id}: {exc}", PySystem.Console.MessageType.Error)
+            return False
+
+
+    def _queue_melee_engagement_after_skill(
+        self,
+        skill: SkillData,
+        target_id: int,
+    ) -> None:
+        """Resume attacking after a targeted non-attack skill finishes casting."""
+        player_id = Player.GetAgentID()
+        if (
+            target_id == 0
+            or not Agent.IsMelee(player_id)
+            or skill.custom_skill_data.SkillType == SkillType.Attack.value
+            or not self._is_valid_current_enemy_target(target_id)
+        ):
+            return
+        from Py4GWCoreLib import Map
+        self.pending_melee_engagement_target_id = int(target_id)
+        self.pending_melee_engagement_map_id = Map.GetMapID()
+
+
     def HandleCombat(self, cached_data: CacheData | None = None, ooc: bool = False) -> bool:
         """
         Execute the first castable skill in the prioritized skill order.
         """
+        if ooc:
+            self.pending_melee_engagement_target_id = 0
+        if not ooc and self.pending_melee_engagement_target_id and self.HandleAutoAttack(cached_data):
+            self.ResetSkillPointer()
+            return True
+
         if not ooc:
             self._maybe_call_leader_selected_target(cached_data)
 
@@ -2220,6 +2266,7 @@ class CombatClass:
                 self._reset_alcohol_drink_state()
 
         GLOBAL_CACHE.SkillBar.UseSkill(self.skill_order[slot]+1, target_agent_id, aftercast_delay=self.aftercast)
+        self._queue_melee_engagement_after_skill(skill, target_agent_id)
         if skill_id in self.alcohol_skills:
             self._reset_alcohol_drink_state()
         self.ResetSkillPointer()
