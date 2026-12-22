@@ -1,3 +1,4 @@
+from Py4GWCoreLib.routines_src.behaviourtrees_src.movement import BTMovement
 from collections.abc import Callable
 from collections.abc import Mapping
 from collections.abc import Sequence as SequenceABC
@@ -1106,8 +1107,21 @@ def Travel(
         name="TravelAndSetHardMode",
     )
 
-def TravelGH() -> BehaviorTree:
-    return RoutinesBT.Map.TravelGH()
+def TravelGH(
+    log: bool = False,
+    wait_time: int = 1000,
+    timeout: int = 15000,
+    *,
+    skip_without_guild: bool = False,
+    fail_on_timeout: bool = True,
+) -> BehaviorTree:
+    return RoutinesBT.Map.TravelGH(
+        log=log,
+        wait_time=wait_time,
+        timeout=timeout,
+        skip_without_guild=skip_without_guild,
+        fail_on_timeout=fail_on_timeout,
+    )
 
 def LeaveGH() -> BehaviorTree:
     return RoutinesBT.Map.LeaveGH()
@@ -1186,6 +1200,91 @@ def WaitForMapLoad(map_id: int = 0, timeout_ms: int = 30000, map_name: str = "")
 def WaitForMapToChange(map_id: int, timeout_ms: int = 30000, map_name: str = "") -> BehaviorTree:
     return WaitForMapLoad(map_id=map_id, timeout_ms=timeout_ms, map_name=map_name)
 
+
+def RunUntilMapLoad(
+    child: BehaviorTree | BehaviorTree.Node,
+    map_id: int,
+    timeout_ms: int = 120000,
+    name: str = "RunUntilMapLoad",
+) -> BehaviorTree:
+    """
+    Run `child` on the current map until `map_id` loads, then stop it and succeed.
+
+    Use this around a route that a map transition ends, such as a quest that
+    teleports the party out once it is completed. Without it, the rest of the
+    route runs in the new map, walks toward coordinates of the old one, and
+    fails the step.
+
+    - `child` only ticks while the map it started on is loaded.
+    - Once `map_id` (or a seasonal variant of it) is loaded, `child` is reset
+      and the node succeeds. Follow it with `WaitForMapLoad` when the next step
+      needs the party loaded.
+    - If `child` finishes first, the node keeps waiting for `map_id` and fails
+      after `timeout_ms`.
+    - A failure of `child`, or a load into any other map, fails the node.
+    """
+    from Py4GWCoreLib.Map import Map
+    from Py4GWCoreLib.py4gwcorelib_src.Utils import Utils
+
+    child_node = Node(child)
+
+    class _RunUntilMapLoadNode(BehaviorTree.Node):
+        def __init__(self) -> None:
+            super().__init__(name=name, node_type="RunUntilMapLoad", node_category="decorator")
+            self.child: BehaviorTree.Node = child_node
+            self._start_map_id: int = 0
+            self._wait_started_ms: int | None = None
+
+        def get_children(self) -> list[BehaviorTree.Node]:
+            return [self.child]
+
+        def reset(self) -> None:
+            super().reset()
+            self.child.reset()
+            self._start_map_id = 0
+            self._wait_started_ms = None
+
+        def _finish(self, state: BehaviorTree.NodeState, message: str = "") -> BehaviorTree.NodeState:
+            if message:
+                PySystem.Console.Log(name, message, PySystem.Console.MessageType.Warning)
+            self.reset()
+            return state
+
+        def _tick_impl(self) -> BehaviorTree.NodeState:
+            current_map_id = int(Map.GetMapID() or 0)
+            if current_map_id == 0:
+                return BehaviorTree.NodeState.RUNNING
+
+            if Map.IsMapIDMatch(current_map_id, map_id):
+                return self._finish(BehaviorTree.NodeState.SUCCESS)
+
+            if self._start_map_id == 0:
+                self._start_map_id = current_map_id
+            elif current_map_id != self._start_map_id:
+                return self._finish(
+                    BehaviorTree.NodeState.FAILURE,
+                    f"Expected map {map_id} to load, but map {current_map_id} loaded instead.",
+                )
+
+            if self._wait_started_ms is None:
+                self.child.blackboard = self.blackboard
+                result = self.child.tick()
+                if result == BehaviorTree.NodeState.FAILURE:
+                    return self._finish(BehaviorTree.NodeState.FAILURE)
+                if result == BehaviorTree.NodeState.RUNNING:
+                    return BehaviorTree.NodeState.RUNNING
+                self._wait_started_ms = int(Utils.GetBaseTimestamp())
+
+            if int(Utils.GetBaseTimestamp()) - self._wait_started_ms >= timeout_ms:
+                return self._finish(
+                    BehaviorTree.NodeState.FAILURE,
+                    f"Map {map_id} did not load within {timeout_ms}ms after the route finished.",
+                )
+            return BehaviorTree.NodeState.RUNNING
+
+    return BehaviorTree(_RunUntilMapLoadNode())
+
+
 def WaitUntilCharacterSelect(timeout_ms: int = 45000) -> BehaviorTree:
     return RoutinesBT.Player.WaitUntilCharacterSelect(timeout_ms=timeout_ms,)
 
@@ -1219,7 +1318,7 @@ def Move(
         pause_on_combat=pause_on_combat,
     )
 
-def MoveDirect(pos: PointOrPath, pause_on_combat: bool | None = None, flag_heroes_to_waypoint: bool = False, log: bool = False) -> BehaviorTree:
+def MoveDirect(pos: PointOrPath, pause_on_combat: bool | None = None, flag_heroes_to_waypoint: bool = False, log: bool = False, *, strict_path: bool = False) -> BehaviorTree:
     return _movement_with_runtime_pause(
         "MoveDirect",
         lambda resolved_pause: RoutinesBT.Movement.MoveDirect(
@@ -1227,6 +1326,7 @@ def MoveDirect(pos: PointOrPath, pause_on_combat: bool | None = None, flag_heroe
             pause_on_combat=resolved_pause,
             flag_heroes_to_waypoint=flag_heroes_to_waypoint,
             log=log,
+            strict_path=strict_path,
         ),
         pause_on_combat=pause_on_combat,
     )
@@ -2033,11 +2133,9 @@ def Resign(
             )
         )
 
-    children: list[BehaviorTree | BehaviorTree.Node] = []
-    children.append(LogMessage(message="Resign initiated"))
-    children.append(_set_wipe_recovery_suppressed(True))
+    resign_steps: list[BehaviorTree | BehaviorTree.Node] = []
     if multi_account:
-        children.append(
+        resign_steps.append(
             RoutinesBT.Multibox.ResignAllAccounts(
                 refs_blackboard_key='__resign_message_refs',
                 timeout_ms=timeout_ms,
@@ -2046,7 +2144,7 @@ def Resign(
                 aftercast_ms=aftercast_ms,
             )
         )
-    children.append(
+    resign_steps.append(
         RoutinesBT.Shared.SendAndWait(
             command=SharedCommandType.Resign,
             include_self=True,
@@ -2058,19 +2156,39 @@ def Resign(
         )
     )
     if wait_for_map_load:
-        children.append(
+        resign_steps.append(
             WaitForMapLoad(
                 map_id=0 if target_map_id is None else int(target_map_id),
                 timeout_ms=timeout_ms,
                 map_name='' if target_map_name is None else str(target_map_name),
             )
         )
-    children.append(_set_wipe_recovery_suppressed(False))
-    children.append(LogMessage(message="Resign completed"))
 
+    # The suppression flag must be released on failure too: a failed resign
+    # that left it set would silence PartyWipeRecoveryService for every later
+    # run until the planner restarted, so a real wipe went unhandled.
     return Sequence(
         name="Resign",
-        children=children,
+        children=[
+            LogMessage(message="Resign initiated"),
+            _set_wipe_recovery_suppressed(True),
+            Selector(
+                name="ResignOrReleaseSuppression",
+                children=[
+                    Sequence(name="ResignSteps", children=resign_steps),
+                    Sequence(
+                        name="ResignFailed",
+                        children=[
+                            _set_wipe_recovery_suppressed(False),
+                            LogMessage(message="Resign failed; party wipe recovery re-enabled"),
+                            Failer(name="ResignFailed"),
+                        ],
+                    ),
+                ],
+            ),
+            _set_wipe_recovery_suppressed(False),
+            LogMessage(message="Resign completed"),
+        ],
     )
 
 def _flag_heroai_accounts_by_party_position(
@@ -3010,4 +3128,28 @@ def IsQuestState(
         quest_id=quest_id,
         state=state,
         log=log,
+    )
+
+def FaceAndHold(
+    pos: PointOrPath,
+    *,
+    facing_angle: float | None = None,
+    facing_move_position: PointOrPath | None = None,
+    hold_ms: int = 1000,
+    position_tolerance: float = 25.0,
+    angle_tolerance: float = 0.08,
+) -> BehaviorTree:
+    position = PointPath.as_path(pos)
+    facing = PointPath.as_path(facing_move_position) if facing_move_position is not None else []
+    if len(position) != 1 or (facing_move_position is not None and len(facing) != 1):
+        raise ValueError("Facing hold requires exactly one position per coordinate role.")
+    return _pause_heroai_for_action(
+        BTMovement.FaceAndHold(
+            position[0], facing_angle=facing_angle,
+            facing_move_position=facing[0] if facing else None,
+            hold_ms=hold_ms, position_tolerance=position_tolerance,
+            angle_tolerance=angle_tolerance,
+        ),
+        suspend_shared_options=True,
+        restore_on_reset=True,
     )

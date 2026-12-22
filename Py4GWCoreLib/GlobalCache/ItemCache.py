@@ -79,16 +79,20 @@ class RawItemCache:
             except Exception:
                 continue  # Skip invalid bags
             
-        # Clean up transitory items that no longer exist
+        # Refresh transitory snapshots and remove invalid ground items.
+        # ItemIDs can be reused by the game for entirely different items.
         to_remove = []
-        for item_id, item in self.transitory_items.items():
+        for item_id in self.transitory_items:
             this_item = PyItem.PyItem(item_id)
-            if not this_item:
+            if (
+                not this_item
+                or this_item.item_id != item_id
+                or this_item.agent_id == 0
+                or this_item.agent_item_id == 0
+            ):
                 to_remove.append(item_id)
-            elif item.agent_id == 0:  # Invalid agent ID
-                to_remove.append(item_id)
-            elif item.agent_item_id == 0:  # Invalid agent item I
-                to_remove.append(item_id)   
+            else:
+                self.transitory_items[item_id] = this_item
 
         for item_id in to_remove:
             del self.transitory_items[item_id]
@@ -174,17 +178,14 @@ class RawItemCache:
                 if item.item_id == item_id:
                     return PyItem.PyItem(item_id)
         
-        # Check transitory cache
-        item = self.transitory_items.get(item_id)
-        if item and item.item_id != 0:
-            return item
-
-        # Attempt to create and cache it
+        # Ground item IDs can be reused between cache updates.
+        # Read a fresh snapshot instead of trusting an old transitory entry.
         item = PyItem.PyItem(item_id)
-        if item.item_id != 0:
+        if item and item.item_id == item_id and item_id > 0:
             self.transitory_items[item_id] = item
             return item
-    
+
+        self.transitory_items.pop(item_id, None)
         return None  # Item not found
     
 class ItemCache:
