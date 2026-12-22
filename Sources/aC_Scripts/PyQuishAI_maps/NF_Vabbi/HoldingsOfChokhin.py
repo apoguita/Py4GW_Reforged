@@ -1,18 +1,6 @@
 HoldingsOfChokhin = [
     {
-        "bless": {
-            "name": "Holdings of Chokhin - Plant Hunt",
-            "interaction_mode": "first",
-            "route_standoff_xy": (15817.15, -15241.85),
-            "player_approach_xy": (15817.15, -15241.85),
-            "target_xy": (15773.0, -15302.0),
-            "model_id": 5683,
-            "target_name": "Vabbian Scout",
-            "encoded_name": "\\x8101\\x525D\\xEB7E\\xF19D\\x23FD",
-            "effect_ids": (1795, 1833, 1834, 1973, 1974),
-            "initial_choice_settle_s": 0.25,
-            "capture_id": "USER-20261023-HOC-BLESSING-1",
-        },
+        "bless": (15773.0, -15302.0),
         "path": [
             (16657.0, -12876.0),
             (10846.0, -11145.0),
@@ -88,19 +76,7 @@ HoldingsOfChokhin = [
         ]
     },
     {
-        "bless": {
-            "name": "Holdings of Chokhin - Minotaur Hunt",
-            "interaction_mode": "first",
-            "route_standoff_xy": (-14952.78, 5900.21),
-            "player_approach_xy": (-14952.78, 5900.21),
-            "target_xy": (-15027.0, 5934.0),
-            "model_id": 5683,
-            "target_name": "Vabbian Scout",
-            "encoded_name": "\\x8101\\x525C\\xE171\\xB93D\\x1500",
-            "effect_ids": (1832, 1969, 1970),
-            "initial_choice_settle_s": 0.25,
-            "capture_id": "USER-20261023-HOC-BLESSING-2",
-        },
+        "bless": (-15027.0, 5934.0),
         "path": [
             (-17416.0, 5274.0),
             (-16549.0, 2521.0),
@@ -124,19 +100,7 @@ HoldingsOfChokhin = [
         ]
     },
     {
-        "bless": {
-            "name": "Holdings of Chokhin - Skree Battle",
-            "interaction_mode": "first",
-            "route_standoff_xy": (-14574.21, -14842.1),
-            "player_approach_xy": (-14574.21, -14842.1),
-            "target_xy": (-14590.0, -14915.0),
-            "model_id": 5683,
-            "target_name": "Vabbian Scout",
-            "encoded_name": "\\x8101\\x5259\\xC2B5\\x8AAC\\x34E3",
-            "effect_ids": (1792, 1828, 1965, 1966),
-            "initial_choice_settle_s": 0.25,
-            "capture_id": "USER-20261023-HOC-BLESSING-3",
-        },
+        "bless": (-14590.0, -14915.0),
         "path": [
             (-14259.0, -12932.0),
             (-13468.0, -9040.0),
@@ -169,19 +133,7 @@ HoldingsOfChokhin = [
         ]
     },
     {
-        "bless": {
-            "name": "Holdings of Chokhin - Insect Hunt",
-            "interaction_mode": "first",
-            "route_standoff_xy": (-6481.82, -3883.29),
-            "player_approach_xy": (-6481.82, -3883.29),
-            "target_xy": (-6430.0, -3842.0),
-            "model_id": 5683,
-            "target_name": "Vabbian Scout",
-            "encoded_name": "\\x8101\\x525A\\xBF18\\x8237\\x5499",
-            "effect_ids": (1793, 1829, 1830, 1967, 1968),
-            "initial_choice_settle_s": 0.25,
-            "capture_id": "USER-20261023-HOC-BLESSING-4",
-        },
+        "bless": (-6430.0, -3842.0),
         "path": [
             (-5244.0, -8209.0),
             (-3302.0, -5919.0),
