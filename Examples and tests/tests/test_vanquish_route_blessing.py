@@ -9,7 +9,7 @@ from typing import Any
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-BOTS = ("Drazach Thicket.py",)
+BOTS = ("Drazach Thicket.py", "Ferndale.py")
 FOLDER = ROOT / "Widgets/Automation/Bots/Vanquish/Factions/Echovald Forest"
 TEMPLATES = ROOT / "Py4GWCoreLib/botting_src/subclases_src/TEMPLATES_src.py"
 
