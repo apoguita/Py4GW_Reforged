@@ -72,16 +72,7 @@ MorostavTrail = [
 # Captured Kurzick Priest on map 205. Keep the identity and geometry local to
 # this route because the shared interaction catalog is not part of upstream.
 MorostavTrail = [
-    {"faction_blessing": {
-        "name": "Take the Kurzick blessing",
-        "faction": "kurzick",
-        "target_xy": (22109.0, 12076.0),
-        "encoded_name": "\\x3E98\\xAA38\\x045D",
-        "model_id": 3477,
-        "target_name": "Kurzick Priest",
-        "captured_player_xy": (22160.9, 12162.96),
-        "capture_id": "USER-20261107-MOROSTAV-KURZICK-PRIEST",
-    }},
+    {"bless": (22109.0, 12076.0)},
     {"path": MorostavTrail},
 ]
 
