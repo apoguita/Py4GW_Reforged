@@ -80,7 +80,7 @@ QUEST_REFRESH_DISTRICT = 1
 QUEST_REFRESH_LANGUAGE = 0
 
 # Original Oola AutoIt summoning-stone priority, executed through the current
-# BTItems.UseConsumable helper rather than the legacy inventory code.
+# BTConsumables.Use helper rather than the legacy inventory code.
 SUMMON_MODEL_IDS = (37810,30209,31155)
 
 
