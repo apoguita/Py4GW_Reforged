@@ -1,14 +1,3 @@
-# Route geometry adapted from mrdomrocks/Guild-Wars-Vanquish-Bot.
-# Donor commit: 330b8f505d3b5efe3dec0edb5dbf3afb387b0b98
-# Donor file: Maps/EOTN_CharrHomelands/GrothmarWardowns.au3
-# Original route author marker: Mapped by Crux / mapped from route notes.
-# Licensed under the MIT License; see PyQuishAI_maps/THIRD_PARTY_NOTICES.md.
-# Explicit donor reverse passes are omitted because Simple Vanquish builds cleanup passes.
-VANGUARD_PATROL_EFFECT_IDS = (
-    2457, 2458, 2459, 2460, 2550, 2578, 2579, 2580, 2581, 2582,
-)
-
-
 # ROUTE-20261016-140509-530 ("GW: Addendum 1"). The route joins the
 # existing sweep at (-4535, 9710), clears the northern branch, then retraces
 # the same captured geometry before the original sweep continues.
@@ -35,18 +24,7 @@ GrothmarWardowns = [
         ],
     },
     {
-        "bless": {
-            "name": "Grothmar Wardowns - Ascalonian Refugee (-21765, 11480)",
-            "interaction_mode": "first",
-            "buttons": 0,
-            "route_standoff_xy": (-21748.46, 11495.13),
-            "player_approach_xy": (-21748.46, 11495.13),
-            "target_xy": (-21765.0, 11480.0),
-            "encoded_name": "\\x8102\\x051B\\xD4BB\\xE595\\x3360",
-            "model_id": 2036,
-            "target_name": "Ascalonian Refugee",
-            "effect_ids": VANGUARD_PATROL_EFFECT_IDS,
-        },
+        "bless": (-21765.0, 11480.0),
     },
     {
         "path": [
@@ -94,18 +72,7 @@ GrothmarWardowns = [
         ],
     },
     {
-        "bless": {
-            "name": "Grothmar Wardowns - Ascalonian Refugee (22884, 14606)",
-            "interaction_mode": "refresh",
-            "buttons": 0,
-            "route_standoff_xy": (22856.63, 14616.07),
-            "player_approach_xy": (22856.63, 14616.07),
-            "target_xy": (22884.0, 14606.0),
-            "encoded_name": "\\x8102\\x0433\\xEC61\\x8B65\\x3147",
-            "model_id": 2037,
-            "target_name": "Ascalonian Refugee",
-            "effect_ids": VANGUARD_PATROL_EFFECT_IDS,
-        },
+        "npc": (22884.0, 14606.0),
     },
     {
         "path": [
@@ -134,18 +101,7 @@ GrothmarWardowns = [
         ],
     },
     {
-        "bless": {
-            "name": "Grothmar Wardowns - Ascalonian Refugee (12003, 2214)",
-            "interaction_mode": "refresh",
-            "buttons": 0,
-            "route_standoff_xy": (11964.6, 2199.43),
-            "player_approach_xy": (11964.6, 2199.43),
-            "target_xy": (12003.0, 2214.0),
-            "encoded_name": "\\x8102\\x051B\\xD4BB\\xE595\\x3360",
-            "model_id": 2036,
-            "target_name": "Ascalonian Refugee",
-            "effect_ids": VANGUARD_PATROL_EFFECT_IDS,
-        },
+        "npc": (12003.0, 2214.0),
     },
     {
         "path": [
@@ -168,18 +124,7 @@ GrothmarWardowns = [
         ],
     },
     {
-        "bless": {
-            "name": "Grothmar Wardowns - Ebon Vanguard Scout (19984, -13194)",
-            "interaction_mode": "refresh",
-            "buttons": 0,
-            "route_standoff_xy": (19981.38, -13198.83),
-            "player_approach_xy": (19981.38, -13198.83),
-            "target_xy": (19984.0, -13194.0),
-            "encoded_name": "\\x8102\\x25AE\\xE5BC\\x8205\\x0451",
-            "model_id": 6096,
-            "target_name": "Ebon Vanguard Scout",
-            "effect_ids": VANGUARD_PATROL_EFFECT_IDS,
-        },
+        "npc": (19984.0, -13194.0),
     },
     {
         "path": [
@@ -199,18 +144,7 @@ GrothmarWardowns = [
         ],
     },
     {
-        "bless": {
-            "name": "Grothmar Wardowns - Ebon Vanguard Scout (3589, -12379)",
-            "interaction_mode": "refresh",
-            "buttons": 0,
-            "route_standoff_xy": (3607.35, -12375.73),
-            "player_approach_xy": (3607.35, -12375.73),
-            "target_xy": (3589.0, -12379.0),
-            "encoded_name": "\\x8102\\x25B9\\xBBC1\\x9FDB\\x2193",
-            "model_id": 6095,
-            "target_name": "Ebon Vanguard Scout",
-            "effect_ids": VANGUARD_PATROL_EFFECT_IDS,
-        },
+        "npc": (3589.0, -12379.0),
     },
     {
         "path": [
@@ -230,18 +164,7 @@ GrothmarWardowns = [
         ],
     },
     {
-        "bless": {
-            "name": "Grothmar Wardowns - Ascalonian Refugee (166, 8354)",
-            "interaction_mode": "refresh",
-            "buttons": 0,
-            "route_standoff_xy": (165.42, 8358.57),
-            "player_approach_xy": (165.42, 8358.57),
-            "target_xy": (166.0, 8354.0),
-            "encoded_name": "\\x8102\\x0433\\xEC61\\x8B65\\x3147",
-            "model_id": 2037,
-            "target_name": "Ascalonian Refugee",
-            "effect_ids": VANGUARD_PATROL_EFFECT_IDS,
-        },
+        "npc": (166.0, 8354.0),
     },
     {
         "path": [
@@ -252,18 +175,7 @@ GrothmarWardowns = [
         ],
     },
     {
-        "bless": {
-            "name": "Grothmar Wardowns - Ascalonian Refugee (-3529, -954)",
-            "interaction_mode": "refresh",
-            "buttons": 0,
-            "route_standoff_xy": (-3532.71, -938.45),
-            "player_approach_xy": (-3532.71, -938.45),
-            "target_xy": (-3529.0, -954.0),
-            "encoded_name": "\\x8102\\x051B\\xD4BB\\xE595\\x3360",
-            "model_id": 2036,
-            "target_name": "Ascalonian Refugee",
-            "effect_ids": VANGUARD_PATROL_EFFECT_IDS,
-        },
+        "npc": (-3529.0, -954.0),
     },
     {
         "path": [
@@ -298,18 +210,7 @@ GrothmarWardowns = [
         ],
     },
     {
-        "bless": {
-            "name": "Grothmar Wardowns - Ascalonian Refugee (-18752, -3057)",
-            "interaction_mode": "refresh",
-            "buttons": 0,
-            "route_standoff_xy": (-18751.9, -3057.63),
-            "player_approach_xy": (-18751.9, -3057.63),
-            "target_xy": (-18752.0, -3057.0),
-            "encoded_name": "\\x8102\\x0433\\xEC61\\x8B65\\x3147",
-            "model_id": 2037,
-            "target_name": "Ascalonian Refugee",
-            "effect_ids": VANGUARD_PATROL_EFFECT_IDS,
-        },
+        "npc": (-18752.0, -3057.0),
     },
     {
         "path": [
