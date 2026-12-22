@@ -12,20 +12,15 @@ def load(relative: str, names: list[str], scope: dict[str, Any]) -> dict[str, An
     exec(compile(ast.fix_missing_locations(ast.Module(body=nodes, type_ignores=[])), relative, "exec"), namespace)
     return namespace
 class HeroEngagementTests(unittest.TestCase):
-    def test_scan_expands_only_for_detected_hero_combat(self) -> None:
-        import sys
-        from unittest.mock import patch
-        settings = SimpleNamespace(Settings=SimpleNamespace(COMBAT_RANGE_MODE_LEGACY=0))
-        settings.Settings = lambda: SimpleNamespace(COMBAT_RANGE_MODE_LEGACY=0, get_combat_range_mode=lambda: 0)
-        scope: dict[str, Any] = {"__package__": "offline_hero", "Range": SimpleNamespace(Earshot=SimpleNamespace(value=1000), Spellcast=SimpleNamespace(value=1248), Spirit=SimpleNamespace(value=2500)), "STAY_ALERT_TIME": 750}
-        owner = SimpleNamespace(data=SimpleNamespace(party_position=0, hero_in_aggro=False), stay_alert_timer=SimpleNamespace(HasElapsed=lambda delay: True))
-        # Leader selection short-circuits the settings singleton; the imported
-        # module is still doubled only at its runtime boundary.
-        with patch.dict(sys.modules, {"offline_hero.settings": settings}):
-            scan = load("Py4GWCoreLib/HeroAI/cache_data.py", ["GetActiveScanRange"], scope)["GetActiveScanRange"]
-            self.assertEqual(scan(owner), 1000)
-            owner.data.hero_in_aggro = True
-            self.assertEqual(scan(owner), 2500)
+    def test_enemies_near_heroes_skips_dead_heroes_dead_enemies_and_blacklist(self) -> None:
+        positions = {2: (0, 0), 5: (9000, 0), 3: (100, 0), 6: (200, 0), 7: (300, 0), 8: (9100, 0)}
+        class Filter:
+            @staticmethod
+            def ByDistance(ids: Any, xy: Any, distance: float) -> Any:
+                return [i for i in ids if abs(positions[i][0] - xy[0]) <= distance]
+        scope: dict[str, Any] = {"Range": SimpleNamespace(Spellcast=SimpleNamespace(value=1248)), "GLOBAL_CACHE": SimpleNamespace(Party=SimpleNamespace(GetHeroes=lambda: [SimpleNamespace(agent_id=2), SimpleNamespace(agent_id=5), SimpleNamespace(agent_id=0)])), "AgentArray": SimpleNamespace(Filter=Filter), "Agent": SimpleNamespace(IsAlive=lambda agent: agent not in (5, 6), GetXY=lambda agent: positions[agent]), "EnemyBlacklist": lambda: SimpleNamespace(is_blacklisted=lambda agent: agent == 7)}
+        search = load("Py4GWCoreLib/HeroAI/targeting.py", ["GetEnemiesNearHeroes"], scope)["GetEnemiesNearHeroes"]
+        self.assertEqual(search([3, 6, 7, 8], 1248), [3], "dead hero 5 must not detect enemy 8")
     def test_detect_and_acquire_hero_fight_without_player_target(self) -> None:
         positions = {1: (0, 0), 2: (2000, 0), 3: (2100, 0), 4: (8000, 0)}
         calls: list[int] = []
@@ -34,8 +29,9 @@ class HeroEngagementTests(unittest.TestCase):
             def ByDistance(ids: Any, xy: Any, distance: float) -> Any:
                 return [i for i in ids if abs(positions[i][0] - xy[0]) <= distance]
         scope: dict[str, Any] = {"Range": SimpleNamespace(Spellcast=SimpleNamespace(value=1248), SafeCompass=SimpleNamespace(value=5000)), "GLOBAL_CACHE": SimpleNamespace(Party=SimpleNamespace(GetHeroes=lambda: [SimpleNamespace(agent_id=2)])), "AgentArray": SimpleNamespace(Filter=Filter, GetEnemyArray=lambda: [3, 4]), "Agent": SimpleNamespace(IsAlive=lambda agent: True, IsValid=lambda agent: True, GetXY=lambda agent: positions[agent], GetAllegiance=lambda agent: (0, "Enemy")), "Player": SimpleNamespace(GetXY=lambda: positions[1], GetTargetID=lambda: 0), "Utils": SimpleNamespace(Distance=lambda a, b: abs(a[0] - b[0])), "EnemyBlacklist": lambda: SimpleNamespace(is_blacklisted=lambda agent: False)}
-        detect = load("Py4GWCoreLib/HeroAI/cache_data.py", ["HeroesInAggro"], scope)["HeroesInAggro"]
-        cache = SimpleNamespace(data=SimpleNamespace(hero_in_aggro=detect(None, [3, 4], 1248)))
+        search = load("Py4GWCoreLib/HeroAI/targeting.py", ["GetEnemiesNearHeroes"], scope)["GetEnemiesNearHeroes"]
+        scope["GetEnemiesNearHeroes"] = search
+        cache = SimpleNamespace(data=SimpleNamespace(hero_in_aggro=bool(search([3, 4], 1248))))
         self.assertTrue(cache.data.hero_in_aggro)
         methods = load("Py4GWCoreLib/HeroAI/combat.py", ["_nearest_enemy_engaging_heroes", "_acquire_hero_engagement_target"], scope)
         owner: Any = SimpleNamespace(cached_data=cache, _is_target_within_guard_anchor_range=lambda agent: True, _is_blacklisted_enemy_target=lambda agent: False, SafeInteract=calls.append, MaybeCallCombatTarget=lambda *args, **kwargs: None)

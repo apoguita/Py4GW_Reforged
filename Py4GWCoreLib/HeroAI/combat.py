@@ -1,8 +1,9 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Optional, Protocol
+from typing import TYPE_CHECKING, Callable, Optional, Protocol, cast
 
 import Py4GW
+import PySystem
 import PyPing
 from Py4GWCoreLib import Player, GLOBAL_CACHE, SpiritModelID, Timer, Agent, Routines, Range, Allegiance, AgentArray, Utils
 from Py4GWCoreLib import Weapon, Effects
@@ -10,13 +11,14 @@ from Py4GWCoreLib.enums import SPIRIT_BUFF_MAP, ModelID
 from Py4GWCoreLib.GlobalCache.HexRemovalPriority import get_hexed_ally_for_removal
 from Py4GWCoreLib.EnemyBlacklist import EnemyBlacklist
 from .custom_skill import CustomSkillClass
-from .targeting import TargetLowestAlly, TargetLowestAllyEnergy, TargetClusteredEnemy, TargetLowestAllyCaster, TargetLowestAllyMartial, TargetLowestAllyMelee, TargetLowestAllyRanged, TargetSplinterWeapon, GetAllAlliesArray, TargetAllyWeaponSpell, TargetMinionOrAllyNonEnchanted, TargetMinionNonEnchanted, TargetAllyNonEnchanted, TargetAllyNonWeaponSpelled, TargetDeadPartyMember, IsResurrectablePartyMember
+from .targeting import TargetLowestAlly, TargetLowestAllyEnergy, TargetClusteredEnemy, TargetLowestAllyCaster, TargetLowestAllyMartial, TargetLowestAllyMelee, TargetLowestAllyRanged, TargetSplinterWeapon, TargetAllyWithMostAdjacentEnemies, GetAllAlliesArray, TargetAllyWeaponSpell, TargetMinionOrAllyNonEnchanted, TargetMinionNonEnchanted, TargetAllyNonEnchanted, TargetAllyNonWeaponSpelled, TargetDeadPartyMember, IsResurrectablePartyMember, GetEnemiesNearHeroes
 from .targeting import GetEnemyAttacking, GetEnemyCasting, GetEnemyCastingSpell, GetEnemyCastingSpellOrChant, GetEnemyInjured, GetEnemyConditioned, GetEnemyHealthy
 from .targeting import GetEnemyHexed, GetEnemyDegenHexed, GetEnemyEnchanted, GetEnemyMoving, GetEnemyKnockedDown
 from .targeting import GetEnemyBleeding, GetEnemyPoisoned, GetEnemyCrippled
 from .interrupt import is_interrupt_feasible, _queue_outcome
 from .types import SkillNature, Skilltarget, SkillType
-from .constants import MAX_NUM_PLAYERS
+from .constants import MAX_NUM_PLAYERS, SOUL_IGNITION
+from .custom_skill_src.elementalist import should_drop_soul_ignition
 from .call_target import CallTarget
 from .settings import Settings
 
@@ -30,6 +32,19 @@ if TYPE_CHECKING:
 
 MAX_SKILLS = 8
 custom_skill_data_handler = CustomSkillClass()
+
+
+def should_use_junundu_wail(
+    player_health: float,
+    health_threshold: float,
+    dead_party_members_in_earshot: int,
+    has_enemy_in_earshot: bool,
+) -> bool:
+    """Heal or resurrect after combat; mass-resurrect during combat."""
+    if has_enemy_in_earshot:
+        return dead_party_members_in_earshot >= 2
+    return dead_party_members_in_earshot >= 1 or player_health < health_threshold
+
 
 class SkillbarDataLike(Protocol):
     @property
@@ -245,12 +260,57 @@ class CombatClass:
         self._alcohol_pending_model_count: int = 0
         self._next_alcohol_duration_check_ms: int = 0
         
+        self.pending_melee_engagement_target_id: int = 0
+        self.pending_melee_engagement_map_id: int = 0
+
         #junundu
+        self.soul_ignition = SOUL_IGNITION
+        self._next_soul_ignition_drop_ms: int = 0
+
         self.junundu_wail = GLOBAL_CACHE.Skill.GetID("Junundu_Wail")
         self.unknown_junundu_ability = GLOBAL_CACHE.Skill.GetID("Unknown_Junundu_Ability")
         self.leave_junundu = GLOBAL_CACHE.Skill.GetID("Leave_Junundu")
         self.junundu_tunnel = GLOBAL_CACHE.Skill.GetID("Junundu_Tunnel")
         self.junundu_siege = GLOBAL_CACHE.Skill.GetID("Junundu_Siege") or 1441
+
+    def _enabled_skill_slot(self, skill_id: int) -> int:
+        for slot, skill in enumerate(self.skills):
+            if skill.skill_id != skill_id:
+                continue
+            original_slot = self.skill_order[slot]
+            if original_slot < len(self.is_skill_enabled) and self.is_skill_enabled[original_slot]:
+                return slot
+        return -1
+
+
+    def _manage_soul_ignition_upkeep(self) -> bool:
+        """Drop Soul Ignition at its upper overcast or low-health boundary."""
+        if self._enabled_skill_slot(self.soul_ignition) < 0:
+            self._next_soul_ignition_drop_ms = 0
+            return False
+
+        buff_id = int(GLOBAL_CACHE.Effects.GetBuffID(self.soul_ignition) or 0)
+        if buff_id == 0:
+            self._next_soul_ignition_drop_ms = 0
+            return False
+
+        player_id = Player.GetAgentID()
+        if not should_drop_soul_ignition(
+            Agent.GetHealth(player_id),
+            Agent.GetOvercast(player_id),
+            Agent.GetMaxEnergy(player_id),
+        ):
+            return False
+
+        now_ms = int(Utils.GetBaseTimestamp())
+        if now_ms < self._next_soul_ignition_drop_ms:
+            return False
+
+        # DropBuff requires the runtime buff id, not the skill id.
+        GLOBAL_CACHE.Effects.DropBuff(buff_id)
+        self._next_soul_ignition_drop_ms = now_ms + 1000
+        return True
+
 
     @staticmethod
     def _normalize_weapon_requirement_name(value: str) -> str:
@@ -287,6 +347,9 @@ class CombatClass:
     def Update(self, cached_data: CacheData) -> None:
         self.cached_data = cached_data
         self.in_aggro = cached_data.IsHeadlessCombatPauseActive()
+        from Py4GWCoreLib import Map
+        if not self.in_aggro or self.pending_melee_engagement_map_id != Map.GetMapID():
+            self.pending_melee_engagement_target_id = 0
         
         self.fast_casting_exists = cached_data.data.fast_casting_exists
         self.fast_casting_level = cached_data.data.fast_casting_level
@@ -357,7 +420,12 @@ class CombatClass:
         ptr = 0
         ptr_chk = [False] * MAX_SKILLS
         ordered_skills  : list[CombatClass.SkillData] = []
-        
+        combat_distance = self.get_combat_distance()
+        effective_natures = {
+            id(skill): skill.custom_skill_data.GetDecision(combat_distance).nature
+            for skill in original_skills
+        }
+
         priorities = [
             SkillNature.CustomA,
             SkillNature.Interrupt,
@@ -392,7 +460,8 @@ class CombatClass:
             #for i in range(ptr,MAX_SKILLS):
             for i in range(MAX_SKILLS):
                 skill = original_skills[i]
-                if not ptr_chk[i] and skill.custom_skill_data.Nature == priority.value:
+                effective_nature = effective_natures[id(skill)]
+                if not ptr_chk[i] and effective_nature == priority.value:
                     self.skill_order[ptr] = i
                     ptr_chk[i] = True
                     ptr += 1
@@ -451,6 +520,7 @@ class CombatClass:
                 ordered_skills.append(original_skills[i])
         
         self.skills = ordered_skills
+
         
         
     def GetSkills(self) -> list[CombatClass.SkillData]:
@@ -777,6 +847,10 @@ class CombatClass:
         if not self.is_targeting_enabled:
             return Player.GetTargetID()
 
+        decision = self.skills[slot].custom_skill_data.GetDecision(self.get_combat_distance())
+        if decision.target_agent_id is not None:
+            return decision.target_agent_id
+
         targeting_strict = self.skills[slot].custom_skill_data.Conditions.TargetingStrict
         target_allegiance = self.skills[slot].custom_skill_data.TargetAllegiance
         conditions = self.skills[slot].custom_skill_data.Conditions
@@ -937,6 +1011,8 @@ class CombatClass:
             v_target = TargetLowestAllyRanged(filter_skill_id=self.skills[slot].skill_id)
             if v_target == 0 and not targeting_strict:
                 v_target = get_lowest_ally()
+        elif target_allegiance == Skilltarget.AllyWithAdjacentEnemies:
+            v_target = TargetAllyWithMostAdjacentEnemies()
         elif target_allegiance == Skilltarget.SplinterWeapon:
             v_target = TargetSplinterWeapon()
         elif target_allegiance == Skilltarget.OtherAlly:
@@ -1195,17 +1271,14 @@ class CombatClass:
                 return Routines.Checks.Agents.IsHexed(Player.GetAgentID()) or Routines.Checks.Agents.IsConditioned(Player.GetAgentID())
             
             if (self.skills[slot].skill_id == self.junundu_wail):
-                nearest_corpse = Routines.Agents.GetDeadAlly(Range.Earshot.value)
-                if nearest_corpse != 0:
-                    return True
-                
-                life = Agent.GetHealth(Player.GetAgentID()) < Conditions.LessLife
-                nearest = Routines.Agents.GetNearestEnemy(self.get_combat_distance())
-                if nearest == 0:
-                    return life
-                
-                return False
-
+                return should_use_junundu_wail(
+                    player_health=Agent.GetHealth(Player.GetAgentID()),
+                    health_threshold=Conditions.LessLife,
+                    dead_party_members_in_earshot=len(
+                        cast(list[int], Routines.Agents.GetDeadAllyArray(Range.Earshot.value))
+                    ),
+                    has_enemy_in_earshot=cast(int, Routines.Agents.GetNearestEnemy(Range.Earshot.value)) != 0,
+                )
 
             if (self.skills[slot].skill_id == self.junundu_tunnel):
                 return Routines.Agents.GetNearestEnemy(self.get_combat_distance()) == 0
@@ -1295,6 +1368,9 @@ class CombatClass:
         is_poison = Agent.IsPoisoned(vTarget) if needs_poison else False
         is_weakness = self.HasEffect(vTarget, self.weakness) if needs_weakness else False
 
+
+        if needs_any_condition and is_conditioned:
+            number_of_features += 1
 
         if Conditions.HasBleeding:
             if is_bleeding:
@@ -1589,6 +1665,10 @@ class CombatClass:
 
         return skill_id in self.active_spirit_buff_skill_ids
 
+
+
+
+
     def IsReadyToCast(self, slot: int) -> tuple[bool, int]:
 
         #return False, 0 
@@ -1683,6 +1763,19 @@ class CombatClass:
                 self.in_casting_routine = False
                 return False, 0
 
+        # Comfort Animal has an unusually long pet-only range (a little beyond
+        # compass range). Reject an absent, unloaded or distant pet BEFORE any
+        # cast attempt, including when automatic targeting is disabled.
+        if skill_id == self.comfort_animal:
+            pet_id = int(GLOBAL_CACHE.Party.Pets.GetPetID(player_id) or 0)
+            if (
+                pet_id == 0
+                or not Agent.IsValid(pet_id)
+                or Utils.Distance(Player.GetXY(), Agent.GetXY(pet_id)) > Range.SafeCompass.value
+            ):
+                self.in_casting_routine = False
+                return False, 0
+
         # --- Expensive target resolution (only if all cheap checks passed) ---
         v_target = self.GetAppropiateTarget(slot)
 
@@ -1730,6 +1823,7 @@ class CombatClass:
         )
         if (
             target_allegiance != Skilltarget.NonWeaponSpelledAlly.value
+            and not Routines.Checks.Skills.GetEnchantmentOrderState(self.skills[slot].custom_skill_data.EnchantmentOrder)[1]
             and self.HasEffect(v_target, skill_id, exact_weapon_spell=exact_weapon_spell)
         ):
             self.in_casting_routine = False
@@ -1739,6 +1833,14 @@ class CombatClass:
             if self.HasEffect(v_target, self.blood_is_power) or self.HasEffect(v_target, self.blood_ritual):
                 self.in_casting_routine = False
                 return False, v_target
+
+        if (
+            not Routines.Checks.Skills.GetEnchantmentOrderState(
+                self.skills[slot].custom_skill_data.EnchantmentOrder
+            )[0]
+        ):
+            self.in_casting_routine = False
+            return False, v_target
 
         # Check if the skill has the required conditions
         if not self.AreCastConditionsMet(slot, v_target):
@@ -1774,12 +1876,12 @@ class CombatClass:
             
         called_target = self.GetPartyTarget()
         #if Agent.IsAlive(called_target):
-        if called_target != 0:
+        if self._is_valid_current_enemy_target(called_target):
             self.SafeInteract(called_target)
             return True
             
-        nearest = Routines.Agents.GetNearestEnemy(self.get_combat_distance())
-        if nearest != 0:
+        nearest = cast(int, Routines.Agents.GetNearestEnemy(self.get_combat_distance()))
+        if self._is_valid_current_enemy_target(nearest):
             self.SafeInteract(nearest)
             return True
 
@@ -1789,21 +1891,19 @@ class CombatClass:
         if cached_data is None or not self.is_combat_enabled or self.in_casting_routine:
             return False
 
+        from Py4GWCoreLib import Map
+        if not self.in_aggro or self.pending_melee_engagement_map_id != Map.GetMapID():
+            self.pending_melee_engagement_target_id = 0
         player_id = Player.GetAgentID()
-        if Agent.IsHoldingItem(player_id):
+        if Agent.IsCasting(player_id) or Agent.IsHoldingItem(player_id):
             return False
 
         cached_data.auto_attack_time = cached_data.GetWeaponAttackAftercast()
 
         target_id = Player.GetTargetID()
-        _, target_allegiance = Agent.GetAllegiance(target_id)
-        has_valid_enemy_target = (
-            target_id != 0
-            and Agent.IsValid(target_id)
-            and not Agent.IsDead(target_id)
-            and target_allegiance == "Enemy"
-            and not self._is_blacklisted_enemy_target(target_id)
-        )
+        has_valid_enemy_target = self._is_valid_current_enemy_target(target_id)
+        resume_after_spell = bool(self.pending_melee_engagement_target_id and Agent.IsMelee(player_id))
+        self.pending_melee_engagement_target_id = 0
 
         if has_valid_enemy_target and Agent.IsAttacking(player_id):
             self.MaybeCallCombatTarget(target_id, cached_data, source="auto_attack")
@@ -1816,7 +1916,7 @@ class CombatClass:
                 return True
 
         if (
-            cached_data.auto_attack_timer.HasElapsed(cached_data.auto_attack_time)
+            (resume_after_spell or cached_data.auto_attack_timer.HasElapsed(cached_data.auto_attack_time))
             and cached_data.data.weapon_type != 0
         ):
             if self.ChooseTarget():
@@ -1906,7 +2006,11 @@ class CombatClass:
 
             skill_id = self.skills[slot].skill_id
 
-            if ooc and not self.IsOOCSkill(slot):
+            if (
+                ooc
+                and not self.IsOOCSkill(slot)
+                and not Routines.Checks.Skills.GetEnchantmentOrderState(self.skills[slot].custom_skill_data.EnchantmentOrder)[2]
+            ):
                 continue
 
             is_ready_to_cast, target_agent_id = self.IsReadyToCast(slot)
@@ -2118,61 +2222,26 @@ class CombatClass:
             pass
 
     def _nearest_enemy_engaging_heroes(self) -> int:
-        """Find a real hero-engagement target outside the player's local scan.
+        """Return the nearest enemy fighting this leader's heroes, or 0.
 
-        The party leader deliberately treats enemies around its heroes as
-        combat.  If those heroes are farther away than the player's normal
-        targeting radius, however, the combat tree can otherwise self-cast
-        indefinitely without selecting or chasing anything.
+        Lets the leader join a fight its heroes detected when the heroes are
+        outside the player's normal targeting radius.
         """
         cached_data = self.cached_data
-        if cached_data is None or not bool(cached_data.data.hero_in_aggro):
-            return 0
-
-        try:
-            heroes = GLOBAL_CACHE.Party.GetHeroes() or []
-            enemies = AgentArray.GetEnemyArray() or []
-        except Exception:
+        if cached_data is None or not cached_data.data.hero_in_aggro:
             return 0
 
         player_xy = Player.GetXY()
-        blacklist = EnemyBlacklist()
-        candidates: set[int] = set()
-        for hero in heroes:
-            hero_id = int(getattr(hero, 'agent_id', 0) or 0)
-            if hero_id == 0 or not Agent.IsAlive(hero_id):
-                continue
-            try:
-                nearby = AgentArray.Filter.ByDistance(
-                    enemies,
-                    Agent.GetXY(hero_id),
-                    Range.Spellcast.value,
-                )
-            except Exception:
-                continue
-            for enemy_id in nearby:
-                enemy_id = int(enemy_id or 0)
-                if (
-                    enemy_id == 0
-                    or not Agent.IsValid(enemy_id)
-                    or not Agent.IsAlive(enemy_id)
-                    or blacklist.is_blacklisted(enemy_id)
-                    or not self._is_target_within_guard_anchor_range(enemy_id)
-                ):
-                    continue
-                try:
-                    if Utils.Distance(player_xy, Agent.GetXY(enemy_id)) > Range.SafeCompass.value:
-                        continue
-                except Exception:
-                    continue
-                candidates.add(enemy_id)
-
+        candidates = [
+            enemy_id
+            for enemy_id in GetEnemiesNearHeroes(AgentArray.GetEnemyArray(), Range.Spellcast.value)
+            if Agent.IsValid(enemy_id)
+            and self._is_target_within_guard_anchor_range(enemy_id)
+            and Utils.Distance(player_xy, Agent.GetXY(enemy_id)) <= Range.SafeCompass.value
+        ]
         if not candidates:
             return 0
-        return min(
-            candidates,
-            key=lambda enemy_id: Utils.Distance(player_xy, Agent.GetXY(enemy_id)),
-        )
+        return min(candidates, key=lambda enemy_id: Utils.Distance(player_xy, Agent.GetXY(enemy_id)))
 
 
     def _acquire_hero_engagement_target(self) -> bool:
@@ -2189,12 +2258,55 @@ class CombatClass:
         self.SafeInteract(target_id)
         self.MaybeCallCombatTarget(target_id, self.cached_data, source='hero_aggro_join')
         return True
+    def _is_valid_current_enemy_target(self, target_id: int) -> bool:
+        if not self._is_valid_call_target(target_id):
+            return False
+        if not self._is_target_within_guard_anchor_range(target_id):
+            return False
+
+        try:
+            return (
+                cast(Callable[[tuple[float, float], tuple[float, float]], float], getattr(Utils, "Distance"))(Player.GetXY(), Agent.GetXY(target_id))
+                <= self.get_combat_distance()
+            )
+        except Exception as exc:
+            PySystem.Console.Log("HeroAI", f"Cannot validate melee target {target_id}: {exc}", PySystem.Console.MessageType.Error)
+            return False
+
+
+    def _queue_melee_engagement_after_skill(
+        self,
+        skill: SkillData,
+        target_id: int,
+    ) -> None:
+        """Resume attacking after a targeted non-attack skill finishes casting."""
+        player_id = Player.GetAgentID()
+        if (
+            target_id == 0
+            or not Agent.IsMelee(player_id)
+            or skill.custom_skill_data.SkillType == SkillType.Attack.value
+            or not self._is_valid_current_enemy_target(target_id)
+        ):
+            return
+        from Py4GWCoreLib import Map
+        self.pending_melee_engagement_target_id = int(target_id)
+        self.pending_melee_engagement_map_id = Map.GetMapID()
 
 
     def HandleCombat(self, cached_data: CacheData | None = None, ooc: bool = False) -> bool:
         """
         Execute the first castable skill in the prioritized skill order.
         """
+        if self._manage_soul_ignition_upkeep():
+            self.ResetSkillPointer()
+            return True
+
+        if ooc:
+            self.pending_melee_engagement_target_id = 0
+        if not ooc and self.pending_melee_engagement_target_id and self.HandleAutoAttack(cached_data):
+            self.ResetSkillPointer()
+            return True
+
         if not ooc:
             self._maybe_call_leader_selected_target(cached_data)
             self._acquire_hero_engagement_target()
@@ -2206,6 +2318,14 @@ class CombatClass:
 
         skill_id = self.skills[slot].skill_id
         self.SetSkillPointer(slot)
+
+        if (
+            not Routines.Checks.Skills.GetEnchantmentOrderState(
+                self.skills[slot].custom_skill_data.EnchantmentOrder
+            )[0]
+        ):
+            self.ResetSkillPointer()
+            return False
         
         self.in_casting_routine = True
         self.aftercast = 250
@@ -2242,6 +2362,7 @@ class CombatClass:
                 self._reset_alcohol_drink_state()
 
         GLOBAL_CACHE.SkillBar.UseSkill(self.skill_order[slot]+1, target_agent_id, aftercast_delay=self.aftercast)
+        self._queue_melee_engagement_after_skill(skill, target_agent_id)
         if skill_id in self.alcohol_skills:
             self._reset_alcohol_drink_state()
         self.ResetSkillPointer()
