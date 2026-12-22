@@ -1,18 +1,6 @@
 ForumHighlands = [
     {
-        "bless": {
-            "name": "Forum Highlands - Heket Hunt",
-            "interaction_mode": "first",
-            "route_standoff_xy": (-21179.17, 16198.76),
-            "player_approach_xy": (-21179.17, 16198.76),
-            "target_xy": (-21137.0, 16261.0),
-            "encoded_name": "\\x8101\\x525F\\xE7AE\\x8B08\\x62AA",
-            "model_id": 5683,
-            "target_name": "Vabbian Scout",
-            "effect_ids": (1837, 1838, 1977, 1978),
-            "initial_choice_settle_s": 0.25,
-            "capture_id": "USER-20261008-FH-BLESSING-1",
-        },
+        "bless": (-21137.0, 16261.0),
         "path": [
             (-22919.0, 12238.0),
             (-18473.0, 9902.0),
@@ -39,19 +27,7 @@ ForumHighlands = [
         ]
     },
     {
-        "bless": {
-            "name": "Forum Highlands - Skree Harpy Hunt",
-            "interaction_mode": "first",
-            "route_standoff_xy": (-3139.81, 15068.6),
-            "player_approach_xy": (-3139.81, 15068.6),
-            "target_xy": (-3118.0, 15131.0),
-            "encoded_name": "\\x8101\\x5259\\xC2B5\\x8AAC\\x34E3",
-            "model_id": 5683,
-            "target_name": "Vabbian Scout",
-            "effect_ids": (1792, 1828, 1965, 1966),
-            "initial_choice_settle_s": 0.25,
-            "capture_id": "USER-20261008-FH-BLESSING-2",
-        },
+        "bless": (-3118.0, 15131.0),
         "path": [
             (-3510.0, 11532.0),
             (2278.0, 9411.0),
@@ -121,19 +97,7 @@ ForumHighlands = [
         ]
     },
     {
-        "bless": {
-            "name": "Forum Highlands - Elemental Hunt",
-            "interaction_mode": "first",
-            "route_standoff_xy": (-2216.29, -8748.29),
-            "player_approach_xy": (-2216.29, -8748.29),
-            "target_xy": (-2213.0, -8672.0),
-            "encoded_name": "\\x8101\\x5258\\xB8A3\\x6147",
-            "model_id": 5734,
-            "target_name": "Whispers Informant",
-            "effect_ids": (1826, 1827, 1846, 2032, 2033),
-            "initial_choice_settle_s": 0.25,
-            "capture_id": "USER-20261008-FH-BLESSING-3",
-        },
+        "bless": (-2213.0, -8672.0),
         "path": [
             (-563.0, -10798.0),
             (1125.0, -12448.0),
