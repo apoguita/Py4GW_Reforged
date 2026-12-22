@@ -187,7 +187,16 @@ class BottingTreeTicksMixin:
     def _tick_planner(self: _BottingTreeTicksHost, node: BehaviorTree.Node) -> BehaviorTree.NodeState:
         bb = node.blackboard
 
+        def _mark_planner_suspended() -> None:
+            # One generation per interruption of the planner tick stream.
+            if not bb.get('planner_policy_suspended', False):
+                bb['MOVE_WATCHDOG_PAUSE_EPOCH'] = int(
+                    bb.get('MOVE_WATCHDOG_PAUSE_EPOCH', 0) or 0
+                ) + 1
+            bb['planner_policy_suspended'] = True
+
         if not self.started or self.paused:
+            _mark_planner_suspended()
             bb['PLANNER_STATUS'] = PlannerStatus.IDLE.value
             bb['PLANNER_OWNER'] = PlannerStatus.OWNER_PLANNER.value
             return BehaviorTree.NodeState.RUNNING
@@ -201,6 +210,7 @@ class BottingTreeTicksMixin:
             or Routines.Checks.Party.IsPartyWiped()
             or GLOBAL_CACHE.Party.IsPartyDefeated()
         ):
+            _mark_planner_suspended()
             bb['PLANNER_STATUS'] = 'PAUSED: Party wipe recovery'
             bb['PLANNER_OWNER'] = PlannerStatus.OWNER_PLANNER.value
             return BehaviorTree.NodeState.RUNNING
@@ -216,6 +226,7 @@ class BottingTreeTicksMixin:
                 or Routines.Checks.Party.IsPartyMemberDead()
             )
         ):
+            _mark_planner_suspended()
             bb['PLANNER_STATUS'] = 'PAUSED: Party member recovery'
             bb['PLANNER_OWNER'] = PlannerStatus.OWNER_PLANNER.value
             return BehaviorTree.NodeState.RUNNING
@@ -239,11 +250,7 @@ class BottingTreeTicksMixin:
                 else PlannerStatus.PAUSED_ON_LOOTING.value
             )
             bb['PLANNER_OWNER'] = PlannerStatus.OWNER_HEROAI.value
-            # Publish one epoch per suspension, not one increment per frame.
-            # Consumers may use this to recognize an interrupted tick stream.
-            if not bb.get('planner_policy_suspended', False):
-                bb['MOVE_WATCHDOG_PAUSE_EPOCH'] = int(bb.get('MOVE_WATCHDOG_PAUSE_EPOCH', 0) or 0) + 1
-            bb['planner_policy_suspended'] = True
+            _mark_planner_suspended()
             return BehaviorTree.NodeState.RUNNING
 
         bb.pop('planner_policy_suspended', None)
