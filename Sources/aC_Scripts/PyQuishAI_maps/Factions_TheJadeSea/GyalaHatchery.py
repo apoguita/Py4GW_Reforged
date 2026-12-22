@@ -62,11 +62,7 @@ GyalaHatchery = [
 # Blessing geometry belongs to this route; upstream TakeBlessing owns dialogue.
 # Target geometry comes from the retained Gyala Hatchery BT priest capture.
 GyalaHatchery = [
-    {"bless": {
-        "name": "Take the Luxon blessing",
-        "faction": "luxon",
-        "target_xy": (7631.0, -19239.0),
-    }},
+    {"bless": (7631.0, -19239.0)},
     {"path": GyalaHatchery},
 ]
 
