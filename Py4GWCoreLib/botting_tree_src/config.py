@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING
 
 from ..py4gwcorelib_src.BehaviorTree import BehaviorTree
 from ..routines_src.BehaviourTrees import BT as RoutinesBT
+from ..enums_src.Model_enums import ModelID
 
 if TYPE_CHECKING:
     from ..BottingTree import BottingTree
@@ -279,6 +280,7 @@ class _BottingTreeConfig:
         enable_outpost_imp_service: bool = False,
         enable_explorable_imp_service: bool = False,
         consumable_upkeeps: list[int] | tuple[int, ...] | None = None,
+        prefer_heroes_trifecta: bool = False,
         enable_party_member_recovery: bool = False,
         party_member_recovery_distance: float = 500.0,
         party_member_recovery_log: bool = True,
@@ -334,7 +336,16 @@ class _BottingTreeConfig:
                 )
             )
 
-        for consumable_spec in consumable_upkeeps or ():
+        configured_consumables = tuple(int(model) for model in (consumable_upkeeps or ()))
+        classic_conset = {
+            int(ModelID.Essence_Of_Celerity.value),
+            int(ModelID.Grail_Of_Might.value),
+            int(ModelID.Armor_Of_Salvation.value),
+        }
+        if prefer_heroes_trifecta and classic_conset.issubset(configured_consumables):
+            upkeep_steps.append(('ConsetService', lambda: RoutinesBT.Upkeepers.ConsetService()))
+            configured_consumables = tuple(model for model in configured_consumables if model not in classic_conset)
+        for consumable_spec in configured_consumables:
             upkeep_steps.extend(self._consumable_upkeep_steps(consumable_spec))
 
         self.parent.SetUpkeepTrees(upkeep_steps)
@@ -379,6 +390,7 @@ class _BottingTreeConfig:
         enable_outpost_imp_service: bool = True,
         enable_explorable_imp_service: bool = True,
         consumable_upkeeps: list[int] | tuple[int, ...] | None = None,
+        prefer_heroes_trifecta: bool = False,
         enable_party_member_recovery: bool = True,
         party_member_recovery_distance: float = 500.0,
         party_member_recovery_log: bool = True,
@@ -405,6 +417,7 @@ class _BottingTreeConfig:
                 enable_outpost_imp_service=enable_outpost_imp_service,
                 enable_explorable_imp_service=enable_explorable_imp_service,
                 consumable_upkeeps=consumable_upkeeps,
+                prefer_heroes_trifecta=prefer_heroes_trifecta,
                 enable_party_member_recovery=enable_party_member_recovery,
                 party_member_recovery_distance=party_member_recovery_distance,
                 party_member_recovery_log=party_member_recovery_log,
