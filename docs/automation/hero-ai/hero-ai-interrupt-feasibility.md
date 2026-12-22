@@ -75,9 +75,17 @@ our_cast_ms      = release_ms + flight_ms
 
 ```
 budget_ms     = our_cast_ms + (ping_ms * 1.2) + reaction_margin_ms
-remaining_ms  = enemy_total_ms - elapsed_ms                # observed by sampler
+remaining_ms  = enemy_total_ms - elapsed_ms
 feasible      = remaining_ms >= budget_ms
 ```
+
+`elapsed_ms` and `enemy_total_ms` come from `_enemy_cast_timing`. The sampler and skill table are the default and always work; combat events only refine them when they have this cast. Event data is ignored when it is inconsistent (its elapsed time is already past the cast's total, e.g. after a missed packet), and `elapsed_ms` never drops below the sampler's. If reading the event buffer fails, `CombatEvents` clears its state and logs once, so the sampler path takes over.
+
+| Source (debug label) | elapsed_ms | enemy_total_ms |
+|---|---|---|
+| `packets` | now - cast start packet (`CombatEvents.GetCast`) | server cast-time packet, i.e. after the caster's own Fast Casting and modifiers |
+| `packet start + skill table` | now - cast start packet | skill-table activation (no cast-time packet came for this cast) |
+| `sampler + skill table` | now - first frame the sampler saw the cast | skill-table activation (the library has not seen this cast) |
 
 `reaction_margin_ms` defaults to 50.
 
@@ -120,7 +128,7 @@ _OBSERVATIONS: dict[(agent_id, casting_skill_id), first_seen_ms]
 
 This gives the gate `elapsed_ms = now_ms() - first_seen_ms` for free when the feasibility helper is called — no projection or "first-sight" estimation. Entries are dropped immediately when the agent stops casting or switches skills, and aged out after 10 seconds of staleness.
 
-This is why the gate doesn't depend on `CombatEvents`: the sampler is our local replacement for the deactivated event stream.
+The sampler is the fallback timing source for casts `CombatEvents` has not seen, and it drives outcome logging below.
 
 ## Outcome Logging
 
@@ -140,6 +148,7 @@ Each decision emits a multi-line log block at `Info` level (path tag) and `Debug
 ```
 [rupt] Our 'Power_Drain', Margonite Anur Su is casting 'Lightning_Hammer' → FEASIBLE
        distance=945gw (spellcast max 1248gw)
+       enemy cast: elapsed=547ms of 1000ms (packets)
        modifiers: Quickening_Zephyr (x0.75) -> x0.75
        target_remaining=453ms vs our_budget=202ms  [cast=78ms (FC 19, mods x0.75) + ping=62ms*1.2=74ms + margin=50ms]
 [rupt] EVAL: MATCHED -> 'Power_Drain'
@@ -180,7 +189,8 @@ Inserted after `_validate_target_for_skill_cast` and before the whiteboard logic
 
 - **Bow subtype not detected** — every Bow weapon uses Recurve flight constants (0.42 ms/gw). Longbow / Shortbow / Hornbow / Flatbow not differentiated.
 - **Ranged attack skills (non-bow)** — Disrupting Dagger (thrown dagger) and Disrupting Throw (spear) currently get `flight_ms = 0`, slightly underestimating their time-to-impact.
-- **`CombatEvents` is deactivated** — we cannot read `OnSkillInterrupted` / `OnSkillFinished` events, so outcome detection is heuristic (any cast end → SUCCESS). Distinguishing real interrupts from natural completions requires comparing actual cast duration to nominal duration; not yet implemented.
+- **Outcome detection is heuristic** — any cast end → SUCCESS. `CombatEvents` now provides `OnSkillInterrupted` / `OnSkillFinished`, but the outcome logger does not use them yet.
+- **Cast-time packet coverage** — the native `agent_events` listener records the cast time only from the GenericFloat packet. GWToolbox's SkillMonitorWidget also reads it from GenericModifier; casts announced that way arrive without a duration and use the skill table.
 - **Pet skills excluded** — `Savage_Pounce` is not classified as an interrupt; the pet's attack speed is its own and our IAS reads the player's modifier. Re-tagged to `SkillNature.Offensive` in `custom_skill_src/ranger.py`.
 - **HCT weapon mods not modeled** — 20% HCT prefix/suffix items are probabilistic (20% chance to halve cast); we don't simulate them, so heroes wielding such weapons land slightly faster than the math predicts. Acceptable on the safe side.
 - **Duplicate outcome records** — the matched-build rotation may pass multiple skills through the gate within the same frame; each queues an outcome before any actually fires. Only one will cast (the others lose the race to `_is_local_cast_pending`), but all queued outcomes resolve to the same observed cast-end signal. Visible as duplicate SUCCESS lines.
