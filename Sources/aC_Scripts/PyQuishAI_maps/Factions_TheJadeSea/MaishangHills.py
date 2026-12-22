@@ -231,11 +231,7 @@ MaishangHills = [
 # identity \x3F69\xBAA2\xF307\x2CC1; player (13999.69, -10656.31).
 # The canonical TakeBlessing faction owner owns movement and all priest dialogue.
 MaishangHills = [
-    {"faction_blessing": {
-        "name": "Take the Luxon blessing",
-        "faction": "luxon",
-        "target_xy": (14126.0, -10653.0),
-    }},
+    {"bless": (14126.0, -10653.0)},
     {"path": MaishangHills},
 ]
 
