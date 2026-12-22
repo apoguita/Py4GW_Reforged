@@ -169,9 +169,9 @@ The persistence policy is a project hard rule:
 - `docs/architecture/reference/py4-gw-conceptual-model.md` is the canonical architecture and
   terminology reference.
 - `docs/bridge/mcp/mcp-bridge.md` is the MCP-facing planning summary; use
-  `BridgeRuntime/README.md` for daemon, injected client, CLI, and operator
+  `py4gw_bridge/README.md` for daemon, injected client, CLI, and operator
   usage.
-- `docs/architecture/reference/py4-gw-model-features-detail.txt` is a derived quick-scan export, not a
+- `docs/archive/architecture/reference/py4-gw-model-features-detail.txt` is a derived quick-scan export, not a
   separate authority.
 - `docs/ui/widget-manager/widget-manager-and-catalog.md` is the high-value reference before
   changing widget discovery, metadata defaults, `WidgetHandler`, or
@@ -180,6 +180,7 @@ The persistence policy is a project hard rule:
   Reforged-Native migration.
 - Read subsystem handovers before changes in their area, including
   `FOLLOW_REFACTOR_HANDOVER.md`, `DBMGR_HANDOVER.md`,
+  `SYSTEM_SETTINGS_HANDOVER.md`,
   `ui/widget-manager/widget-manager-and-catalog.md`, `automation/behavior-trees/bottingtree-and-bt-routines-guide.md`,
   `heroai-combat-handover.md`, and `settings_database_cache_model.md`.
 - The documentation index at `docs/documentation-index.md` is a navigation aid;
@@ -233,17 +234,16 @@ The persistence policy is a project hard rule:
 
 ### Additional RE references
 
-- `docs/ui/research/generated/native-gw-ui-function-catalog.json` catalogs native UI functions;
-  `docs/ui/research/native-gw-window-creation-investigation.md` covers window creation;
-  and `docs/ui/research/native-ui-title-and-encoded-string-reference.md` covers title
+- `docs/archive/ui/research/native-gw-window-creation-investigation.md` covers window creation;
+  and `docs/archive/ui/research/native-ui-title-and-encoded-string-reference.md` covers title
   and encoded-string handling.
-- `docs/ui/name-tag-colors/feature-guide.md` is the historical usage guide for
+- `docs/archive/ui/name-tag-colors/feature-guide.md` is the historical usage guide for
   `PyAgentTagColor` (Python API, ARGB format, and in-client validation).
-  `docs/ui/name-tag-colors/reverse-engineering.md` records the native name-tag
+  `docs/archive/ui/name-tag-colors/reverse-engineering.md` records the native name-tag
   pipeline, `GetConsiderColor` resolver detour/ABI, allegiance-to-ARGB table,
   and item-rarity markup. The current Python surface is `AgentRecolor` /
   `PyAgentRecolor` under `Py4GWCoreLib/AgentRecolor.py`,
-  `Py4GWCoreLib/py4gwcorelib_src/agent_recolor/`, and
+  `Py4GWCoreLib/py4gwcorelib_src/system_settings/agent_recolor/`, and
   `stubs/PyAgentRecolor.pyi`; the historical native implementation reference
   is `Py4GW/src/py_agent_tag_color.cpp`. Its in-client test harness is
   `tests/name_tag_color/name_tag_color_test.py`.
@@ -269,8 +269,8 @@ The persistence policy is a project hard rule:
   to the first `widget_path` segment, `MODULE_TAGS` defaults to all path
   segments, and `OPTIONAL` defaults to `False` except for `System` and
   `Py4GW` categories.
-- `HeroAI/follow/__init__.py` intentionally exports nothing; import exact
-  submodules such as `HeroAI.follow.leader_publish`.
+- `Py4GWCoreLib/HeroAI/follow/__init__.py` intentionally exports nothing; import exact
+  submodules such as `Py4GWCoreLib.HeroAI.follow.leader_publish`.
 - `Py4GWCoreLib/GlobalCache/SharedMemory.py` is startup-sensitive and imports
   that exact submodule; do not broaden the package-root import.
 
@@ -280,9 +280,9 @@ The persistence policy is a project hard rule:
   INI key, runs widget discovery, and hands off to
   `Widgets/WidgetCatalog/Py4GW_widget_catalog.py`.
 - `Py4GW_Launcher.py` is the external launcher/injector UI.
-- Bridge flow: `Widgets/Coding/Tools/Bridge Client.py` -> `bridge_daemon.py`
-  -> `bridge_cli.py`.
-- `py4gw_mcp_server.py` is the MCP adapter; it bridges to the daemon over stdio
+- Bridge flow: `Widgets/Coding/Tools/Bridge Client.py` -> `py4gw_bridge/daemon.py`
+  -> `py4gw_bridge/cli.py`.
+- `py4gw_bridge/mcp_server.py` is the MCP adapter; it bridges to the daemon over stdio
   rather than directly to injected clients.
 - The MCP adapter intentionally exposes a narrow safe surface rather than
   arbitrary bridge calls: `list_clients`, `list_namespaces`, `list_commands`,
@@ -292,9 +292,9 @@ The persistence policy is a project hard rule:
 - `Sources/modular_bot/` is authoritative for ModularBot; widget copies are
   mostly wrappers.
 - Focused checks include:
-  - `python "bridge_daemon.py" --help`
-  - `python "bridge_cli.py" --help`
-  - `python "py4gw_mcp_server.py" --help`
+  - `python -m py4gw_bridge.daemon --help`
+  - `python -m py4gw_bridge.cli --help`
+  - `python -m py4gw_bridge.mcp_server --help`
   - `python "Sources/modular_bot/tools/validate_modular_docs.py"`
   - `python "Widgets/Data/test_merchant_rules_regression.py"`
   - applicable standalone root `test_*.py` scripts

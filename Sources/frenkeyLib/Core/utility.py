@@ -2,10 +2,10 @@ import difflib
 import os
 import re
 
-import PySystem
+from Py4GWCoreLib.py4gwcorelib_src.Console import Console
 from urllib import parse
 
-import Py4GW
+import PySystem
 
 ##TODO: Make this more robust to handle different parent folder names
 def GetPy4GWPath() -> str:
@@ -49,7 +49,3 @@ def get_image_name(url: str) -> str:
 
     # Strip leading/trailing spaces/underscores
     return sanitized.strip(" _")
-    
-# ImGuiIniReader removed: it only re-read window pos/size/collapsed from ImGui's own
-# imgui.ini to force geometry back onto windows. Window placement is now delegated
-# entirely to ImGui's native persistence, so this reader is obsolete.

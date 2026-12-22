@@ -151,7 +151,7 @@ redesign, and making it opportunistically would be a rewrite of the single large
 **Status:** open — **needs a migration**, plus a scope decision on the parts worth migrating.
 **Severance audit:** `docs/architecture/records/reforged-migration/frenkeylib-severance-audit.md` — 168 real pyright
 errors, the per-file breakdown, and a tiered migration scope. **Read that first; PF-3 is the summary.**
-**See also:** `docs/items/modifiers/frenkeylib-reference.md` and `comparison-and-painpoints.md`
+**See also:** `docs/items/modifiers/frenkeylib-reference.md` and `docs/archive/items/modifiers/comparison-and-painpoints.md`
 document the mod-model half.
 
 ### The headline
@@ -274,7 +274,7 @@ not something to slip in from an unrelated survey. Everything past Tier 1 is a p
 ## PF-4 · `agent_recolor` asks the user to type ids as CSV, and keys rules by uuid
 
 **Found:** 2026-07-26, while using `agent_recolor` as the cohesion reference for the loot filter editor.
-**Files:** `Py4GWCoreLib/py4gwcorelib_src/agent_recolor/config_ui.py`, `controller.py`
+**Files:** `Py4GWCoreLib/py4gwcorelib_src/system_settings/agent_recolor/config_ui.py`, `controller.py`
 **Status:** open — **rework**, not a bug fix.
 
 ### What is wrong

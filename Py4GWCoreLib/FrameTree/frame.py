@@ -426,14 +426,29 @@ class _FrameTree:
     def anchor_ids(self, anchor) -> list[int]:
         if isinstance(anchor, int):
             h = anchor
+            label = ""
         else:
-            h = NAME_TO_HASH.get(anchor)
+            label = str(anchor)
+            h = NAME_TO_HASH.get(label)
             if h is None:
-                raise FrameKeyError("no known frame named %r" % anchor)
+                raise FrameKeyError("no known frame named %r" % label)
 
         found = self._by_hash.get(h)
         if found:
             return found
+
+        # A name-table hash comes from offline RE and can lag the client.  When
+        # resolving a registry anchor, the client can hash the literal label
+        # itself; prefer that authoritative fallback before treating the frame
+        # as absent.  Dynamic callers that supply a raw hash still use the
+        # hash lookup below.
+        if label:
+            try:
+                fid = int(PyUIManager.UIManager.get_frame_id_by_label(label) or 0)
+            except Exception:
+                fid = 0
+            if fid:
+                return [fid]
 
         # The snapshot has not seen this hash - it may be a tick behind, or the
         # sweep may have missed it.  Ask the engine directly, the way the legacy
@@ -787,6 +802,16 @@ class Frame:
         return cls._under(FrameId.InventoryWindow,
                           cls._bag_offset(bag), 2 + int(slot))
 
+    @staticmethod
+    def _storage_offset(bag: Any) -> int:
+        """Map a storage bag to its Xunlai content-pane offset."""
+        from ..enums_src.Item_enums import Bags
+
+        value = getattr(bag, "value", bag)
+        if int(value) == int(Bags.MaterialStorage.value):
+            return 14
+        return int(value) - int(Bags.Storage1.value)
+
     @classmethod
     def storage_tab(cls, bag: Any, reversed_order: bool = False) -> "Frame":
         """Xunlai storage tab for `bag`.
@@ -794,7 +819,7 @@ class Frame:
         `reversed_order` selects the engine's descending tab codes, which the
         tab strip uses while the content panes count up.
         """
-        offset = cls._bag_offset(bag)
+        offset = cls._storage_offset(bag)
         code = (0xFFFFFFFF - offset) if reversed_order else offset
         return cls._under(FrameId.XunlaiWindow.StorageFrame, code)
 
@@ -802,7 +827,7 @@ class Frame:
     def storage_slot(cls, bag: Any, slot: int) -> "Frame":
         """Xunlai storage slot; `slot` is 0-based."""
         return cls._under(FrameId.XunlaiWindow.StorageFrame,
-                          cls._bag_offset(bag), 2 + int(slot))
+                          cls._storage_offset(bag), 2 + int(slot))
 
     @classmethod
     def material_slot(cls, slot: int, max_tabs: int = 5, raw_slot: bool = False) -> "Frame":
@@ -847,6 +872,62 @@ class Frame:
         enumerated in the registry - the mapping lives here instead.
         """
         return cls._under(FrameId.EffectsMonitor, int(skill_id) + 4)
+
+    @classmethod
+    def skill_tome(cls) -> "Frame":
+        """Root frame of the native Skill Tome window."""
+        return cls(FrameId.SkillTome)
+
+    @classmethod
+    def skill_tome_skill(cls, skill_id: int) -> Optional["Frame"]:
+        """Usable Skill Tome row for ``skill_id``.
+
+        Tome rows are keyed by skill id but sit below a runtime list/group code,
+        so their complete child-code path is not static. Keep that structural
+        lookup here rather than leaking FrameTree traversal into routines.
+        """
+        wanted = int(skill_id)
+        root = cls.skill_tome()
+        if not root.exists:
+            return None
+
+        try:
+            for frame in FrameTree.descendants(root):
+                try:
+                    if int(frame.code) == wanted and frame.is_usable:
+                        return frame
+                except Exception:
+                    continue
+        except Exception:
+            return None
+        return None
+
+    @classmethod
+    def skill_tome_selection_marker(cls, skill_id: int) -> Optional["Frame"]:
+        """Visible selection marker below the Skill Tome row for ``skill_id``."""
+        row = cls.skill_tome_skill(skill_id)
+        if row is None:
+            return None
+
+        try:
+            for frame in FrameTree.descendants(row):
+                try:
+                    if (
+                        int(frame.code) == 14
+                        and frame.is_visible
+                        and frame.is_usable
+                    ):
+                        return frame
+                except Exception:
+                    continue
+        except Exception:
+            return None
+        return None
+
+    @classmethod
+    def skill_tome_learn_button(cls) -> "Frame":
+        """Learn button in the native Skill Tome window."""
+        return cls._under(FrameId.SkillTome, 0)
 
     @classmethod
     def trainer_skill(cls, skill_id: int) -> "Frame":

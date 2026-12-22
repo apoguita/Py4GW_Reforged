@@ -63,6 +63,7 @@ from Py4GWCoreLib.enums_src.Item_enums import MAX_STACK_SIZE
 from Py4GWCoreLib.enums_src.Model_enums import ModelID
 from Py4GWCoreLib.enums_src.Region_enums import ServerLanguage
 from Py4GWCoreLib.py4gwcorelib_src.BehaviorTree import BehaviorTree
+from Py4GWCoreLib.routines_src.behaviourtrees_src.items import kit_matches_tier
 from Sources.frenkeyLib.ItemHandling.Items.item_snapshot import ItemSnapshot
 from Sources.frenkeyLib.ItemHandling.Items.types import INVENTORY_BAGS, STORAGE_BAGS
 from Sources.frenkeyLib.ItemHandling.Rules.types import MATERIAL_SLOTS, SalvageMode
@@ -709,6 +710,11 @@ class BTNodes:
               UserDescription: Use this when you want a BT step that manages salvage UI and progress automatically for one item.
               Notes: Stores runtime state in the blackboard, supports expert or lesser kits, and returns running while the salvage flow is in progress.
             """
+            lesser_kit_model_ids = (
+                ModelID.Salvage_Kit,
+                ModelID.Salvage_Kit_preSearing,
+            )
+
             def _reset_state(node: BehaviorTree.Node):
                 node.blackboard.pop(state_key, None)
 
@@ -717,7 +723,7 @@ class BTNodes:
                     return
                 PySystem.Console.Log("BTNodes.Items.SalvageItem", message, msg_type)
             
-            def _resolve_preferred_kit(valid_model_ids: tuple[ModelID, ...]) -> int:
+            def _resolve_preferred_kit(valid_model_ids: tuple[ModelID, ...], tier_checks: tuple[Callable[[int], bool], ...] = ()) -> int:
                 if preferred_kit_id is None or preferred_kit_id <= 0:
                     return 0
 
@@ -725,20 +731,20 @@ class BTNodes:
                 if preferred is None or not preferred.is_valid or not preferred.is_salvage_kit or preferred.uses <= 0:
                     return 0
 
-                try:
-                    preferred_model_id = ModelID(preferred.model_id)
-                except ValueError:
-                    return 0
+                return preferred.id if kit_matches_tier(preferred.id, preferred.model_id, valid_model_ids, tier_checks) else 0
 
-                return preferred.id if preferred_model_id in valid_model_ids else 0
+            expert_model_ids = (ModelID.Expert_Salvage_Kit, ModelID.Superior_Salvage_Kit)
+            expert_checks = (Item.Usage.IsExpertSalvageKit,)
+            upgrade_model_ids = (ModelID.Perfect_Salvage_Kit, ModelID.Expert_Salvage_Kit, ModelID.Superior_Salvage_Kit)
+            upgrade_checks = (Item.Usage.IsPerfectSalvageKit, Item.Usage.IsExpertSalvageKit)
 
             def _get_expert_salvage_kit() -> int:
-                preferred = _resolve_preferred_kit((ModelID.Expert_Salvage_Kit, ModelID.Superior_Salvage_Kit))
+                preferred = _resolve_preferred_kit(expert_model_ids, expert_checks)
                 if preferred > 0:
                     return preferred
 
                 inventory_snapshot = ItemSnapshot.get_inventory_snapshot(Bag.Backpack, Bag.Bag_2)
-                expert_kits = [i for bag in inventory_snapshot.values() for i in bag.values() if i is not None and i.is_valid and i.is_salvage_kit and i.model_id in (ModelID.Expert_Salvage_Kit, ModelID.Superior_Salvage_Kit)]
+                expert_kits = [i for bag in inventory_snapshot.values() for i in bag.values() if i is not None and i.is_valid and i.is_salvage_kit and kit_matches_tier(i.id, i.model_id, expert_model_ids, expert_checks)]
                 
                 if not expert_kits:
                     return 0
@@ -746,12 +752,20 @@ class BTNodes:
                 return min(expert_kits, key=lambda k: k.uses).id
             
             def _get_lesser_salvage_kit() -> int:
-                preferred = _resolve_preferred_kit((ModelID.Salvage_Kit,))
+                preferred = _resolve_preferred_kit(lesser_kit_model_ids)
                 if preferred > 0:
                     return preferred
 
                 inventory_snapshot = ItemSnapshot.get_inventory_snapshot(Bag.Backpack, Bag.Bag_2)
-                lesser_kits = [i for bag in inventory_snapshot.values() for i in bag.values() if i is not None and i.is_valid and i.is_salvage_kit and i.model_id == ModelID.Salvage_Kit]
+                lesser_kits = [
+                    item
+                    for bag in inventory_snapshot.values()
+                    for item in bag.values()
+                    if item is not None
+                    and item.is_valid
+                    and item.is_salvage_kit
+                    and item.model_id in lesser_kit_model_ids
+                ]
                 
                 if not lesser_kits:
                     return 0
@@ -759,18 +773,15 @@ class BTNodes:
                 return min(lesser_kits, key=lambda k: k.uses).id
 
             def _get_upgrade_salvage_kit() -> int:
-                preferred = _resolve_preferred_kit((ModelID.Perfect_Salvage_Kit, ModelID.Expert_Salvage_Kit, ModelID.Superior_Salvage_Kit))
+                preferred = _resolve_preferred_kit(upgrade_model_ids, upgrade_checks)
                 if preferred > 0:
                     return preferred
 
                 inventory_snapshot = ItemSnapshot.get_inventory_snapshot(Bag.Backpack, Bag.Bag_2)
                 upgrade_kits = [
                     i for bag in inventory_snapshot.values() for i in bag.values()
-                    if i is not None and i.is_valid and i.is_salvage_kit and i.model_id in (
-                        ModelID.Perfect_Salvage_Kit,
-                        ModelID.Expert_Salvage_Kit,
-                        ModelID.Superior_Salvage_Kit,
-                    )
+                    if i is not None and i.is_valid and i.is_salvage_kit
+                    and kit_matches_tier(i.id, i.model_id, upgrade_model_ids, upgrade_checks)
                 ]
 
                 if not upgrade_kits:
@@ -859,7 +870,11 @@ class BTNodes:
                         kit_id = _get_upgrade_salvage_kit()
 
                     kit = ItemSnapshot.from_item_id(kit_id)
-                    if kit_id <= 0 or (kit is None or kit.model_id == ModelID.Salvage_Kit and (item.rarity > Rarity.White and not item.is_identified)):
+                    if kit_id <= 0 or (
+                        kit is None
+                        or kit.model_id in lesser_kit_model_ids
+                        and (item.rarity > Rarity.White and not item.is_identified)
+                    ):
                         _debug(
                             f"Failed to resolve valid salvage kit for item={item.id} mode={mode.name}. "
                             f"kit_id={kit_id} kit_model={(kit.model_id if kit else 'None')} "

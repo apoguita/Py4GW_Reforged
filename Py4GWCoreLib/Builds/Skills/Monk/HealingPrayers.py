@@ -8,11 +8,11 @@ from Py4GWCoreLib.Agent import Agent
 from Py4GWCoreLib.Player import Player
 from Py4GWCoreLib.Skill import Skill
 from Py4GWCoreLib.GlobalCache.HexRemovalPriority import HexRemovalPriority, cast_hex_removal_and_track, get_hexed_ally_for_removal
-from HeroAI.targeting import GetAllAlliesArray
-from HeroAI.types import Skilltarget
+from Py4GWCoreLib.HeroAI.targeting import GetAllAlliesArray
+from Py4GWCoreLib.HeroAI.types import Skilltarget
 
 if TYPE_CHECKING:
-    from HeroAI.custom_skill_src.skill_types import CustomSkill
+    from Py4GWCoreLib.HeroAI.custom_skill_src.skill_types import CustomSkill
     from Py4GWCoreLib.BuildMgr import BuildMgr
 
 __all__ = ["HealingPrayers"]
@@ -245,6 +245,48 @@ class HealingPrayers:
         return False
 
     #region S
+
+    #region O
+    def Orison_of_Healing(self) -> BuildCoroutine:
+        orison_id: int = Skill.GetID("Orison_of_Healing")
+        if not self.build.IsSkillEquipped(orison_id):
+            return False
+
+        orison: CustomSkill = self.build.GetCustomSkill(orison_id)
+        health_threshold: float = max(0.0, min(1.0, float(orison.Conditions.LessLife or 0.80)))
+        target_agent_id: int = self.build.ResolveRankedPartyAllyTarget(
+            orison_id,
+            orison,
+            validator=lambda agent_id: Agent.IsAlive(agent_id) and Agent.GetHealth(agent_id) <= health_threshold,
+            rank_key=lambda agent_id: Agent.GetHealth(agent_id),
+        )
+        if not target_agent_id:
+            return False
+        return (yield from self.build.CastSkillIDAndRestoreTarget(orison_id, target_agent_id))
+    #endregion
+
+    #region P
+    def Patient_Spirit(self) -> BuildCoroutine:
+        patient_id: int = Skill.GetID("Patient_Spirit")
+        if not self.build.IsSkillEquipped(patient_id):
+            return False
+
+        patient: CustomSkill = self.build.GetCustomSkill(patient_id)
+        health_threshold: float = max(0.0, min(1.0, float(patient.Conditions.LessLife or 0.70)))
+        target_agent_id: int = self.build.ResolveRankedPartyAllyTarget(
+            patient_id,
+            patient,
+            validator=lambda agent_id: (
+                Agent.IsAlive(agent_id)
+                and Agent.GetHealth(agent_id) <= health_threshold
+                and not Routines.Checks.Effects.HasBuff(agent_id, patient_id)
+            ),
+            rank_key=lambda agent_id: Agent.GetHealth(agent_id),
+        )
+        if not target_agent_id:
+            return False
+        return (yield from self.build.CastSkillIDAndRestoreTarget(patient_id, target_agent_id))
+    #endregion
 
     #region V
     def Vigorous_Spirit(self) -> BuildCoroutine:

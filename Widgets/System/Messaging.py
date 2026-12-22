@@ -7,13 +7,13 @@ from datetime import timezone
 import Py4GW
 import ctypes
 
-from HeroAI.cache_data import CacheData
+from Py4GWCoreLib.HeroAI.cache_data import CacheData
 from Py4GWCoreLib import GLOBAL_CACHE, Player, Map, Agent, Effects, Inventory, Party
 from Py4GWCoreLib import ActionQueueManager
 from Py4GWCoreLib import CombatPrepSkillsType
 from Py4GWCoreLib import Console
 from Py4GWCoreLib import ConsoleLog
-from Py4GWCoreLib.py4gwcorelib_src.loot_filters import LootFilters
+from Py4GWCoreLib.py4gwcorelib_src.system_settings.loot_filters import LootFilters
 import PyImGui
 import PySystem
 from Py4GWCoreLib import Range, TitleID
@@ -37,7 +37,7 @@ cached_data = CacheData()
 
 
 MODULE_NAME = "Messaging"
-MODULE_ICON = "Textures/Module_Icons/Messaging.png"
+MODULE_ICON = "Assets/Textures/Module_Icons/Messaging.png"
 OPTIONAL = False
 
 SUMMON_SPIRITS_LUXON = "Summon_Spirits_luxon"
@@ -57,8 +57,18 @@ _pcon_last_exec_ms_by_signature: dict[tuple[str, tuple[int, int, int, int]], int
 PCON_EXEC_DEDUP_MS = 500
 _pending_widget_enables: list[str] = []
 
+# Resign can currently be broadcast more than once by multibox wrappers during
+# the same transition. Only the first request should issue /resign on a client.
+_RESIGN_DEDUP_MS = 2_500
+_last_resign_ms_by_email: dict[str, int] = {}
+
 _MESSAGE_TYPE_OPTIONS = tuple(
-    command for command in SharedCommandType if command is not SharedCommandType.NoCommand
+    command for command in SharedCommandType
+    if command not in (
+        SharedCommandType.NoCommand,
+        SharedCommandType.AccountSettingsSync,
+        SharedCommandType.AccountSettingsSyncResult,
+    )
 )
 _message_recipient_index = 0
 _message_type_index = next(
@@ -176,6 +186,28 @@ def get_inventory_count(sender_email: str, model_id_min: int, model_id_max: int)
 def reset_inventory_count(sender_email: str, model_id_min: int, model_id_max: int) -> None:
     _inventory_cache().pop(
         (sender_email, int(model_id_min), int(model_id_max)), None
+    )
+
+
+def _inventory_state_cache() -> dict:
+    cache = getattr(GLOBAL_CACHE, "_inventory_state_query_cache", None)
+    if cache is None:
+        cache = {}
+        GLOBAL_CACHE._inventory_state_query_cache = cache
+    return cache
+
+
+def get_inventory_state(sender_email: str, request_id: str):
+    """Return (occupied, capacity, id_kits, salvage_kits) for a completed query."""
+    return _inventory_state_cache().get(
+        (str(sender_email or "").strip(), str(request_id or "").strip())
+    )
+
+
+def reset_inventory_state(sender_email: str, request_id: str) -> None:
+    _inventory_state_cache().pop(
+        (str(sender_email or "").strip(), str(request_id or "").strip()),
+        None,
     )
 
 
@@ -687,6 +719,8 @@ def DrawWindow():
 
 # endregion
 # region HeroAI Snapshot
+_heroai_holds: dict[str, int] = {}
+
 def SnapshotHeroAIOptions(account_email: str):
     global hero_ai_snapshots
     if not account_email:
@@ -785,6 +819,9 @@ def HealStaleHeroAISnapshot(account_email: str) -> None:
     if not account_email:
         return
 
+    if int(_heroai_holds.get(str(account_email), 0)) > 0:
+        return
+
     account_snapshots = hero_ai_snapshots.get(account_email, [])
     if not account_snapshots:
         return
@@ -837,6 +874,46 @@ def EnableHeroAIOptions(account_email: str):
 
 
 # endregion
+
+def AcquireHeroAIHold(account_email: str) -> None:
+    """Suspend through the existing snapshot owner until its final hold releases."""
+    normalized = str(account_email or "")
+    if not normalized:
+        return
+    existing_holds = int(_heroai_holds.get(normalized, 0))
+    _heroai_holds[normalized] = existing_holds + 1
+    if existing_holds > 0:
+        return
+    snapshot_taken = False
+    try:
+        SnapshotHeroAIOptions(normalized)
+        snapshot_taken = True
+        DisableHeroAIOptions(normalized)
+    except Exception:
+        restoration_deferred = False
+        if snapshot_taken:
+            try:
+                RestoreHeroAISnapshot(normalized)
+            except Exception:
+                restoration_deferred = True
+        if not restoration_deferred:
+            _heroai_holds.pop(normalized, None)
+        raise
+
+
+def ReleaseHeroAIHold(account_email: str) -> None:
+    normalized = str(account_email or "")
+    if not normalized:
+        return
+    existing_holds = int(_heroai_holds.get(normalized, 0))
+    if existing_holds <= 0:
+        return
+    if existing_holds > 1:
+        _heroai_holds[normalized] = existing_holds - 1
+        return
+    RestoreHeroAISnapshot(normalized)
+    _heroai_holds.pop(normalized, None)
+
 
 # region InviteToParty
 
@@ -905,11 +982,31 @@ def Resign(index: int, message: SharedMessageStruct):
         GLOBAL_CACHE.ShMem.MarkMessageAsFinished(message.ReceiverEmail, index)
         return
 
-    # ConsoleLog(MODULE_NAME, f"Processing Resign message: {message}", Console.MessageType.Info)
     GLOBAL_CACHE.ShMem.MarkMessageAsRunning(message.ReceiverEmail, index)
-    for i in range(2):
-        Player.SendChatCommand("resign")
-        yield from Routines.Yield.wait(100)
+
+    receiver_email = str(message.ReceiverEmail or "").strip()
+    now_ms = int(time.monotonic() * 1000.0)
+    last_ms = int(_last_resign_ms_by_email.get(receiver_email, 0) or 0)
+
+    # Multibox Resign can currently reach a follower twice in rapid succession
+    # (remote broadcast, then an include_self broadcast). Suppress the duplicate
+    # instead of issuing several /resign commands during the same map transition.
+    if last_ms > 0 and (now_ms - last_ms) < _RESIGN_DEDUP_MS:
+        GLOBAL_CACHE.ShMem.MarkMessageAsFinished(message.ReceiverEmail, index)
+        ConsoleLog(
+            MODULE_NAME,
+            f"Duplicate Resign ignored for {receiver_email or 'local client'} ({now_ms - last_ms} ms after previous request).",
+            Console.MessageType.Info,
+            False,
+        )
+        return
+
+    _last_resign_ms_by_email[receiver_email] = now_ms
+
+    # One received SharedCommandType.Resign -> one /resign command.
+    Player.SendChatCommand("resign")
+    yield from Routines.Yield.wait(100)
+
     GLOBAL_CACHE.ShMem.MarkMessageAsFinished(message.ReceiverEmail, index)
     ConsoleLog(MODULE_NAME, "Resign message processed and finished.", Console.MessageType.Info, False)
 # endregion
@@ -1284,7 +1381,7 @@ def MerchantItems(index: int, message: SharedMessageStruct):
     if mode == "report_salvage_kits":
         # No file I/O in the router. Report the count to console; if a caller needs
         # this value it must be relayed back via a message payload and persisted by
-        # the calling platform (see docs/persistence/ini-manager/configparser-to-settings-migration-plan.md).
+        # the calling platform (see docs/archive/persistence/ini-manager/configparser-to-settings-migration-plan.md).
         try:
             salvage_kits_in_inv = int(GLOBAL_CACHE.Inventory.GetModelCount(ModelID.Salvage_Kit.value))
             ConsoleLog(MODULE_NAME, f"MerchantItems: salvage kits in inventory = {salvage_kits_in_inv}.", Console.MessageType.Info, False)
@@ -1817,6 +1914,7 @@ def UseSummoningStone(index: int, message: SharedMessageStruct):
         ModelID.Automaton_Summon.value,
         ModelID.Celestial_Summon.value,
         ModelID.Chitinous_Summon.value,
+        ModelID.Cracked_Ascalonian_War_Horn.value,
         ModelID.Demonic_Summon.value,
         ModelID.Fossilized_Summon.value,
         ModelID.Frosty_Summon.value,
@@ -2059,9 +2157,6 @@ def OpenChest(index: int, message: SharedMessageStruct):
 def PickUpLoot(index:int , message: SharedMessageStruct):
     def _get_loot_exit_reason() -> str:
         if not Routines.Checks.Map.MapValid():
-            RestoreHeroAISnapshot(message.ReceiverEmail)
-            GLOBAL_CACHE.ShMem.MarkMessageAsFinished(message.ReceiverEmail, index)
-            ActionQueueManager().ResetAllQueues()
             return "map_invalid"
 
         if GLOBAL_CACHE.Inventory.GetFreeSlotCount() < 1:
@@ -2070,9 +2165,6 @@ def PickUpLoot(index:int , message: SharedMessageStruct):
                 "No free slots in inventory, halting.",
                 Console.MessageType.Error,
             )
-            RestoreHeroAISnapshot(message.ReceiverEmail)
-            GLOBAL_CACHE.ShMem.MarkMessageAsFinished(message.ReceiverEmail, index)
-            ActionQueueManager().ResetAllQueues()
             return "inventory_full"
 
         return ""
@@ -2081,19 +2173,20 @@ def PickUpLoot(index:int , message: SharedMessageStruct):
         SHMEM_ZERO_EPOCH = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
         return int((time.time() - SHMEM_ZERO_EPOCH) * 1000)
 
-    GLOBAL_CACHE.ShMem.MarkMessageAsRunning(message.ReceiverEmail, index)
-
-    loot_array = LootFilters().GetLootArray(Range.Earshot.value)
-    if len(loot_array) == 0:
-        RestoreHeroAISnapshot(message.ReceiverEmail)  # <-- missing before
-        GLOBAL_CACHE.ShMem.MarkMessageAsFinished(message.ReceiverEmail, index)
-        return
-
-    ConsoleLog(MODULE_NAME, "Starting PickUpLoot routine", Console.MessageType.Info, False)
-
-    SnapshotHeroAIOptions(message.ReceiverEmail)
     claimed_item_id = 0
     try:
+        # Everything from the running-mark down lives inside the try so the finally below always
+        # restores HeroAI options and finishes the message -- even when a step raises, a wedged
+        # (never-finished) message can no longer be left behind to swallow future PickUpLoot sends.
+        GLOBAL_CACHE.ShMem.MarkMessageAsRunning(message.ReceiverEmail, index)
+        SnapshotHeroAIOptions(message.ReceiverEmail)
+
+        loot_array = LootFilters().GetLootArray(Range.Earshot.value)
+        if len(loot_array) == 0:
+            return
+
+        ConsoleLog(MODULE_NAME, "Starting PickUpLoot routine", Console.MessageType.Info, False)
+
         DisableHeroAIOptions(message.ReceiverEmail)
         yield from Routines.Yield.wait(100)
         while True:
@@ -2154,7 +2247,7 @@ def PickUpLoot(index:int , message: SharedMessageStruct):
                 if claimed_item_id:
                     clear_loot_lock(claimed_item_id)
                     claimed_item_id = 0
-                RestoreHeroAISnapshot(message.ReceiverEmail)
+                ActionQueueManager().ResetAllQueues()
                 return
             yield from Routines.Yield.Player.InteractAgent(item_id)
             yield from Routines.Yield.wait(100)
@@ -3027,6 +3120,31 @@ def RestockSummoningStones(index: int, message: SharedMessageStruct):
 # endregion
 
 
+#region RestockItem
+def RestockItem(index: int, message: SharedMessageStruct):
+    """Restock one inventory model to a per-account target quantity."""
+    GLOBAL_CACHE.ShMem.MarkMessageAsRunning(message.ReceiverEmail, index)
+    model_id = max(0, int(message.Params[0]))
+    desired_quantity = max(0, int(message.Params[1]))
+    allow_missing = bool(int(message.Params[2]))
+
+    if model_id > 0 and desired_quantity > 0:
+        yield from Routines.Yield.Items.RestockItems(
+            model_id,
+            desired_quantity,
+            allow_missing=allow_missing,
+        )
+
+    GLOBAL_CACHE.ShMem.MarkMessageAsFinished(message.ReceiverEmail, index)
+    ConsoleLog(
+        MODULE_NAME,
+        f"RestockItem processed: model={model_id}, target={desired_quantity}.",
+        Console.MessageType.Info,
+        False,
+    )
+# endregion
+
+
 #region WithdrawGold
 def WithdrawGold(index: int, message: SharedMessageStruct):
     GLOBAL_CACHE.ShMem.MarkMessageAsRunning(message.ReceiverEmail, index)
@@ -3039,21 +3157,42 @@ def WithdrawGold(index: int, message: SharedMessageStruct):
 
 # region InventoryQuery
 def InventoryQuery(index: int, message: SharedMessageStruct):
-    """Cross-account inventory count. extra0 modes:
-       report_inventory_count: count Params[0..1] range, reply to sender.
-       inventory_count_reply:  cache Params[2] under (sender, min, max).
+    """Cross-account inventory queries.
+
+    extra0 modes:
+      report_inventory_count:
+        Count Params[0..1] model range and reply to sender.
+      inventory_count_reply:
+        Cache Params[2] under (sender, min, max).
+
+      report_inventory_state:
+        Run the inventory-space check locally on the receiving client.
+        Request Params:
+          [0] regular Identification Kit model id
+          [1] Superior Identification Kit model id
+          [2] Expert Salvage Kit model id
+        Reply Params:
+          [0] occupied regular-inventory slots
+          [1] real regular-inventory capacity
+          [2] total ID kits
+          [3] total Expert Salvage Kits
+        ExtraData[1] carries a request id.
+
+      inventory_state_reply:
+        Cache the four reply values under (sender, request_id).
     """
     GLOBAL_CACHE.ShMem.MarkMessageAsRunning(message.ReceiverEmail, index)
-    extra0, _extra1, _extra2, _extra3 = _extra_data(message)
+    extra0, extra1, _extra2, _extra3 = _extra_data(message)
     mode = extra0.strip().lower()
 
     try:
         if mode == "report_inventory_count":
             try:
                 range_start = int(message.Params[0])
-                range_end   = int(message.Params[1])
+                range_end = int(message.Params[1])
             except (TypeError, ValueError):
                 range_start = range_end = 0
+
             if range_start > 0 and range_end >= range_start:
                 try:
                     count = sum(
@@ -3061,11 +3200,15 @@ def InventoryQuery(index: int, message: SharedMessageStruct):
                         for mid in range(range_start, range_end + 1)
                     )
                 except Exception as exc:
-                    ConsoleLog(MODULE_NAME, f"[InventoryQuery] GetModelCount failed for range {range_start}..{range_end}: {exc}", Console.MessageType.Error)
+                    ConsoleLog(
+                        MODULE_NAME,
+                        f"[InventoryQuery] GetModelCount failed for range {range_start}..{range_end}: {exc}",
+                        Console.MessageType.Error,
+                    )
                     count = -1
+
                 sender = str(message.SenderEmail or "").strip()
                 my_email_local = str(message.ReceiverEmail or "").strip()
-                # ExtraData[1] = own email -- escapes SendMessage dedup on same-count replies.
                 if sender:
                     GLOBAL_CACHE.ShMem.SendMessage(
                         my_email_local,
@@ -3078,16 +3221,81 @@ def InventoryQuery(index: int, message: SharedMessageStruct):
         elif mode == "inventory_count_reply":
             try:
                 range_start = int(message.Params[0])
-                range_end   = int(message.Params[1])
-                count       = int(message.Params[2])
+                range_end = int(message.Params[1])
+                count = int(message.Params[2])
             except (TypeError, ValueError):
                 range_start = range_end = 0
                 count = -1
+
             if range_start > 0 and range_end >= range_start:
                 key = (str(message.SenderEmail or ""), range_start, range_end)
                 _inventory_cache()[key] = count
+
+        elif mode == "report_inventory_state":
+            request_id = str(extra1 or "").strip()
+            try:
+                id_kit_model = int(message.Params[0])
+                superior_id_kit_model = int(message.Params[1])
+                salvage_kit_model = int(message.Params[2])
+
+                occupied, capacity = Inventory.GetInventorySpace()
+                occupied = int(occupied)
+                capacity = int(capacity)
+
+                id_kits = 0
+                for model_id in (id_kit_model, superior_id_kit_model):
+                    if model_id > 0:
+                        id_kits += int(GLOBAL_CACHE.Inventory.GetModelCount(model_id))
+
+                salvage_kits = (
+                    int(GLOBAL_CACHE.Inventory.GetModelCount(salvage_kit_model))
+                    if salvage_kit_model > 0
+                    else 0
+                )
+            except Exception as exc:
+                ConsoleLog(
+                    MODULE_NAME,
+                    f"[InventoryQuery] Local inventory-state query failed: {exc}",
+                    Console.MessageType.Error,
+                )
+                occupied = capacity = id_kits = salvage_kits = -1
+
+            sender = str(message.SenderEmail or "").strip()
+            my_email_local = str(message.ReceiverEmail or "").strip()
+            if sender:
+                GLOBAL_CACHE.ShMem.SendMessage(
+                    my_email_local,
+                    sender,
+                    SharedCommandType.InventoryQuery,
+                    (
+                        float(occupied),
+                        float(capacity),
+                        float(id_kits),
+                        float(salvage_kits),
+                    ),
+                    ("inventory_state_reply", request_id, my_email_local, ""),
+                )
+
+        elif mode == "inventory_state_reply":
+            request_id = str(extra1 or "").strip()
+            try:
+                occupied = int(message.Params[0])
+                capacity = int(message.Params[1])
+                id_kits = int(message.Params[2])
+                salvage_kits = int(message.Params[3])
+            except (TypeError, ValueError):
+                occupied = capacity = id_kits = salvage_kits = -1
+
+            sender_email = str(message.SenderEmail or "").strip()
+            _inventory_state_cache()[(sender_email, request_id)] = (
+                occupied,
+                capacity,
+                id_kits,
+                salvage_kits,
+            )
     finally:
         GLOBAL_CACHE.ShMem.MarkMessageAsFinished(message.ReceiverEmail, index)
+
     yield
 
 # endregion
@@ -3121,6 +3329,270 @@ def EquipItem(index: int, message: SharedMessageStruct):
     GLOBAL_CACHE.ShMem.MarkMessageAsFinished(message.ReceiverEmail, index)
 # endregion
 
+
+# region CollectorExchange
+def CollectorExchange(index: int, message: SharedMessageStruct):
+    """
+    Perform a collector exchange locally on the receiving Guild Wars client.
+
+    Params:
+      0 = output model id
+      1 = input/trade model id
+      2 = input quantity required per exchange
+      3 = desired output count
+
+    The collector window must already be open on this client.
+    """
+    GLOBAL_CACHE.ShMem.MarkMessageAsRunning(message.ReceiverEmail, index)
+
+    try:
+        output_model_id = int(message.Params[0])
+        input_model_id = int(message.Params[1])
+        exchange_rate = max(1, int(message.Params[2]))
+        target_output_count = max(1, int(message.Params[3]))
+
+        label = _extra_data(message)[0].strip() or str(input_model_id)
+
+        def _model_count(model_id: int) -> int:
+            try:
+                return int(GLOBAL_CACHE.Inventory.GetModelCount(int(model_id)) or 0)
+            except Exception:
+                return 0
+
+        def _find_offered_item_id() -> int:
+            try:
+                offered = GLOBAL_CACHE.Trading.Collector.GetOfferedItems() or []
+            except Exception:
+                offered = []
+
+            for item_id in offered:
+                try:
+                    if int(GLOBAL_CACHE.Item.GetModelID(item_id) or 0) == output_model_id:
+                        return int(item_id)
+                except Exception:
+                    continue
+            return 0
+
+        def _build_trade_items(required: int) -> tuple[list[int], list[int]]:
+            remaining = max(0, int(required))
+            item_ids: list[int] = []
+            quantities: list[int] = []
+
+            for item_id in GLOBAL_CACHE.Inventory.GetAllInventoryItemIds():
+                item_id = int(item_id or 0)
+                if item_id <= 0:
+                    continue
+
+                try:
+                    if int(GLOBAL_CACHE.Item.GetModelID(item_id) or 0) != input_model_id:
+                        continue
+                    quantity = int(
+                        GLOBAL_CACHE.Item.Properties.GetQuantity(item_id)
+                        or 1
+                    )
+                except Exception:
+                    continue
+
+                if quantity <= 0:
+                    continue
+
+                take = min(quantity, remaining)
+                if take > 0:
+                    item_ids.append(item_id)
+                    quantities.append(take)
+                    remaining -= take
+
+                if remaining <= 0:
+                    break
+
+            if remaining > 0:
+                return [], []
+
+            return item_ids, quantities
+
+        current_output = _model_count(output_model_id)
+        if current_output >= target_output_count:
+            ConsoleLog(
+                MODULE_NAME,
+                (
+                    f"CollectorExchange [{label}]: already has "
+                    f"{current_output}/{target_output_count} converted item(s)."
+                ),
+                Console.MessageType.Info,
+                False,
+            )
+            return
+
+        # Give the collector panel a moment to populate its offered items.
+        offered_item_id = 0
+        waited_ms = 0
+        while offered_item_id <= 0 and waited_ms < 5_000:
+            offered_item_id = _find_offered_item_id()
+            if offered_item_id > 0:
+                break
+            yield from Routines.Yield.wait(100)
+            waited_ms += 100
+
+        if offered_item_id <= 0:
+            ConsoleLog(
+                MODULE_NAME,
+                f"CollectorExchange [{label}]: collector offer was not found.",
+                Console.MessageType.Warning,
+                False,
+            )
+            return
+
+        exchanges_done = 0
+
+        while _model_count(output_model_id) < target_output_count:
+            trade_ids, trade_quantities = _build_trade_items(exchange_rate)
+            if not trade_ids:
+                break
+
+            GLOBAL_CACHE.Trading.Collector.ExchangeItem(
+                offered_item_id,
+                0,
+                trade_ids,
+                trade_quantities,
+            )
+
+            elapsed_ms = 0
+            while (
+                not GLOBAL_CACHE.Trading.IsTransactionComplete()
+                and elapsed_ms < 5_000
+            ):
+                yield from Routines.Yield.wait(100)
+                elapsed_ms += 100
+
+            if elapsed_ms >= 5_000:
+                ConsoleLog(
+                    MODULE_NAME,
+                    f"CollectorExchange [{label}]: transaction timed out.",
+                    Console.MessageType.Warning,
+                    False,
+                )
+                break
+
+            exchanges_done += 1
+            yield from Routines.Yield.wait(250)
+
+        final_output = _model_count(output_model_id)
+        remaining_input = _model_count(input_model_id)
+
+        ConsoleLog(
+            MODULE_NAME,
+            (
+                f"CollectorExchange [{label}]: exchanged {exchanges_done} time(s); "
+                f"output={final_output}/{target_output_count}, "
+                f"remaining input={remaining_input}."
+            ),
+            (
+                Console.MessageType.Success
+                if final_output >= target_output_count
+                else Console.MessageType.Warning
+            ),
+            False,
+        )
+
+    except Exception as exc:
+        ConsoleLog(
+            MODULE_NAME,
+            f"CollectorExchange failed: {exc}",
+            Console.MessageType.Error,
+            False,
+        )
+    finally:
+        GLOBAL_CACHE.ShMem.MarkMessageAsFinished(message.ReceiverEmail, index)
+# endregion
+
+
+# region AddModelToLootWhitelist
+def AddModelToLootWhitelist(index: int, message: SharedMessageStruct):
+    """
+    Add one model ID to the receiving client's LIVE loot whitelist.
+
+    Params:
+      0 = item model id
+
+    This intentionally uses LootFilters().add_model(), which changes the live
+    filter state only. It does not overwrite the user's persisted loot-filter
+    configuration and model additions survive map changes during the run.
+    """
+    GLOBAL_CACHE.ShMem.MarkMessageAsRunning(message.ReceiverEmail, index)
+
+    try:
+        model_id = int(message.Params[0])
+        label = _extra_data(message)[0].strip()
+
+        if model_id <= 0:
+            ConsoleLog(
+                MODULE_NAME,
+                "AddModelToLootWhitelist: invalid model_id.",
+                Console.MessageType.Warning,
+                False,
+            )
+            return
+
+        LootFilters().add_model(model_id)
+
+        ConsoleLog(
+            MODULE_NAME,
+            (
+                f"Added model {model_id}"
+                + (f" ({label})" if label else "")
+                + " to the live loot whitelist."
+            ),
+            Console.MessageType.Info,
+            False,
+        )
+
+        # Keep this routine as a coroutine so it is compatible with the
+        # Messaging dispatcher used by all other shared commands.
+        yield from Routines.Yield.wait(50)
+
+    except Exception as exc:
+        ConsoleLog(
+            MODULE_NAME,
+            f"AddModelToLootWhitelist failed: {exc}",
+            Console.MessageType.Error,
+            False,
+        )
+    finally:
+        GLOBAL_CACHE.ShMem.MarkMessageAsFinished(message.ReceiverEmail, index)
+# endregion
+
+
+# region Account settings synchronization
+def AccountSettingsSync(index: int, message: SharedMessageStruct) -> None:
+    """Prepare, apply, or cancel one registered private System Settings copy."""
+
+    try:
+        from Py4GWCoreLib.py4gwcorelib_src.system_settings.account_copy import get_copy_service
+
+        get_copy_service().handle_sync_message(message)
+    except Exception as exc:
+        ConsoleLog(MODULE_NAME, "Account settings sync failed: %s" % exc, Console.MessageType.Error, False)
+    finally:
+        GLOBAL_CACHE.ShMem.MarkMessageAsFinished(message.ReceiverEmail, index)
+
+
+def AccountSettingsSyncResult(index: int, message: SharedMessageStruct) -> None:
+    """Advance the source transaction after a target acknowledgement."""
+
+    try:
+        from Py4GWCoreLib.py4gwcorelib_src.system_settings.account_copy import get_copy_service
+
+        get_copy_service().handle_result_message(message)
+    except Exception as exc:
+        ConsoleLog(MODULE_NAME, "Account settings sync result failed: %s" % exc,
+                   Console.MessageType.Error, False)
+    finally:
+        GLOBAL_CACHE.ShMem.MarkMessageAsFinished(message.ReceiverEmail, index)
+
+
+# endregion
+
+
 # region ProcessMessages
 def ProcessMessages():
     account_email = Player.GetAccountEmail()
@@ -3147,7 +3619,7 @@ def ProcessMessages():
         case SharedCommandType.SendDialog:
             GLOBAL_CACHE.Coroutines.append(SendDialog(index, message))
         case SharedCommandType.GetBlessing:
-            pass
+            GLOBAL_CACHE.Coroutines.append(GetBlessing(index, message))
         case SharedCommandType.OpenChest:
             GLOBAL_CACHE.Coroutines.append(OpenChest(index, message))
             pass
@@ -3240,16 +3712,36 @@ def ProcessMessages():
             GLOBAL_CACHE.Coroutines.append(RestockAllPcons(index, message))
         case SharedCommandType.RestockConset:
             GLOBAL_CACHE.Coroutines.append(RestockConset(index, message))
+        case SharedCommandType.SetResurrectionScroll:
+            # The generic fallback previously consumed this command without
+            # applying it, causing the native HeroAI button to toggle only local.
+            try:
+                from Py4GWCoreLib.HeroAI import resurrection_scroll
+                resurrection_scroll.apply_state_command(message)
+            except Exception as exc:
+                ConsoleLog(MODULE_NAME, f"SetResurrectionScroll failed: {exc}", Console.MessageType.Error, False)
+            finally:
+                GLOBAL_CACHE.ShMem.MarkMessageAsFinished(account_email, index)
         case SharedCommandType.RestockResurrectionScroll:
             GLOBAL_CACHE.Coroutines.append(RestockResurrectionScroll(index, message))
         case SharedCommandType.RestockSummoningStones:
             GLOBAL_CACHE.Coroutines.append(RestockSummoningStones(index, message))
+        case SharedCommandType.RestockItem:
+            GLOBAL_CACHE.Coroutines.append(RestockItem(index, message))
         case SharedCommandType.WithdrawGold:
             GLOBAL_CACHE.Coroutines.append(WithdrawGold(index, message))
         case SharedCommandType.InventoryQuery:
             GLOBAL_CACHE.Coroutines.append(InventoryQuery(index, message))
         case SharedCommandType.EquipItem:
             GLOBAL_CACHE.Coroutines.append(EquipItem(index, message))
+        case SharedCommandType.CollectorExchange:
+            GLOBAL_CACHE.Coroutines.append(CollectorExchange(index, message))
+        case SharedCommandType.AddModelToLootWhitelist:
+            GLOBAL_CACHE.Coroutines.append(AddModelToLootWhitelist(index, message))
+        case SharedCommandType.AccountSettingsSync:
+            AccountSettingsSync(index, message)
+        case SharedCommandType.AccountSettingsSyncResult:
+            AccountSettingsSyncResult(index, message)
         case SharedCommandType.LootEx:
             # privately Handled Command, by frenkey
             pass
@@ -3268,6 +3760,12 @@ def main():
     HealStaleHeroAISnapshot(Player.GetAccountEmail())
     _process_pending_widget_enables()
     ProcessMessages()
+    try:
+        from Py4GWCoreLib.py4gwcorelib_src.system_settings.account_copy import get_copy_service
+
+        get_copy_service().tick()
+    except Exception:
+        pass
 
 
 if __name__ == "__main__":

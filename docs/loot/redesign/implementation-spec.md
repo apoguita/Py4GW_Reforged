@@ -1,5 +1,13 @@
 # Implementation specification — the *how*
 
+> **Terminology superseded (2026-08-13).** The settled vocabulary is recorded in
+> `filter-structure.md` (this folder): **evaluation → filter → filter set**,
+> with no profile layer. This document predates that contract: where it says
+> "profile" it means what the contract calls a **filter set**, and its "each
+> filter *is* a recolour or a beacon" outcome placement is being moved off the
+> filter into the feature's own store. The hows below remain valid
+> implementation history; the names do not.
+
 `class.md` says **what** the system does. It is sound and owner-approved. It is not enough to build
 from, and that is why two implementations failed: every gap in the *how* became a decision taken at the
 keyboard, by me, silently.
@@ -232,7 +240,7 @@ holds: heavy configuration is settings-only, and the quick access carries no con
 plan's earlier wording is superseded by this entry.
 
 **P3 — a missing texture renders the "no texture" texture.** No rendering is ever hidden or disabled
-for lack of textures. The asset already exists — `Textures/Item Models/0-File_Not_found.png`, which
+for lack of textures. The asset already exists — `Assets/Textures/Item Models/0-File_Not_found.png`, which
 `get_texture_for_model` (`enums_src/Texture_enums.py:12-22`) already returns as its fallback for any
 model id it cannot resolve. So the textured grid is offered on every surface, and shows the placeholder
 where there is nothing to show.

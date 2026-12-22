@@ -77,6 +77,20 @@ class SharedCommandType(IntEnum):
     ConsoleMessage = auto()
     SetHeadlessLooting = auto()
     SetResurrectionScroll = auto()
+
+    # Nicholas / generic collector exchange.
+    # IMPORTANT: appended at the end so existing SharedCommandType values do not shift.
+    CollectorExchange = auto()
+
+    # Generic live loot-filter extension for multibox bots.
+    # IMPORTANT: appended at the end so existing SharedCommandType values do not shift.
+    AddModelToLootWhitelist = auto()
+    # Local system-control messages. These are allowlisted to cross gameplay isolation groups.
+    # IMPORTANT: append only; persisted/shared enum values must never shift.
+    AccountSettingsSync = auto()
+    AccountSettingsSyncResult = auto()
+    # Generic per-item restock. Append-only: existing shared command values must never shift.
+    RestockItem = auto()
     #endregion
 
 class ReloadType(IntEnum):

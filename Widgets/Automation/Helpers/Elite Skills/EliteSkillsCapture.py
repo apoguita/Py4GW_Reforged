@@ -17,7 +17,7 @@ from Py4GWCoreLib.FrameTree import Frame, FrameId
 
 BOT_NAME = "Elite Skills Capture"
 MODULE_NAME = BOT_NAME
-MODULE_ICON = "Textures\\Module_Icons\\elite_skills_capture.png"
+MODULE_ICON = "Assets\\Textures\\Module_Icons\\elite_skills_capture.png"
 MODULE_CATEGORY = "Helpers"
 MODULE_TAGS = ["automation", "skills", "elite", "capture", "botting"]
 MODULE_DESCRIPTION = "An advanced automation bot for capturing elite skills from bosses throughout Guild Wars.\n\nFeatures:\n• Automated pathing to elite skill bosses across all campaigns\n• Intelligent boss detection and engagement system\n• Automatic Signet of Capture usage for skill learning\n• Support for all 10 professions with 151+ elite skills\n• Color-coded skill availability (Blue/Available, Green/Captured, Red/Map Locked)\n• Smart map access checking and unlock requirements\n• Progress tracking and capture status monitoring\n• Built-in safety features and stuck detection\n\nCredits:\n• Originally developed by Kendor with help from Wick Divinus and Simfoniya\n• Adapted for Py4GW widget system by Kendor"
@@ -150,7 +150,7 @@ def find_py4gw_root(start_path: str) -> Optional[str]:
 
 def find_textures_directory(script_path: str) -> Optional[str]:
     """
-    Find the directory containing Textures/Skill_Icons.
+    Find the directory containing Assets/Textures/Skill_Icons.
     Tries multiple strategies to locate the Py4GW root directory.
     """
     # Strategy 1: Walk up from script location
@@ -174,7 +174,7 @@ def find_textures_directory(script_path: str) -> Optional[str]:
                     continue
                 sibling_path = os.path.join(parent_dir, sibling)
                 if os.path.isdir(sibling_path):
-                    textures_path = os.path.join(sibling_path, "Textures", "Skill_Icons")
+                    textures_path = os.path.join(sibling_path, "Assets", "Textures", "Skill_Icons")
                     if os.path.isdir(textures_path):
                         return sibling_path
         except (OSError, PermissionError):
@@ -344,7 +344,7 @@ SECONDARY_BUILDS = {
         Profession.ELEMENTALIST: "OQaksElrpiqUNGAQ62CGAAQo72AA",   # P/E
         Profession.ASSASSIN:     "OQek8FlrpiqUNGAQ62CGAAQo72AA",   # P/A
         Profession.RITUALIST:    "OQikAGlrpiqUNGAQ62CGAAQo72AA",   # P/Rt
-        Profession.PARAGON:      "OQCjUimKKT1YAh7YWYDA9Yubn1A",   # P
+        Profession.PARAGON:      "OQGkUdlqpimUN2VR62CGXBQo72AA",   # P
         Profession.DERVISH:      "OQqkUumKqmGUNGAQ62CGAAQo72AA",   # P/D
     },
     Profession.DERVISH: { 
@@ -382,7 +382,7 @@ class EliteSkill:
     capture_function: str
     start_map: int = 0
     description: str = ""
-    icon_filename: Optional[str] = None  # Icon filename in Textures/Skill_Icons/
+    icon_filename: Optional[str] = None  # Icon filename in Assets/Textures/Skill_Icons/
 
 #region Define all elite skills
 ELITE_SKILLS = [
@@ -571,17 +571,6 @@ ELITE_SKILLS = [
         type=EliteSkillType.ELITE_SKILL,
         step_name="[H]Shadow Form",
         capture_function="Shadow_Form",
-        start_map=284,
-        icon_filename="[826] - Shadow Form.jpg",
-    ),
-    EliteSkill(
-        id="skill_826_1",
-        display_name="Shadow Form - WoC",
-        skill_id=826,
-        profession=Profession.ASSASSIN,
-        type=EliteSkillType.ELITE_SKILL,
-        step_name="[H]Shadow Form - WoC",
-        capture_function="Shadow_Form_WoC",
         start_map=284,
         icon_filename="[826] - Shadow Form.jpg",
     ),
@@ -4208,35 +4197,6 @@ def Shadow_Form():
     bot.States.AddCustomState(lambda: ReturnToStartingMap(), "Return to Outpost")
     bot.States.AddCustomState(lambda: RestoreSavedBuild(), "Restore Build")
     yield
-
-def Shadow_Form_WoC():
-    bot.States.AddHeader("Shadow Form - WoC")
-    target_prof = Profession.ASSASSIN
-    start_map = 284
-    bot.States.AddCustomState(lambda: RecordStartingMap(start_map), "Record Start")
-    bot.States.AddCustomState(lambda: SaveCurrentBuild(), "Save Build")
-    bot.States.AddCustomState(lambda: BuySignetOfCapture(), "Buy Signet of Capture")
-    bot.States.AddCustomState(lambda: LoadSecondaryBuild(target_prof), "Load Sin Build")
-    bot.Party.LeaveParty()
-    bot.Travel_To_Random_District(target_map_id=start_map)
-    bot.States.AddCustomState(AdvancedHeroTeam, "Advanced Hero Team")
-    bot.Move.XY(11664.37, -18732.13)
-    bot.Move.XYAndExitMap(11637, -20480, 256)
-    #bot.Items.UseAllConsumables() #uncomment for harder areas
-    ConfigureAggressiveEnv(bot)
-    bot.Move.XY(12054, 10092)
-    bot.Move.XY(12438.57, -2243.74)
-    bot.Move.XY(12385.90, -5115.57)
-    bot.Move.XY(9502.17, -7110.23)
-    bot.Move.XY(6698.81, -7094.89)
-    bot.Wait.UntilOutOfCombat()
-    ConfigurePacifistEnv(bot)
-    bot.SkillBar.UseSkill(3)
-    bot.Wait.ForTime(5000)
-    bot.States.AddCustomState(lambda: ClickSkillFrame(826), "Click Skill Frame")
-    bot.States.AddCustomState(lambda: ReturnToStartingMap(), "Return to Outpost")
-    bot.States.AddCustomState(lambda: RestoreSavedBuild(), "Restore Build")
-    yield  
 
 def BroadHeadArrow():
     bot.States.AddHeader("Broadhead Arrow")
@@ -11244,7 +11204,7 @@ class EliteSkillsGUI:
     def get_texture_path(self, skill: EliteSkill):
         """Get the full texture path for a skill's icon"""
         if skill.icon_filename:
-            texture_path = os.path.join(self.base_path, "Textures", "Skill_Icons", skill.icon_filename)
+            texture_path = os.path.join(self.base_path, "Assets", "Textures", "Skill_Icons", skill.icon_filename)
             texture_path = os.path.normpath(texture_path)
             
             if os.path.exists(texture_path):
@@ -12300,7 +12260,6 @@ bot.States.AddCustomState(Mist_Form, "[H]Mist Form")
 bot.States.AddCustomState(Signet_of_Judgement, "[H]Signet of Judgement")
 bot.States.AddCustomState(Illusionary_Weaponry, "[H]Illusionary Weaponry")
 bot.States.AddCustomState(Shadow_Form, "[H]Shadow Form")
-bot.States.AddCustomState(Shadow_Form_WoC, "[H]Shadow Form - WoC")
 bot.States.AddCustomState(BroadHeadArrow, "[H]Broad Head Arrow")
 bot.States.AddCustomState(SoulTwisting, "[H]Soul Twisting")
 bot.States.AddCustomState(PrimalRage, "[H]Primal Rage")

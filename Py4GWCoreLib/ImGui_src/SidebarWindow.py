@@ -21,7 +21,8 @@ Design goals
 * **Stateful but queryable:** selection and group expand/collapse live in the
   window and are readable/settable (``selected``, ``select``, ``selected_tab``,
   ``is_group_open``, ``set_group_open``, ``expand_all``, ``collapse_all``) so a
-  caller can persist them if it wants — without the class depending on any store.
+  caller can persist them if it wants — without the class depending on any store. The optional
+  ``on_group_open`` callback reports user-driven group state changes.
 * **Safe:** a context that raises renders its error inline and never tears down
   the window. Duplicate section/tab names across groups never collide (ids are
   namespaced).
@@ -87,18 +88,19 @@ class SidebarWindow:
     class Section:
         """A sidebar item. Renders either a single ``draw`` context or its ``tabs``."""
 
-        __slots__ = ("name", "draw", "tabs", "help", "help_file", "icon")
+        __slots__ = ("name", "draw", "tabs", "help", "help_file", "icon", "header")
 
         def __init__(self, name: str, draw: Optional[DrawFn] = None,
                      tabs: "Optional[list[SidebarWindow.Tab]]" = None,
                      help: Optional[str] = None, help_file: Optional[str] = None,
-                     icon: str = ""):
+                     icon: str = "", header: Optional[DrawFn] = None):
             self.name = name
             self.draw = draw
             self.tabs = list(tabs) if tabs else []
             self.help = help
             self.help_file = help_file
             self.icon = icon
+            self.header = header
 
     class Group:
         """A collapsible sidebar header holding an ordered list of sections."""
@@ -127,6 +129,7 @@ class SidebarWindow:
                  collapsible_groups: bool = True, default_open: bool = True,
                  indent_width: float = 12.0, show_search: bool = False,
                  on_select: "Optional[Callable[[str], None]]" = None,
+                 on_group_open: "Optional[Callable[[str, bool], None]]" = None,
                  on_close: "Optional[Callable[[], None]]" = None):
         self.title = title
         self.sidebar_width = float(sidebar_width)
@@ -140,6 +143,7 @@ class SidebarWindow:
         self.indent_width = float(indent_width)
         self.show_search = bool(show_search)
         self.on_select = on_select
+        self.on_group_open = on_group_open
         self.on_close = on_close
 
         self._groups: "list[SidebarWindow.Group]" = []
@@ -177,7 +181,8 @@ class SidebarWindow:
                     context: Optional[DrawFn] = None, *,
                     tabs: "Optional[list[SidebarWindow.Tab]]" = None,
                     help: Optional[str] = None, help_file: Optional[str] = None,
-                    icon: str = "", default: bool = False) -> "SidebarWindow.Section":
+                    icon: str = "", default: bool = False,
+                    header: Optional[DrawFn] = None) -> "SidebarWindow.Section":
         """Add a sidebar section bound to its ``context`` function.
 
         Clicking the section auto-shows ``context``. Omit ``context`` (and later call
@@ -186,7 +191,8 @@ class SidebarWindow:
         """
         grp = group if isinstance(group, SidebarWindow.Group) else self.add_group(group)
         section = SidebarWindow.Section(name, draw=context, tabs=tabs,
-                                        help=help, help_file=help_file, icon=icon)
+                                        help=help, help_file=help_file, icon=icon,
+                                        header=header)
         grp.sections.append(section)
         self._sections_by_name[name] = section
         if default or self._selected is None:
@@ -266,6 +272,13 @@ class SidebarWindow:
                 self.on_select(name)
             except Exception:
                 pass
+
+    def _fire_group_open(self, name: str, is_open: bool) -> None:
+        if self.on_group_open is not None:
+            try:
+                self.on_group_open(name, is_open)
+            except Exception:
+                pass
     # endregion
 
     # ======================================================================
@@ -330,7 +343,10 @@ class SidebarWindow:
             is_open = PyImGui.collapsing_header(f"{header}##g_{self._safe_id}_{group.name}",
                                                 PyImGui.TreeNodeFlags.NoFlag)
             if not searching:
+                was_open = self._group_open.get(group.name, group.default_open)
                 self._group_open[group.name] = is_open
+                if is_open != was_open:
+                    self._fire_group_open(group.name, is_open)
         else:
             PyImGui.text_colored(header, self.MUTED_COLOR)
             PyImGui.separator()
@@ -359,6 +375,8 @@ class SidebarWindow:
         if section is None:
             PyImGui.text_colored(f"Not available: unknown section '{self._selected}'", self.MUTED_COLOR)
             return
+        if section.header is not None:
+            self._safe_call(section.header, "%s/header" % section.name)
         self._draw_help(section, key=section.name)
         if section.tabs:
             self._draw_tabs(section)

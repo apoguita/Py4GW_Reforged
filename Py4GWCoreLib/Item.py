@@ -100,6 +100,11 @@ class Item:
                 return [(name, mods_core.Slot(slot)) for name, slot in mods_core.upgrades_on(item_id)]
 
             @staticmethod
+            def GetKnownUpgrades() -> list:
+                """Every Reforged-known upgrade as a stable name and physical Slot."""
+                return [(name, mods_core.Slot(slot)) for name, slot in mods_core.known_upgrades()]
+
+            @staticmethod
             def GetSlot(item_id, upgrade_name):
                 """The slot of an applied upgrade (by name), or None."""
                 slot = mods_core.slot_of_upgrade(str(upgrade_name))
@@ -127,7 +132,9 @@ class Item:
             def HasMod(item_id, mod, *values) -> bool:
                 """True if the item has `mod`, optionally filtered by values.
                 An enum arg = a subtype filter; a number = a value threshold ('N or better',
-                direction from the mod's metadata); a callable = predicate(value)."""
+                direction from the mod's metadata)."""
+                if any(callable(value) for value in values):
+                    raise TypeError("Item.Mods.HasMod accepts declarative subtype and numeric threshold values only")
                 modid = int(mod)
                 subtype_filter = None
                 value_filters: list = []
@@ -154,10 +161,7 @@ class Item:
                     if i >= len(vals):
                         return False
                     got = vals[i]
-                    if callable(f):
-                        if not f(got):
-                            return False
-                    elif better_low:
+                    if better_low:
                         if got > f:
                             return False
                     elif got < f:
@@ -471,6 +475,18 @@ class Item:
                     return 0
                 vals = mods_core.value_of(dm)
                 return vals[0] if vals else 0
+
+            @staticmethod
+            def GetShieldArmor(item_id) -> tuple[int, int]:
+                """Return shield armor at and below its requirement, or (0, 0)."""
+                item_type = ItemType(Item.GetItemType(item_id)[0])
+                if item_type != ItemType.Shield:
+                    return 0, 0
+
+                dm = mods_core.find(item_id, ModId.Armor1)
+                if dm is None:
+                    return 0, 0
+                return dm.arg1, dm.arg2
             
             @staticmethod
             def GetEnergy(item_id) -> int:                
@@ -675,23 +691,25 @@ class Item:
 
 SUMMONING_SICKNESS_EFFECT_ID = 2886
 
+# Legacy public symbols retained for backward compatibility.
+# Structural summon detection does not rely on these constants.
 KNOWN_SUMMONING_STONE_CREATURE_MODEL_IDS = frozenset({
-    513,         # Fire Imp
-    1726,        # Fire Imp variant
-    8028,        # Legionnaire
-    9055, 9076,  # Tengu Support Flare - Warrior
-    9056, 9077,  # Tengu Support Flare - Ranger
-    9058, 9079,  # Tengu Support Flare - Monk
-    9060, 9081,  # Tengu Support Flare - Mesmer
-    9062, 9083,  # Tengu Support Flare - Ritualist
-    9065, 9086,  # Tengu Support Flare - Assassin
-    9067, 9088,  # Tengu Support Flare - Elementalist
-    9069, 9090,  # Tengu Support Flare - Necromancer
-    9264,        # Imperial Guard Reinforcement Order / Canthan Guard
+    513,
+    1726,
+    8028,
+    9055, 9076,
+    9056, 9077,
+    9058, 9079,
+    9060, 9081,
+    9062, 9083,
+    9065, 9086,
+    9067, 9088,
+    9069, 9090,
+    9264,
 })
 
 KNOWN_SUMMONING_STONE_CREATURE_ENC_NAMES = frozenset({
-    "\\x8103\\x06FE",  # Imperial Guard Reinforcement Order / Canthan Guard
+    "\\x8103\\x06FE",
 })
 
 
@@ -736,76 +754,89 @@ def has_summoning_sickness(agent_id: int | None = None) -> bool:
         return False
 
 
-def is_active_summoning_stone_ally(agent_id: int, owner_ids: set[int] | None = None) -> bool:
+def is_active_summoning_stone_ally(
+    agent_id: int,
+    owner_ids: set[int] | None = None,
+) -> bool:
+    """Return True for a living ally created by a summoning item.
+
+    Detection is structural: no summon names or model IDs are required.
+    GW exposes summoning-stone allies as party-managed NPC agents, either
+    Spirit/Pet (4) or NPC/Minipet (6), while native pets, spirits and minions
+    carry their own NPC flags.
+
+    The owner_ids parameter is retained for backward compatibility.
+    Structural detection does not rely on owner IDs.
+    """
     from .Agent import Agent
 
     try:
         agent_id = int(agent_id or 0)
-    except Exception:
-        return False
-    if agent_id <= 0:
-        return False
+        if agent_id <= 0:
+            return False
 
-    try:
         if not Agent.IsAlive(agent_id):
             return False
+        if not Agent.IsNPC(agent_id):
+            return False
+        if int(Agent.GetLoginNumber(agent_id) or 0) != 0:
+            return False
+        if Agent.IsSpawned(agent_id):
+            return False
+        if not Agent.CanBeViewedInPartyWindow(agent_id):
+            return False
+
+        # Summoning-stone allies observed by the client use either
+        # Spirit/Pet (4) or NPC/Minipet (6).
+        allegiance = int((Agent.GetAllegiance(agent_id) or (0, ""))[0] or 0)
+        if allegiance not in (4, 6):
+            return False
+
+        # Party-managed NPCs carry the 0x20000 type-map bit.
+        type_map = int(Agent.GetTypeMap(agent_id) or 0)
+        if not (type_map & 0x20000):
+            return False
+
+        npc_flags = int(Agent.GetNPCFlags(agent_id) or 0)
+
+        # Native animal companion. Agent.IsPet() cannot be used here because
+        # some summoning-stone allies (e.g. Legionnaire) are also exposed as
+        # Spirit/Pet and therefore return True from IsPet().
+        if npc_flags == 0x0D:
+            return False
+
+        # Native spirit / minion categories.
+        if npc_flags & 0x4000:
+            return False
+        if npc_flags & 0x0100:
+            return False
+
+        return True
     except Exception:
         return False
-
-    try:
-        model_id = int(Agent.GetModelID(agent_id) or 0)
-        if model_id in KNOWN_SUMMONING_STONE_CREATURE_MODEL_IDS:
-            return True
-    except Exception:
-        pass
-
-    try:
-        encoded_name = Agent.GetEncNameStrByID(agent_id, literal=True)
-        if encoded_name in KNOWN_SUMMONING_STONE_CREATURE_ENC_NAMES:
-            return True
-    except Exception:
-        pass
-
-    try:
-        if Agent.IsSpirit(agent_id) or Agent.IsMinion(agent_id):
-            return False
-    except Exception:
-        pass
-
-    if owner_ids is None:
-        owner_ids = party_player_agent_ids()
-
-    try:
-        owner_id = int(Agent.GetOwnerID(agent_id) or 0)
-    except Exception:
-        owner_id = 0
-
-    if owner_id > 0 and owner_id in owner_ids:
-        try:
-            if Agent.IsNPC(agent_id):
-                return True
-        except Exception:
-            return True
-
-    return False
 
 
 def has_active_party_summon(others: Iterable[int] | None = None) -> bool:
-    from .Party import Party
+    """Return True when any living summoning-item ally exists in the instance.
 
-    owner_ids = party_player_agent_ids()
-    if others is None:
-        try:
-            others = Party.GetOthers() or []
-        except Exception:
-            others = []
+    ``others`` is kept only for backward compatibility with existing callers.
+    Detection intentionally scans the full agent array because different
+    summoning items are exposed in different client arrays.
+    """
+    from .AgentArray import AgentArray
 
-    for other in others:
+    try:
+        agent_ids = AgentArray.GetAgentArray() or []
+    except Exception:
+        return False
+
+    for raw_agent_id in agent_ids:
         try:
-            agent_id = int(other or 0)
+            agent_id = int(raw_agent_id or 0)
         except Exception:
             continue
-        if is_active_summoning_stone_ally(agent_id, owner_ids=owner_ids):
+        if agent_id > 0 and is_active_summoning_stone_ally(agent_id):
             return True
+
     return False
-                    
+

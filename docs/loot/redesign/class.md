@@ -1,5 +1,13 @@
 # The Loot Class — design
 
+> **Terminology superseded (2026-08-13).** The settled vocabulary is recorded in
+> `filter-structure.md` (this folder): **evaluation → filter → filter set**,
+> with no profile layer. This document predates that contract: where it says
+> "profile" it means what the contract calls a **filter set**, and its "each
+> marking filter *is* a recolour or a beacon" decision is being moved off the
+> filter into the feature's own store. The design decisions below remain
+> owner-confirmed history; the names do not.
+
 Built fresh, guided by the owner. Nothing enters this document unless the owner has stated it or
 explicitly confirmed it. Prior material is in `legacy/` and is **not** a source of decisions.
 
@@ -520,7 +528,7 @@ authored first.
 - **Rarity.** *All trophies are white*, so rarity cannot tell one trophy from another. Nothing more
   than that — it does **not** mean the rarity toggle covers trophies; see *Two independent
   hand-crafted rules* below.
-- **A model-id based lookup** (e.g. joining `legacy/salvage-mapping.json`, 2021 entries of
+- **A model-id based lookup** over universal salvage metadata:
   `model id -> {common, rare} materials`). **Model ids span the entire item universe, not trophies** —
   that data is universal item metadata, not trophy metadata, so it cannot organise trophies. Raising it
   was a mistake; it is recorded here only so it is not proposed a third time.
@@ -1100,7 +1108,7 @@ filtering system** across the library, not a loot-specific invention.
 
 ### The pattern to mirror *(evidence)*
 
-`Py4GWCoreLib/py4gwcorelib_src/agent_recolor/model.py:64-90`:
+`Py4GWCoreLib/py4gwcorelib_src/system_settings/agent_recolor/model.py:64-90`:
 
 ```python
 @dataclass

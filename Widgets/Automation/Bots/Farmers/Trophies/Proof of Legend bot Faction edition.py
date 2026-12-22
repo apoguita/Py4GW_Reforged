@@ -13,7 +13,7 @@ from Py4GWCoreLib.FrameTree import Frame, FrameId
 
 
 MODULE_NAME = "Proof of Legend bot Faction edition by Wick Divinus"
-MODULE_ICON = "Textures\\Module_Icons\\Leveler - Factions.png"
+MODULE_ICON = "Assets\\Textures\\Module_Icons\\Leveler - Factions.png"
 
 KAINENG_CENTER_MAP_ID = 194
 
@@ -92,7 +92,7 @@ def ensure_botting_tree() -> BottingTree:
             routine_name="Factions Leveler Sequence",
             repeat=True,
             reset=False,
-            configure_fn=lambda tree: tree.Config.ConfigureUpkeepTrees(
+            configure_fn=lambda tree: tree.Config.ConfigureUpkeep(
                 looting_enabled=False,
                 restore_isolation_on_stop=True,
                 enable_outpost_imp_service=True,

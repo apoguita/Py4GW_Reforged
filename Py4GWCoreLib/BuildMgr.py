@@ -12,8 +12,8 @@ from typing import TYPE_CHECKING, Any, Callable, cast
 import PySystem
 
 if TYPE_CHECKING:
-    from HeroAI.custom_skill import CustomSkillClass
-    from HeroAI.custom_skill_src.skill_types import CastConditions, CustomSkill
+    from Py4GWCoreLib.HeroAI.custom_skill import CustomSkillClass
+    from Py4GWCoreLib.HeroAI.custom_skill_src.skill_types import CastConditions, CustomSkill
     from Py4GWCoreLib import Profession
 
 BuildCoroutine = Generator[None, None, Any]
@@ -90,7 +90,7 @@ class BuildMgr:
         self._cached_data = cached_data
 
     def GetEffectAndBuffIds(self, agent_id: int) -> list[int]:
-        from HeroAI.utils import GetEffectAndBuffIds
+        from Py4GWCoreLib.HeroAI.utils import GetEffectAndBuffIds
 
         return GetEffectAndBuffIds(agent_id, cached_data=self._cached_data)
         
@@ -206,11 +206,25 @@ class BuildMgr:
         )
 
     def GetCustomSkill(self, skill_id: int) -> CustomSkill:
-        from HeroAI.custom_skill import CustomSkillClass
+        from Py4GWCoreLib.HeroAI.custom_skill import CustomSkillClass
 
         if self._custom_skill_data_handler is None:
             self._custom_skill_data_handler = CustomSkillClass()
         return self._custom_skill_data_handler.get_skill(skill_id)
+
+    def _resolve_skill_decision_target(self, skill_id: int, requested_target: int) -> int | None:
+        """Honor the registered skill policy before ordinary cast validation.
+
+        Controller-authored cast ordering remains controller-owned. Generic
+        fallback ordering runs through HeroAI's shared skill definitions.
+        """
+        from Py4GWCoreLib import Range
+
+        decision = self.GetCustomSkill(skill_id).GetDecision(Range.Spellcast.value)
+        if decision.target_agent_id is None:
+            return requested_target
+        return decision.target_agent_id or None
+
 
     def GetEquippedSkillSlot(self, skill_id: int) -> int:
         from Py4GWCoreLib.Skillbar import SkillBar
@@ -273,6 +287,10 @@ class BuildMgr:
             return True
 
         conditions = custom_skill.Conditions
+        from Py4GWCoreLib import Routines
+        if not Routines.Checks.Skills.GetEnchantmentOrderState(custom_skill.EnchantmentOrder)[0]:
+            return False
+
 
         from Py4GWCoreLib import Agent, AgentArray, Player, Range, Routines
 
@@ -381,7 +399,7 @@ class BuildMgr:
             return float(cached_data.GetActiveScanRange())
         
         try:
-            from HeroAI.cache_data import CacheData
+            from Py4GWCoreLib.HeroAI.cache_data import CacheData
             cached_data = CacheData()
             cached_data.Update()
             return float(cached_data.GetActiveScanRange())
@@ -404,8 +422,14 @@ class BuildMgr:
         from Py4GWCoreLib import Routines
         return Routines.Checks.Agents.IsCloseToAggro()
 
-    def ResolveAllyTarget(self, skill_id: int, custom_skill: CustomSkill | None = None) -> int:
-        from HeroAI.targeting import (
+    def ResolveAllyTarget(
+        self,
+        skill_id: int,
+        custom_skill: CustomSkill | None = None,
+        *,
+        max_range: float | None = None,
+    ) -> int:
+        from Py4GWCoreLib.HeroAI.targeting import (
             TargetAllyByPredicate,
             TargetLowestAlly,
             TargetLowestAllyCaster,
@@ -413,13 +437,15 @@ class BuildMgr:
             TargetLowestAllyMartial,
             TargetLowestAllyMelee,
             TargetLowestAllyRanged,
+            TargetAllyWithMostAdjacentEnemies,
+            TargetSplinterWeapon,
             TargetAllyNonEnchanted,
             TargetAllyNonWeaponSpelled,
             TargetMinionNonEnchanted,
             TargetMinionOrAllyNonEnchanted,
             TargetDeadPartyMember,
         )
-        from HeroAI.types import Skilltarget, SkillType
+        from Py4GWCoreLib.HeroAI.types import Skilltarget, SkillType
         from Py4GWCoreLib import Agent, AgentArray, Player, Routines, Skill
 
         if custom_skill is None:
@@ -429,15 +455,30 @@ class BuildMgr:
 
         target_allegiance = custom_skill.TargetAllegiance
         targeting_strict = bool(custom_skill.Conditions.TargetingStrict)
+        # Ally selection defaults to spellcast range. max_range narrows the
+        # candidate pool itself rather than vetting the winner afterwards -
+        # vetting would let a single unreachable ally, who ranks first because
+        # ally sorting is by lowest health, block every other candidate.
+        from Py4GWCoreLib.enums_src.GameData_enums import Range
+
+        ally_distance = Range.Spellcast.value if max_range is None else max_range
+        # These four selectors do not share one default radius - notably
+        # TargetAllyNonWeaponSpelled already defaults to earshot - so only
+        # override when a caller actually asked for a narrower one.
+        range_kwargs = {} if max_range is None else {"distance": max_range}
 
         if target_allegiance == Skilltarget.MinionOrAllyNonEnchanted.value:
-            return TargetMinionOrAllyNonEnchanted(filter_skill_id=skill_id)
+            return TargetMinionOrAllyNonEnchanted(filter_skill_id=skill_id, **range_kwargs)
         if target_allegiance == Skilltarget.MinionNonEnchanted.value:
-            return TargetMinionNonEnchanted()
+            return TargetMinionNonEnchanted(**range_kwargs)
         if target_allegiance == Skilltarget.AllyNonEnchanted.value:
-            return TargetAllyNonEnchanted()
+            return TargetAllyNonEnchanted(**range_kwargs)
         if target_allegiance == Skilltarget.NonWeaponSpelledAlly.value:
-            return Player.GetAgentID() if TargetAllyNonWeaponSpelled() else 0
+            return Player.GetAgentID() if TargetAllyNonWeaponSpelled(**range_kwargs) else 0
+        if target_allegiance == Skilltarget.AllyWithAdjacentEnemies.value:
+            return TargetAllyWithMostAdjacentEnemies(distance=ally_distance)
+        if target_allegiance == Skilltarget.SplinterWeapon.value:
+            return TargetSplinterWeapon(distance=ally_distance)
 
         if target_allegiance in (
             Skilltarget.Ally.value,
@@ -462,23 +503,23 @@ class BuildMgr:
                 else:
                     weapon_spell_predicate = lambda agent_id: not Routines.Checks.Agents.IsWeaponSpelled(agent_id)
             if target_allegiance == Skilltarget.Ally.value:
-                base_target = TargetLowestAlly(other_ally=other_ally, filter_skill_id=skill_id)
+                base_target = TargetLowestAlly(other_ally=other_ally, filter_skill_id=skill_id, distance=ally_distance)
             elif target_allegiance == Skilltarget.AllyCaster.value:
-                base_target = TargetLowestAllyCaster(other_ally=other_ally, filter_skill_id=skill_id)
+                base_target = TargetLowestAllyCaster(other_ally=other_ally, filter_skill_id=skill_id, distance=ally_distance)
                 base_predicate = lambda agent_id: Routines.Checks.Agents.IsCaster(agent_id)
             elif target_allegiance == Skilltarget.AllyMartial.value:
-                base_target = TargetLowestAllyMartial(other_ally=other_ally, filter_skill_id=skill_id)
+                base_target = TargetLowestAllyMartial(other_ally=other_ally, filter_skill_id=skill_id, distance=ally_distance)
                 base_predicate = lambda agent_id: Routines.Checks.Agents.IsMartial(agent_id)
                 include_spirit_pets = True
             elif target_allegiance == Skilltarget.AllyMartialMelee.value:
-                base_target = TargetLowestAllyMelee(other_ally=other_ally, filter_skill_id=skill_id)
+                base_target = TargetLowestAllyMelee(other_ally=other_ally, filter_skill_id=skill_id, distance=ally_distance)
                 base_predicate = lambda agent_id: Routines.Checks.Agents.IsMelee(agent_id)
                 include_spirit_pets = True
             elif target_allegiance == Skilltarget.AllyMartialRanged.value:
-                base_target = TargetLowestAllyRanged(other_ally=other_ally, filter_skill_id=skill_id)
+                base_target = TargetLowestAllyRanged(other_ally=other_ally, filter_skill_id=skill_id, distance=ally_distance)
                 base_predicate = lambda agent_id: Routines.Checks.Agents.IsRanged(agent_id)
             elif target_allegiance == Skilltarget.OtherAlly.value:
-                base_target = TargetLowestAlly(other_ally=True, filter_skill_id=skill_id)
+                base_target = TargetLowestAlly(other_ally=True, filter_skill_id=skill_id, distance=ally_distance)
 
             if weapon_spell_predicate is not None:
                 if base_predicate is None:
@@ -492,6 +533,7 @@ class BuildMgr:
                     other_ally=other_ally,
                     filter_skill_id=skill_id,
                     less_energy=custom_skill.Conditions.LessEnergy,
+                    distance=ally_distance,
                 )
 
             predicate = self._build_custom_skill_target_predicate(
@@ -506,18 +548,19 @@ class BuildMgr:
                 other_ally=other_ally,
                 filter_skill_id=skill_id,
                 include_spirit_pets=include_spirit_pets,
+                distance=ally_distance,
             )
             if filtered_target:
                 return filtered_target
 
             if not targeting_strict and target_allegiance != Skilltarget.OtherAlly.value:
-                return TargetLowestAlly(other_ally=other_ally, filter_skill_id=skill_id)
+                return TargetLowestAlly(other_ally=other_ally, filter_skill_id=skill_id, distance=ally_distance)
             return 0
+        # Resurrection deliberately keeps full spellcast reach: a corpse cannot
+        # walk into earshot, so narrowing it would just refuse the raise.
         if target_allegiance == Skilltarget.DeadAlly.value:
-            from Py4GWCoreLib.enums_src.GameData_enums import Range
             return Routines.Agents.GetDeadAlly(Range.Spellcast.value)
         if target_allegiance == Skilltarget.ResurrectionAlly.value:
-            from Py4GWCoreLib.enums_src.GameData_enums import Range
             return Routines.Agents.GetResurrectionTarget(
                 Range.Spellcast.value,
                 reserve=True,
@@ -527,6 +570,76 @@ class BuildMgr:
             return Player.GetAgentID()
 
         return 0
+
+    def ResolveAllyTargetInRange(
+        self,
+        skill_id: int,
+        custom_skill: CustomSkill | None = None,
+        *,
+        max_range: float | None = None,
+    ) -> int:
+        """ResolveAllyTarget restricted to allies within max_range (default earshot).
+
+        Ally targeting resolves out to spellcast range. Echoes and refrains are
+        renewed by chants and shouts, which only reach earshot, so an ally
+        buffed from beyond earshot can never have that buff renewed - it simply
+        expires and gets paid for again on the next recharge.
+
+        The restriction applies to the ally-selection allegiances. Resurrection
+        targeting keeps its own reach, for the obvious reason that a corpse
+        cannot close the distance.
+
+        The radius narrows the candidate pool rather than vetting the winner.
+        Vetting afterwards would deadlock: ally selection ranks by lowest health
+        and a straggler out of earshot is usually also the hurt one, so it would
+        be picked first, rejected, and picked again on every tick - blocking the
+        allies standing next to us for as long as it stayed there.
+        """
+        from Py4GWCoreLib import Range
+
+        return self.ResolveAllyTarget(
+            skill_id,
+            custom_skill,
+            max_range=Range.Earshot.value if max_range is None else max_range,
+        )
+
+    def SpreadEchoToAlly(
+        self,
+        skill_id: int,
+        *,
+        max_range: float | None = None,
+        aftercast_delay: int = 250,
+    ):
+        """Put an ally-targeted echo on someone in range who does not carry it.
+
+        Every refrain and finale shares this shape: find an ally still missing
+        the echo (the skill's own id is used as the filter, so anyone who
+        already has it drops out), refuse anyone outside renewal range, cast,
+        and put our own target back. Repeated calls therefore converge on full
+        party coverage and then go quiet.
+        """
+        # Castability first: resolving an ally walks the party several times
+        # over, and callers retry every refrain on the bar every tick, so doing
+        # that work before checking recharge/energy would throw it away on the
+        # overwhelming majority of ticks. CanCastSkillID subsumes the equipped
+        # check and is the same gate the cast below applies anyway.
+        if not self.CanCastSkillID(skill_id):
+            return False
+
+        target_agent_id = self.ResolveAllyTargetInRange(
+            skill_id,
+            self.GetCustomSkill(skill_id),
+            max_range=max_range,
+        )
+        if not target_agent_id:
+            return False
+
+        return (yield from self.CastSkillIDAndRestoreTarget(
+            skill_id=skill_id,
+            target_agent_id=target_agent_id,
+            log=False,
+            aftercast_delay=aftercast_delay,
+        ))
 
     def ResolvePreferredAllyTarget(
         self,
@@ -681,7 +794,7 @@ class BuildMgr:
         return lambda agent_id: all(check(agent_id) for check in checks)
 
     def EvaluatePartyWideThreshold(self, skill_id: int, custom_skill: CustomSkill | None = None) -> bool:
-        from HeroAI.targeting import GetAllAlliesArray
+        from Py4GWCoreLib.HeroAI.targeting import GetAllAlliesArray
         from Py4GWCoreLib import AgentArray, Range, Routines
 
         if custom_skill is None:
@@ -1022,7 +1135,7 @@ class BuildMgr:
         return best_target if _score_target(best_target) != float("-inf") else desired_target
     
     def _pick_fallback_target(self, target_type: str) -> int:
-        from HeroAI.targeting import GetEnemyAttacking, GetEnemyInjured, TargetClusteredEnemy
+        from Py4GWCoreLib.HeroAI.targeting import GetEnemyAttacking, GetEnemyInjured, TargetClusteredEnemy
         from Py4GWCoreLib import Routines
         from Py4GWCoreLib.Agent import Agent
 
@@ -1508,11 +1621,15 @@ class BuildMgr:
         return getattr(self.tick_state, "name", None) == "SUCCESS"
 
     def _validate_target_for_skill_cast(self, skill_id: int, target_agent_id: int) -> bool:
-        from HeroAI.types import Skilltarget, SkillType
+        from Py4GWCoreLib.HeroAI.types import Skilltarget, SkillType
         from Py4GWCoreLib import Routines
         from Py4GWCoreLib.Agent import Agent
         from Py4GWCoreLib.Skill import Skill
         from Py4GWCoreLib.enums_src.GameData_enums import Allegiance
+
+        custom_skill = self.GetCustomSkill(skill_id)
+        if not Routines.Checks.Skills.GetEnchantmentOrderState(custom_skill.EnchantmentOrder)[0]:
+            return False
 
         if not target_agent_id:
             return True
@@ -1538,7 +1655,7 @@ class BuildMgr:
 
         target_allegiance = custom_skill.TargetAllegiance
         if target_allegiance == Skilltarget.NonWeaponSpelledAlly.value:
-            from HeroAI.targeting import TargetAllyNonWeaponSpelled
+            from Py4GWCoreLib.HeroAI.targeting import TargetAllyNonWeaponSpelled
 
             return bool(TargetAllyNonWeaponSpelled())
 
@@ -1695,7 +1812,7 @@ class BuildMgr:
         skill_id: int,
         extra_condition: bool | Callable[[], bool] = True,
     ) -> bool:
-        from HeroAI.types import SkillType
+        from Py4GWCoreLib.HeroAI.types import SkillType
         from Py4GWCoreLib import GLOBAL_CACHE, Player, Routines, SkillBar
 
         if not Routines.Checks.Map.IsExplorable():
@@ -1740,7 +1857,7 @@ class BuildMgr:
         slot: int,
         extra_condition: bool | Callable[[], bool] = True,
     ) -> bool:
-        from HeroAI.types import SkillType
+        from Py4GWCoreLib.HeroAI.types import SkillType
         from Py4GWCoreLib import GLOBAL_CACHE, Player, Routines, SkillBar
 
         if not Routines.Checks.Map.IsExplorable():
@@ -1798,16 +1915,20 @@ class BuildMgr:
             return False
         if not self._meets_custom_skill_weapon_requirement(skill_id):
             return False
+        decision_target = self._resolve_skill_decision_target(skill_id, target_agent_id)
+        if decision_target is None:
+            return False
+        target_agent_id = decision_target
         if not self._validate_target_for_skill_cast(skill_id, target_agent_id):
             return False
 
         # Interrupt feasibility gate — only for skills classified as
-        # SkillNature.Interrupt in HeroAI/custom_skill_src/. Non-interrupts
+        # SkillNature.Interrupt in Py4GWCoreLib/HeroAI/custom_skill_src/. Non-interrupts
         # short-circuit on the registry lookup with zero further work.
         # Lazy import keeps BuildMgr independent at module load; HeroAI
         # pushes the gate down via the registry.
         try:
-            from HeroAI.interrupt import (
+            from Py4GWCoreLib.HeroAI.interrupt import (
                 is_classified_as_interrupt,
                 is_interrupt_feasible,
                 _get_player_fast_casting_level,
@@ -1856,6 +1977,7 @@ class BuildMgr:
 
         return True
 
+
     def CastSkillIDAndRestoreTarget(
         self,
         skill_id: int,
@@ -1869,8 +1991,10 @@ class BuildMgr:
         if False:
             yield
 
-        if not target_agent_id:
+        decision_target = self._resolve_skill_decision_target(skill_id, target_agent_id)
+        if not decision_target:
             return False
+        target_agent_id = decision_target
         if not self.CanCastSkillID(skill_id, extra_condition=extra_condition):
             return False
         if not self._meets_custom_skill_weapon_requirement(skill_id):
@@ -1888,6 +2012,7 @@ class BuildMgr:
             return True
 
         return False
+
 
     def CastSpiritSkillID(
         self,
@@ -1951,6 +2076,10 @@ class BuildMgr:
             return False
 
         skill_id = SkillBar.GetSkillIDBySlot(slot)
+        decision_target = self._resolve_skill_decision_target(skill_id, target_agent_id)
+        if decision_target is None:
+            return False
+        target_agent_id = decision_target
         if not self._validate_target_for_skill_cast(skill_id, target_agent_id):
             return False
 
@@ -1964,6 +2093,7 @@ class BuildMgr:
         self.SetTickSuccess()
 
         return True
+
 
 
     def ProcessSkillCasting(self) -> BuildCoroutine:

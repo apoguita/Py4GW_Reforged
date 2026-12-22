@@ -37,6 +37,11 @@ class Agent:
         """
         return Agent.GetAgentByID(agent_id) is not None
 
+    @staticmethod
+    def IsTargettable(agent_id: int) -> bool:
+        """Return whether Guild Wars permits selecting this agent as a target."""
+        return bool(PyAgent.get_agent_is_targettable(agent_id))
+
     _agent_cache: dict[int, "AgentStruct"] = {}
     _living_cache: dict[int, "AgentLivingStruct"] = {}
     _item_cache: dict[int, "AgentItemStruct"] = {}
@@ -1531,11 +1536,12 @@ class Agent:
 
     @staticmethod
     def GetOvercast(agent_id: int) -> float:
-        """Retrieve the overcast of the agent."""
-        living = Agent.GetLivingAgentByID(agent_id)
-        if living is None:
-            return 0.0
-        return living.h0128
+        """Retrieve live overcast points (energy points) from the native reader.
+
+        Raises if the DLL has no reader or the read fails, so a missing or
+        broken native function is visible instead of reading as no overcast.
+        """
+        return PyAgent.get_overcast(agent_id)
     
     @staticmethod
     def GetProfessionsTexturePaths(agent_id: int) -> tuple[str, str]:
@@ -1552,11 +1558,11 @@ class Agent:
         if primary == 0:
             primary_texture = ""
         else:
-            primary_texture = f"\\Textures\\Profession_Icons\\[{primary}] - {primary_name}.png"
+            primary_texture = f"\\Assets\\Textures\\Profession_Icons\\[{primary}] - {primary_name}.png"
         if secondary == 0:
             secondary_texture = ""
         else:
-            secondary_texture = f"\\Textures\\Profession_Icons\\[{secondary}] - {secondary_name}.png"
+            secondary_texture = f"\\Assets\\Textures\\Profession_Icons\\[{secondary}] - {secondary_name}.png"
             
         return projects_base_folder + primary_texture, projects_base_folder + secondary_texture
     

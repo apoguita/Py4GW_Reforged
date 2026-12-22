@@ -2,7 +2,7 @@
 
 import PySystem
 import traceback
-from typing import Optional
+from typing import Any, Optional
 
 from .Timer import Timer, ThrottledTimer
 from .Console import ConsoleLog, Console
@@ -21,6 +21,7 @@ class FSM:
         self.log_actions = log_actions  # Whether to log state transitions and actions
         self.finished = False  # Track whether the FSM has completed all states
         self.paused = False
+        self.operator_paused = False
         self.on_transition = None
         self.on_complete = None
         self.managed_coroutines = []   # already added for self-managed coroutines
@@ -461,7 +462,16 @@ class FSM:
         self.paused = False
 
     def is_paused(self):
-        return self.paused
+        return self.paused or self.operator_paused
+
+    def pause_by_operator(self):
+        self.operator_paused = True
+
+    def resume_by_operator(self):
+        self.operator_paused = False
+
+    def is_operator_paused(self):
+        return self.operator_paused
 
     def set_transition_callback(self, callback_fn):
         self.on_transition = callback_fn
@@ -512,7 +522,7 @@ class FSM:
         :param event_name: The name of the event to trigger.
         :return: True if the event caused a transition, False otherwise.
         """
-        if self.paused or self.finished or not self.current_state:
+        if self.paused or self.operator_paused or self.finished or not self.current_state:
             return False # Cannot transition if paused, finished, or not started
 
         target_state_name = self.current_state.event_transitions.get(event_name)
@@ -567,7 +577,10 @@ class FSM:
             try:
                 next(routine)
             except StopIteration:
-                self.managed_coroutines.remove(routine)
+                try:
+                    self.managed_coroutines.remove(routine)
+                except ValueError:
+                    pass
             except Exception as e:
                 state_name = self.current_state.name if self.current_state else "Unknown"
                 tb = traceback.format_exc()
@@ -581,7 +594,7 @@ class FSM:
                 except ValueError:
                     pass
                 
-        if self.paused:
+        if self.paused or self.operator_paused:
             if self.log_actions:
                 ConsoleLog("FSM", f"{self.name}: FSM is paused.", PySystem.Console.MessageType.Warning)
             return
@@ -755,7 +768,7 @@ class FSM:
         except ValueError:
             return False
 
-    def AddManagedCoroutine(self, name: str, routine_or_fn) -> bool:
+    def AddManagedCoroutine(self, name: str, routine_or_fn: Any) -> bool:
         """
         Attach a generator (or factory) under a required name.
         - No-ops if the same name is already attached and still managed.

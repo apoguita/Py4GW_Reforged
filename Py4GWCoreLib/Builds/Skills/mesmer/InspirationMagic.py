@@ -7,7 +7,7 @@ from Py4GWCoreLib.Skill import Skill
 from Py4GWCoreLib.Builds.Skills._whiteboard import coordinates_whiteboard_skill_target
 
 if TYPE_CHECKING:
-    from HeroAI.custom_skill_src.skill_types import CustomSkill
+    from Py4GWCoreLib.HeroAI.custom_skill_src.skill_types import CustomSkill
     from Py4GWCoreLib.BuildMgr import BuildMgr
 
 
@@ -32,6 +32,29 @@ class InspirationMagic:
         return (yield from self.build.CastSkillIDAndRestoreTarget(
             hex_eater_signet_id,
             target_agent_id,
+            log=False,
+            aftercast_delay=250,
+        ))
+
+    @coordinates_whiteboard_skill_target(Skill.GetID("Leech_Signet"))
+    def Leech_Signet(self) -> BuildCoroutine:
+        from Py4GWCoreLib import Range, Routines
+
+        leech_signet_id: int = Skill.GetID("Leech_Signet")
+        if not self.build.IsSkillEquipped(leech_signet_id):
+            return False
+
+        # Leech Signet interrupts spells, not chants. Reuse the shared
+        # spell-only targeting routine and the interrupt whiteboard.
+        target_agent_id: int = Routines.Targeting.GetEnemyCastingSpell(
+            Range.Spellcast.value
+        )
+        if not target_agent_id:
+            return False
+
+        return (yield from self.build.CastSkillIDAndRestoreTarget(
+            skill_id=leech_signet_id,
+            target_agent_id=target_agent_id,
             log=False,
             aftercast_delay=250,
         ))

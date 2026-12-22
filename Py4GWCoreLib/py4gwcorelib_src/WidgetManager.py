@@ -409,7 +409,10 @@ class Widget:
         try:
             spec.loader.exec_module(module)
         except Exception as e:
-            del sys.modules[unique_name]
+            # A widget may remove its own entry from sys.modules during import
+            # (e.g. Utils.ClearSubModules matching its unique_name). Pop instead
+            # of del so cleanup never raises KeyError and masks the real error.
+            sys.modules.pop(unique_name, None)
             self.disable()
             PySystem.Console.Log("WidgetManager", f"Failed to load widget module '{self.folder_script_name}': {e}", PySystem.Console.MessageType.Error)
             return False
@@ -438,7 +441,7 @@ class Widget:
             self.category = getattr(self.module, 'MODULE_CATEGORY', "") if hasattr(self.module, 'MODULE_CATEGORY') else (self.widget_path.split('/')[0] if self.widget_path else "") #get first folder after Widgets 
             self.tags = getattr(self.module, 'MODULE_TAGS', []) if hasattr(self.module, 'MODULE_TAGS') else [folder for folder in self.widget_path.split('/') if folder]
             self.aliases = [str(alias).strip() for alias in getattr(self.module, 'MODULE_ALIASES', []) if str(alias).strip()]
-            self.image = os.path.join(base_path, getattr(self.module, 'MODULE_ICON', "") if hasattr(self.module, 'MODULE_ICON') else "Textures\\missing_texture.png")
+            self.image = os.path.join(base_path, getattr(self.module, 'MODULE_ICON', "") if hasattr(self.module, 'MODULE_ICON') else "Assets\\Textures\\missing_texture.png")
             
             self.optional = getattr(self.module, 'OPTIONAL', True) if hasattr(self.module, 'OPTIONAL') else self.category not in ["System", "Py4GW"] # System and Py4GW widgets are non-optional by default, all others are optional by default
               
@@ -761,7 +764,9 @@ class WidgetHandler:
         return _widgets_revision
 
     def _set_widget_state(self, name: str, state: bool):
-        widget = self._get_widget_by_plain_name(name)
+        # Full id first, plain name as the fallback: two widgets can share a file
+        # name in different folders, and the plain name cannot tell them apart.
+        widget = self.get_widget_info(name)
         if not widget:
             PySystem.Console.Log("WidgetHandler", f"Widget '{name}' not found", PySystem.Console.MessageType.Warning)
             return

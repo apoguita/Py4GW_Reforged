@@ -26,7 +26,7 @@ from Widgets.System.Messaging import get_inventory_count, reset_inventory_count
 
 # ==================== CONFIGURATION ====================
 BOT_NAME = "Shards of Orr"
-MODULE_ICON = "Textures\\Module_Icons\\Shards of Orr.png"
+MODULE_ICON = "Assets\\Textures\\Module_Icons\\Shards of Orr.png"
 MODULE_TAGS = ["Bone Dragon Staff", "BDS", "Bones", "Asura", "Drawf", "Rep"]
 
 # Widgets you want to force-manage at startup.
@@ -2439,7 +2439,7 @@ RESUME_SEARCH_DIST = 1200.0 # max dist to find a nearby move step at rez
 def S_BlacklistModel(model_id: int):
     """Custom FSM step: add a MODEL ID to loot blacklist (script-only)."""
     from Py4GWCoreLib.Routines import Routines
-    from Py4GWCoreLib.py4gwcorelib_src.loot_filters import LootFilters
+    from Py4GWCoreLib.py4gwcorelib_src.system_settings.loot_filters import LootFilters
 
     def _gen():
         loot = LootFilters()
@@ -2451,7 +2451,7 @@ def S_BlacklistModel(model_id: int):
 
 def S_BlacklistModels(model_ids) -> Generator:
     from Py4GWCoreLib.Routines import Routines
-    from Py4GWCoreLib.py4gwcorelib_src.loot_filters import LootFilters
+    from Py4GWCoreLib.py4gwcorelib_src.system_settings.loot_filters import LootFilters
 
     def _gen():
         loot = LootFilters()

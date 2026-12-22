@@ -1,3 +1,4 @@
+from Py4GWCoreLib.routines_src.behaviourtrees_src.movement import BTMovement
 from collections.abc import Callable
 from collections.abc import Mapping
 from collections.abc import Sequence as SequenceABC
@@ -441,7 +442,10 @@ def TargetAgentByModelID(modelID_or_encStr: int | str, log: bool = False) -> Beh
     return RoutinesBT.Agents.TargetAgentByModelID(modelID_or_encStr=modelID_or_encStr, log=log)
 
 def InteractTarget(log: bool = False) -> BehaviorTree:
-    return _pause_heroai_for_action(RoutinesBT.Player.InteractTarget(log=log))
+    return _pause_heroai_for_action(
+        RoutinesBT.Player.InteractTarget(log=log),
+        suspend_shared_options=True,
+    )
 
 def AutoDialog(buttons: int | list[int] = 0, log: bool = False, aftercast_ms: int = 200, multi_account: bool = False) -> BehaviorTree:
     if isinstance(buttons, int):
@@ -469,7 +473,8 @@ def AutoDialog(buttons: int | list[int] = 0, log: bool = False, aftercast_ms: in
                     for button in buttons
                 ],
                 name="AutoDialogSequence",
-            )
+            ),
+            suspend_shared_options=True,
         )
 
     if len(buttons) == 1:
@@ -478,7 +483,8 @@ def AutoDialog(buttons: int | list[int] = 0, log: bool = False, aftercast_ms: in
                 button_number=buttons[0],
                 log=log,
                 aftercast_ms=aftercast_ms,
-            )
+            ),
+            suspend_shared_options=True,
         )
 
     return _pause_heroai_for_action(
@@ -492,7 +498,8 @@ def AutoDialog(buttons: int | list[int] = 0, log: bool = False, aftercast_ms: in
                 for button in buttons
             ],
             name="AutoDialogSequence",
-        )
+        ),
+        suspend_shared_options=True,
     )
 
 
@@ -542,7 +549,8 @@ def InteractTargetAndAutoDialog(
             RoutinesBT.Composite.Sequence(
                 *steps,
                 name="InteractTargetAndAutoDialogSequence",
-            )
+            ),
+            suspend_shared_options=True,
         )
 
     return _pause_heroai_for_action(
@@ -557,7 +565,8 @@ def InteractTargetAndAutoDialog(
                 for button in buttons
             ],
             name="InteractTargetAndAutoDialogSequence",
-        )
+        ),
+        suspend_shared_options=True,
     )
 
 
@@ -570,7 +579,8 @@ def InteractTargetAndSendDialog(dialog_id: int | str, log: bool = False, multi_a
                 RoutinesBT.Player.SendDialog(dialog_id=dialog_id, log=log),
                 _send_multibox_dialog_to_target(dialog_id=dialog_id, log=log),
                 name="InteractTargetAndSendDialogSequence",
-            )
+            ),
+            suspend_shared_options=True,
         )
 
     return _pause_heroai_for_action(
@@ -578,7 +588,8 @@ def InteractTargetAndSendDialog(dialog_id: int | str, log: bool = False, multi_a
             RoutinesBT.Player.InteractTarget(log=log),
             RoutinesBT.Player.SendDialog(dialog_id=dialog_id, log=log),
             name="InteractTargetAndSendDialogSequence",
-        )
+        ),
+        suspend_shared_options=True,
     )
 
 
@@ -593,7 +604,8 @@ def TargetNearestAndInteract(
             RoutinesBT.Agents.TargetNearestNPCXY(x=point.x, y=point.y, distance=target_distance, log=log),
             RoutinesBT.Player.InteractTarget(log=log),
             name="TargetNearestAndInteractSequence",
-        )
+        ),
+        suspend_shared_options=True,
     )
 
 
@@ -647,7 +659,8 @@ def TargetNearestAndAutoDialog(
             RoutinesBT.Composite.Sequence(
                 *steps,
                 name="TargetNearestAndAutoDialogSequence",
-            )
+            ),
+            suspend_shared_options=True,
         )
 
     return _pause_heroai_for_action(
@@ -663,7 +676,8 @@ def TargetNearestAndAutoDialog(
                 for button in buttons
             ],
             name="TargetNearestAndAutoDialogSequence",
-        )
+        ),
+        suspend_shared_options=True,
     )
 
 
@@ -684,7 +698,8 @@ def TargetNearestAndSendDialog(
                 RoutinesBT.Player.SendDialog(dialog_id=dialog_id, log=log),
                 _send_multibox_dialog_to_target(dialog_id=dialog_id, log=log),
                 name="TargetNearestAndSendDialogSequence",
-            )
+            ),
+            suspend_shared_options=True,
         )
 
     return _pause_heroai_for_action(
@@ -693,7 +708,8 @@ def TargetNearestAndSendDialog(
             RoutinesBT.Player.InteractTarget(log=log),
             RoutinesBT.Player.SendDialog(dialog_id=dialog_id, log=log),
             name="TargetNearestAndSendDialogSequence",
-        )
+        ),
+        suspend_shared_options=True,
     )
 
 
@@ -708,7 +724,8 @@ def TargetNearestGadgetAndInteract(
             RoutinesBT.Agents.TargetNearestGadgetXY(x=point.x, y=point.y, distance=target_distance, log=log),
             RoutinesBT.Player.InteractTarget(log=log),
             name="TargetNearestGadgetAndInteractSequence",
-        )
+        ),
+        suspend_shared_options=True,
     )
 
 
@@ -718,7 +735,8 @@ def TargetAgentByModelIDAndInteract(modelID_or_encStr: int | str, log: bool = Fa
             RoutinesBT.Agents.TargetAgentByModelID(modelID_or_encStr=modelID_or_encStr, log=log),
             RoutinesBT.Player.InteractTarget(log=log),
             name="TargetAgentByModelIDAndInteractSequence",
-        )
+        ),
+        suspend_shared_options=True,
     )
 
 
@@ -770,7 +788,8 @@ def TargetAgentByModelIDAndAutoDialog(
             RoutinesBT.Composite.Sequence(
                 *steps,
                 name="TargetAgentByModelIDAndAutoDialogSequence",
-            )
+            ),
+            suspend_shared_options=True,
         )
 
     return _pause_heroai_for_action(
@@ -786,7 +805,8 @@ def TargetAgentByModelIDAndAutoDialog(
                 for button in buttons
             ],
             name="TargetAgentByModelIDAndAutoDialogSequence",
-        )
+        ),
+        suspend_shared_options=True,
     )
 
 
@@ -805,7 +825,8 @@ def TargetAgentByModelIDAndSendDialog(
                 RoutinesBT.Player.SendDialog(dialog_id=dialog_id, log=log),
                 _send_multibox_dialog_to_target(dialog_id=dialog_id, log=log),
                 name="TargetAgentByModelIDAndSendDialogSequence",
-            )
+            ),
+            suspend_shared_options=True,
         )
 
     return _pause_heroai_for_action(
@@ -814,7 +835,8 @@ def TargetAgentByModelIDAndSendDialog(
             RoutinesBT.Player.InteractTarget(log=log),
             RoutinesBT.Player.SendDialog(dialog_id=dialog_id, log=log),
             name="TargetAgentByModelIDAndSendDialogSequence",
-        )
+        ),
+        suspend_shared_options=True,
     )
 
 def SendDialog(dialog_id: int | str, log: bool = False, multi_account: bool = False) -> BehaviorTree:
@@ -824,9 +846,13 @@ def SendDialog(dialog_id: int | str, log: bool = False, multi_account: bool = Fa
                 RoutinesBT.Player.SendDialog(dialog_id=dialog_id, log=log),
                 _send_multibox_manual_dialog(dialog_id=dialog_id, log=log),
                 name="SendDialogMultibox",
-            )
+            ),
+            suspend_shared_options=True,
         )
-    return _pause_heroai_for_action(RoutinesBT.Player.SendDialog(dialog_id=dialog_id, log=log))
+    return _pause_heroai_for_action(
+        RoutinesBT.Player.SendDialog(dialog_id=dialog_id, log=log),
+        suspend_shared_options=True,
+    )
 
 def DialogAtXY(
     pos: PointOrPath,
@@ -883,6 +909,256 @@ def StoreFactionData(
     )
 
 
+NORN_HUNTING_PARTY_EFFECT_IDS: tuple[int, ...] = (
+    2469, 2470, 2471, 2472, 2551, 2591, 2592, 2593, 2594, 2595,
+)
+_NORN_SEARCH_RADIUS = 350.0
+_NORN_CHALLENGE_SEARCH_RADIUS = 1200.0
+_NORN_NO_DIALOG_SETTLE_MS = 2_000
+_NORN_DIALOG_TIMEOUT_MS = 8_000
+_NORN_BUTTONLESS_SETTLE_MS = 6_000
+_NORN_CHALLENGE_START_TIMEOUT_MS = 8_000
+_NORN_CHALLENGE_TIMEOUT_MS = 90_000
+_NORN_FRIENDLY_SETTLE_MS = 750
+
+
+def _find_identity_agent(
+    target_xy: tuple[float, float],
+    encoded_name: str | None,
+    model_id: int | None,
+    radius: float,
+) -> int:
+    """Return the living agent nearest ``target_xy`` with the given identity, or 0.
+
+    The encoded name wins when given; the model id is the fallback. Several
+    Norn hunters share one model id, so a map-wide model lookup is not enough.
+    """
+    from Py4GWCoreLib.Agent import Agent
+    from Py4GWCoreLib.AgentArray import AgentArray
+
+    best_id, best_distance = 0, float(radius)
+    for agent_id in AgentArray.GetAgentArray() or []:
+        agent_id = int(agent_id)
+        if agent_id <= 0 or not Agent.IsValid(agent_id) or not Agent.IsLiving(agent_id):
+            continue
+        if encoded_name:
+            if Agent.GetEncNameStrByID(agent_id, literal=True) != encoded_name:
+                continue
+        elif int(Agent.GetModelID(agent_id) or 0) != int(model_id or 0):
+            continue
+        x, y = Agent.GetXY(agent_id)
+        distance = ((x - target_xy[0]) ** 2 + (y - target_xy[1]) ** 2) ** 0.5
+        if distance <= best_distance:
+            best_id, best_distance = agent_id, distance
+    return best_id
+
+
+def _agent_is_hostile(agent_id: int) -> bool:
+    from Py4GWCoreLib.Agent import Agent
+
+    allegiance, _name = Agent.GetAllegiance(agent_id)
+    return int(allegiance or 0) == 3
+
+
+def _blessing_effect_signature(effect_ids: tuple[int, ...]) -> tuple[tuple[int, int], ...]:
+    from Py4GWCoreLib.Effect import Effects
+    from Py4GWCoreLib.Player import Player
+
+    player_id = int(Player.GetAgentID() or 0)
+    wanted = set(effect_ids)
+    observed: set[tuple[int, int]] = set()
+    for effect in [*(Effects.GetEffects(player_id) or []), *(Effects.GetBuffs(player_id) or [])]:
+        skill_id = int(getattr(effect, 'skill_id', 0) or 0)
+        if skill_id in wanted:
+            observed.add((skill_id, int(getattr(effect, 'attribute_level', 0) or 0)))
+    return tuple(sorted(observed))
+
+
+def _take_norn_challenge_blessing(
+    approach: PointOrPath,
+    target_xy: tuple[float, float],
+    encoded_name: str | None,
+    model_id: int | None,
+    effect_ids: tuple[int, ...],
+    log: bool,
+) -> BehaviorTree:
+    """Talk to a Norn hunter; accept, fight, and talk again when challenged.
+
+    No dialog after the first talk means nothing is left to do here (a later
+    hunter, or the blessing is already held), so the step succeeds.
+    """
+    from Py4GWCoreLib.Agent import Agent
+    from Py4GWCoreLib.UIManager import UIManager
+    from Py4GWCoreLib.Py4GWcorelib import Utils
+
+    state: dict[str, object] = {}
+    hunter_key = 'norn_hunter_agent_id'
+    outcome_key = 'norn_blessing_outcome'
+
+    def _resolve(radius: float):
+        def _fn(node: BehaviorTree.Node) -> BehaviorTree.NodeState:
+            agent_id = _find_identity_agent(target_xy, encoded_name, model_id, radius)
+            node.blackboard[hunter_key] = agent_id
+            if agent_id <= 0:
+                node.blackboard[outcome_key] = 'hunter_not_found'
+                return BehaviorTree.NodeState.FAILURE
+            return BehaviorTree.NodeState.SUCCESS
+        return BehaviorTree(BehaviorTree.ActionNode(name='ResolveNornHunter', action_fn=_fn))
+
+    def _talk(radius: float, name: str) -> BehaviorTree:
+        return _pause_heroai_for_action(
+            RoutinesBT.Composite.Sequence(
+                _resolve(radius),
+                Subtree(
+                    name=f'{name}Target',
+                    subtree_fn=lambda node: RoutinesBT.Player.ChangeTarget(
+                        int(node.blackboard.get(hunter_key, 0) or 0), log=log,
+                    ),
+                ),
+                RoutinesBT.Player.InteractTarget(log=log),
+                name=name,
+            ),
+            suspend_shared_options=True,
+        )
+
+    def _wait_for_dialog(final: bool):
+        def _fn(node: BehaviorTree.Node) -> BehaviorTree.NodeState:
+            now = Utils.GetBaseTimestamp()
+            started = int(cast(int, state.setdefault('dialog_started', now)))
+            if not UIManager.IsNPCDialogVisible():
+                state.pop('buttonless_since', None)
+                if now - started >= _NORN_NO_DIALOG_SETTLE_MS:
+                    node.blackboard[outcome_key] = 'no_dialog'
+                    state.pop('dialog_started', None)
+                    return BehaviorTree.NodeState.SUCCESS
+                return BehaviorTree.NodeState.RUNNING
+            if int(UIManager.GetDialogButtonCount() or 0) > 0:
+                node.blackboard[outcome_key] = 'final_choice' if final else 'challenge_offered'
+                state.pop('dialog_started', None)
+                return BehaviorTree.NodeState.SUCCESS
+            since = int(cast(int, state.setdefault('buttonless_since', now)))
+            if now - since >= _NORN_BUTTONLESS_SETTLE_MS:
+                node.blackboard[outcome_key] = 'buttonless_response'
+                state.pop('dialog_started', None)
+                state.pop('buttonless_since', None)
+                return BehaviorTree.NodeState.SUCCESS
+            return BehaviorTree.NodeState.RUNNING
+
+        def _reset_and_wait(node: BehaviorTree.Node) -> BehaviorTree:
+            state.pop('dialog_started', None)
+            state.pop('buttonless_since', None)
+            return BehaviorTree(BehaviorTree.WaitUntilNode(
+                name='WaitForNornDialog',
+                condition_fn=_fn,
+                throttle_interval_ms=100,
+                timeout_ms=_NORN_DIALOG_TIMEOUT_MS + _NORN_BUTTONLESS_SETTLE_MS,
+            ))
+        return Subtree(name='NornDialog', subtree_fn=_reset_and_wait)
+
+    def _accept_challenge() -> BehaviorTree:
+        return _pause_heroai_for_action(
+            RoutinesBT.Player.SendAutomaticDialog(button_number=0, log=log),
+            suspend_shared_options=True,
+        )
+
+    def _challenge_started(node: BehaviorTree.Node) -> BehaviorTree.NodeState:
+        if _blessing_effect_signature(effect_ids) != state.get('baseline_effects'):
+            node.blackboard[outcome_key] = 'blessing_granted'
+            return BehaviorTree.NodeState.SUCCESS
+        agent_id = _find_identity_agent(target_xy, encoded_name, model_id, _NORN_SEARCH_RADIUS)
+        if agent_id > 0 and _agent_is_hostile(agent_id):
+            node.blackboard[outcome_key] = 'challenge_started'
+            return BehaviorTree.NodeState.SUCCESS
+        return BehaviorTree.NodeState.RUNNING
+
+    def _challenge_finished(node: BehaviorTree.Node) -> BehaviorTree.NodeState:
+        now = Utils.GetBaseTimestamp()
+        agent_id = _find_identity_agent(target_xy, encoded_name, model_id, _NORN_CHALLENGE_SEARCH_RADIUS)
+        if agent_id > 0 and not _agent_is_hostile(agent_id):
+            since = int(cast(int, state.setdefault('friendly_since', now)))
+            if now - since >= _NORN_FRIENDLY_SETTLE_MS:
+                state.pop('friendly_since', None)
+                return BehaviorTree.NodeState.SUCCESS
+        else:
+            state.pop('friendly_since', None)
+        return BehaviorTree.NodeState.RUNNING
+
+    def _move_to_hunter(node: BehaviorTree.Node) -> BehaviorTree:
+        agent_id = _find_identity_agent(target_xy, encoded_name, model_id, _NORN_CHALLENGE_SEARCH_RADIUS)
+        if agent_id <= 0:
+            return Failer(name='NornHunterLostAfterChallenge')
+        return Move(pos=Agent.GetXY(agent_id), ignore_destination_obstacles=True, log=log)
+
+    def _final_talk() -> BehaviorTree:
+        def _maybe_choose(node: BehaviorTree.Node) -> BehaviorTree:
+            if node.blackboard.get(outcome_key) == 'final_choice':
+                return _accept_challenge()
+            return Succeeder(name='NornFinalTalkDone')
+        return Sequence(
+            name='NornFinalTalk',
+            children=[
+                Subtree(name='MoveToNornHunter', subtree_fn=_move_to_hunter),
+                _talk(_NORN_CHALLENGE_SEARCH_RADIUS, 'TalkToNornHunterAgain'),
+                _wait_for_dialog(final=True),
+                Subtree(name='NornFinalChoice', subtree_fn=_maybe_choose),
+            ],
+        )
+
+    def _after_challenge_start(node: BehaviorTree.Node) -> BehaviorTree:
+        if node.blackboard.get(outcome_key) != 'challenge_started':
+            return Succeeder(name='NornBlessingGrantedWithoutFight')
+        return Sequence(
+            name='NornChallengeFight',
+            children=[
+                LogMessage(message='Norn challenge accepted; fighting the hunter'),
+                BehaviorTree(BehaviorTree.WaitUntilNode(
+                    name='WaitForNornChallengeEnd',
+                    condition_fn=_challenge_finished,
+                    throttle_interval_ms=100,
+                    timeout_ms=_NORN_CHALLENGE_TIMEOUT_MS,
+                )),
+                _final_talk(),
+            ],
+        )
+
+    def _after_first_talk(node: BehaviorTree.Node) -> BehaviorTree:
+        if node.blackboard.get(outcome_key) != 'challenge_offered':
+            return Succeeder(name='NornNothingToChallenge')
+        return Sequence(
+            name='NornChallenge',
+            children=[
+                _accept_challenge(),
+                BehaviorTree(BehaviorTree.WaitUntilNode(
+                    name='WaitForNornChallengeStart',
+                    condition_fn=_challenge_started,
+                    throttle_interval_ms=100,
+                    timeout_ms=_NORN_CHALLENGE_START_TIMEOUT_MS,
+                )),
+                Subtree(name='NornChallengeFightOrDone', subtree_fn=_after_challenge_start),
+            ],
+        )
+
+    def _store_baseline(node: BehaviorTree.Node) -> BehaviorTree.NodeState:
+        state.clear()
+        state['baseline_effects'] = _blessing_effect_signature(effect_ids)
+        node.blackboard.pop(outcome_key, None)
+        return BehaviorTree.NodeState.SUCCESS
+
+    return Sequence(
+        name='Take Norn Blessing',
+        children=[
+            BehaviorTree(BehaviorTree.ActionNode(name='StoreNornBlessingBaseline', action_fn=_store_baseline)),
+            Move(pos=approach, ignore_destination_obstacles=True, log=log),
+            _wait_until_player_stops_moving(log=log),
+            Wait(_POST_MOVEMENT_SETTLE_MS, log=log),
+            LogMessage(message='Obtaining Norn blessing'),
+            _talk(_NORN_SEARCH_RADIUS, 'TalkToNornHunter'),
+            _wait_for_dialog(final=False),
+            Subtree(name='NornChallengeOrDone', subtree_fn=_after_first_talk),
+        ],
+    )
+
+
 def TakeBlessing(
     pos: PointOrPath,
     faction: str | None = None,
@@ -893,7 +1169,34 @@ def TakeBlessing(
     log: bool = False,
     pre_dialog_wait_ms: int = 125,
     post_dialog_wait_ms: int = 125,
+    *,
+    norn_challenge: bool = False,
+    target_xy: tuple[float, float] | None = None,
+    encoded_name: str | None = None,
+    model_id: int | None = None,
+    effect_ids: SequenceABC[int] = NORN_HUNTING_PARTY_EFFECT_IDS,
 ) -> BehaviorTree:
+    """Walk to ``pos``, talk to the blessing NPC there, and take its blessing.
+
+    ``faction`` selects the Luxon/Kurzick priest flow. ``norn_challenge=True``
+    selects the Norn hunter flow: ``pos`` is the approach point, the hunter is
+    the agent matching ``encoded_name`` (or ``model_id``) nearest ``target_xy``,
+    and an accepted challenge is fought by HeroAI before talking again.
+    """
+    if norn_challenge:
+        if faction:
+            raise ValueError('norn_challenge does not take a faction.')
+        if not encoded_name and not model_id:
+            raise ValueError('norn_challenge needs encoded_name or model_id.')
+        return _take_norn_challenge_blessing(
+            approach=pos,
+            target_xy=target_xy if target_xy is not None else (_final_point(pos).x, _final_point(pos).y),
+            encoded_name=encoded_name or None,
+            model_id=int(model_id or 0) or None,
+            effect_ids=tuple(int(effect_id) for effect_id in effect_ids),
+            log=log,
+        )
+
     faction_name = str(faction or '').strip().lower()
     if faction_name and faction_name not in {'luxon', 'kurzick'}:
         raise ValueError("faction must be 'luxon', 'kurzick', or empty.")
@@ -947,34 +1250,40 @@ def TakeBlessing(
             MoveAndInteract(pos=pos, log=log),
             LogMessage(message='Obtaining blessing'),
             Wait(pre_dialog_wait_ms, log=log),
-            *(
-                [
-                    _capture_current_target(),
-                    RoutinesBT.Composite.Sequence(
-                        *[
-                            RoutinesBT.Player.SendAutomaticDialog(
-                                button_number=int(button),
-                                log=log,
-                            )
-                            for button in ([buttons] if isinstance(buttons, int) else list(buttons))
-                        ],
-                        _send_multibox_get_blessing_with_target(
-                            buttons=[buttons] if isinstance(buttons, int) else list(buttons),
-                            log=log,
-                        ),
-                        name='TakeBlessingMultiboxSequence',
+            _pause_heroai_for_action(
+                RoutinesBT.Composite.Sequence(
+                    *(
+                        [
+                            _capture_current_target(),
+                            RoutinesBT.Composite.Sequence(
+                                *[
+                                    RoutinesBT.Player.SendAutomaticDialog(
+                                        button_number=int(button),
+                                        log=log,
+                                    )
+                                    for button in ([buttons] if isinstance(buttons, int) else list(buttons))
+                                ],
+                                _send_multibox_get_blessing_with_target(
+                                    buttons=[buttons] if isinstance(buttons, int) else list(buttons),
+                                    log=log,
+                                ),
+                                name='TakeBlessingMultiboxSequence',
+                            ),
+                        ]
+                        if multi_account
+                        else [
+                            *[
+                                RoutinesBT.Player.SendAutomaticDialog(
+                                    button_number=int(button),
+                                    log=log,
+                                )
+                                for button in ([buttons] if isinstance(buttons, int) else list(buttons))
+                            ]
+                        ]
                     ),
-                ]
-                if multi_account
-                else [
-                    *[
-                        RoutinesBT.Player.SendAutomaticDialog(
-                            button_number=int(button),
-                            log=log,
-                        )
-                        for button in ([buttons] if isinstance(buttons, int) else list(buttons))
-                    ]
-                ]
+                    name='TakeBlessingDialogGuard',
+                ),
+                suspend_shared_options=True,
             ),
             Wait(post_dialog_wait_ms, log=log),
         ],
@@ -1075,8 +1384,21 @@ def Travel(
         name="TravelAndSetHardMode",
     )
 
-def TravelGH() -> BehaviorTree:
-    return RoutinesBT.Map.TravelGH()
+def TravelGH(
+    log: bool = False,
+    wait_time: int = 1000,
+    timeout: int = 15000,
+    *,
+    skip_without_guild: bool = False,
+    fail_on_timeout: bool = True,
+) -> BehaviorTree:
+    return RoutinesBT.Map.TravelGH(
+        log=log,
+        wait_time=wait_time,
+        timeout=timeout,
+        skip_without_guild=skip_without_guild,
+        fail_on_timeout=fail_on_timeout,
+    )
 
 def LeaveGH() -> BehaviorTree:
     return RoutinesBT.Map.LeaveGH()
@@ -1155,6 +1477,91 @@ def WaitForMapLoad(map_id: int = 0, timeout_ms: int = 30000, map_name: str = "")
 def WaitForMapToChange(map_id: int, timeout_ms: int = 30000, map_name: str = "") -> BehaviorTree:
     return WaitForMapLoad(map_id=map_id, timeout_ms=timeout_ms, map_name=map_name)
 
+
+def RunUntilMapLoad(
+    child: BehaviorTree | BehaviorTree.Node,
+    map_id: int,
+    timeout_ms: int = 120000,
+    name: str = "RunUntilMapLoad",
+) -> BehaviorTree:
+    """
+    Run `child` on the current map until `map_id` loads, then stop it and succeed.
+
+    Use this around a route that a map transition ends, such as a quest that
+    teleports the party out once it is completed. Without it, the rest of the
+    route runs in the new map, walks toward coordinates of the old one, and
+    fails the step.
+
+    - `child` only ticks while the map it started on is loaded.
+    - Once `map_id` (or a seasonal variant of it) is loaded, `child` is reset
+      and the node succeeds. Follow it with `WaitForMapLoad` when the next step
+      needs the party loaded.
+    - If `child` finishes first, the node keeps waiting for `map_id` and fails
+      after `timeout_ms`.
+    - A failure of `child`, or a load into any other map, fails the node.
+    """
+    from Py4GWCoreLib.Map import Map
+    from Py4GWCoreLib.py4gwcorelib_src.Utils import Utils
+
+    child_node = Node(child)
+
+    class _RunUntilMapLoadNode(BehaviorTree.Node):
+        def __init__(self) -> None:
+            super().__init__(name=name, node_type="RunUntilMapLoad", node_category="decorator")
+            self.child: BehaviorTree.Node = child_node
+            self._start_map_id: int = 0
+            self._wait_started_ms: int | None = None
+
+        def get_children(self) -> list[BehaviorTree.Node]:
+            return [self.child]
+
+        def reset(self) -> None:
+            super().reset()
+            self.child.reset()
+            self._start_map_id = 0
+            self._wait_started_ms = None
+
+        def _finish(self, state: BehaviorTree.NodeState, message: str = "") -> BehaviorTree.NodeState:
+            if message:
+                PySystem.Console.Log(name, message, PySystem.Console.MessageType.Warning)
+            self.reset()
+            return state
+
+        def _tick_impl(self) -> BehaviorTree.NodeState:
+            current_map_id = int(Map.GetMapID() or 0)
+            if current_map_id == 0:
+                return BehaviorTree.NodeState.RUNNING
+
+            if Map.IsMapIDMatch(current_map_id, map_id):
+                return self._finish(BehaviorTree.NodeState.SUCCESS)
+
+            if self._start_map_id == 0:
+                self._start_map_id = current_map_id
+            elif current_map_id != self._start_map_id:
+                return self._finish(
+                    BehaviorTree.NodeState.FAILURE,
+                    f"Expected map {map_id} to load, but map {current_map_id} loaded instead.",
+                )
+
+            if self._wait_started_ms is None:
+                self.child.blackboard = self.blackboard
+                result = self.child.tick()
+                if result == BehaviorTree.NodeState.FAILURE:
+                    return self._finish(BehaviorTree.NodeState.FAILURE)
+                if result == BehaviorTree.NodeState.RUNNING:
+                    return BehaviorTree.NodeState.RUNNING
+                self._wait_started_ms = int(Utils.GetBaseTimestamp())
+
+            if int(Utils.GetBaseTimestamp()) - self._wait_started_ms >= timeout_ms:
+                return self._finish(
+                    BehaviorTree.NodeState.FAILURE,
+                    f"Map {map_id} did not load within {timeout_ms}ms after the route finished.",
+                )
+            return BehaviorTree.NodeState.RUNNING
+
+    return BehaviorTree(_RunUntilMapLoadNode())
+
+
 def WaitUntilCharacterSelect(timeout_ms: int = 45000) -> BehaviorTree:
     return RoutinesBT.Player.WaitUntilCharacterSelect(timeout_ms=timeout_ms,)
 
@@ -1166,7 +1573,10 @@ def Move(
     flag_heroes_to_waypoint: bool = False,
     log: bool = False,
     ignore_destination_obstacles: bool = False,
-    destination_obstacle_ignore_distance: float = Range.Earshot.value
+    destination_obstacle_ignore_distance: float = Range.Earshot.value,
+    ignore_destination_npcs: bool = True,
+    ignore_destination_gadgets: bool = True,
+    avoid_obstacles: bool = True,
 ) -> BehaviorTree:
     return _movement_with_runtime_pause(
         "Move",
@@ -1177,12 +1587,15 @@ def Move(
             flag_heroes_to_waypoint=flag_heroes_to_waypoint,
             ignore_destination_obstacles=ignore_destination_obstacles,
             destination_obstacle_ignore_distance=destination_obstacle_ignore_distance,
+            ignore_destination_npcs=ignore_destination_npcs,
+            ignore_destination_gadgets=ignore_destination_gadgets,
+            avoid_obstacles=avoid_obstacles,
             log=log,
         ),
         pause_on_combat=pause_on_combat,
     )
 
-def MoveDirect(pos: PointOrPath, pause_on_combat: bool | None = None, flag_heroes_to_waypoint: bool = False, log: bool = False) -> BehaviorTree:
+def MoveDirect(pos: PointOrPath, pause_on_combat: bool | None = None, flag_heroes_to_waypoint: bool = False, log: bool = False, *, strict_path: bool = False) -> BehaviorTree:
     return _movement_with_runtime_pause(
         "MoveDirect",
         lambda resolved_pause: RoutinesBT.Movement.MoveDirect(
@@ -1190,6 +1603,7 @@ def MoveDirect(pos: PointOrPath, pause_on_combat: bool | None = None, flag_heroe
             pause_on_combat=resolved_pause,
             flag_heroes_to_waypoint=flag_heroes_to_waypoint,
             log=log,
+            strict_path=strict_path,
         ),
         pause_on_combat=pause_on_combat,
     )
@@ -1211,6 +1625,7 @@ def MoveAndExitMap(
             flag_heroes_to_waypoint=flag_heroes_to_waypoint,
             ignore_destination_obstacles=True,
             destination_obstacle_ignore_distance=destination_obstacle_ignore_distance,
+            avoid_obstacles=False,
             log=log,
         ),
         WaitForMapLoad(
@@ -1227,6 +1642,7 @@ def MoveAndKill(
     flag_heroes_to_waypoint: bool = False,
     move_tolerance: float = 150.0,
     log: bool = False,
+    avoid_obstacles: bool = True,
 ) -> BehaviorTree:
     return _movement_with_runtime_pause(
         "MoveAndKill",
@@ -1236,6 +1652,7 @@ def MoveAndKill(
             pause_on_combat=resolved_pause,
             flag_heroes_to_waypoint=flag_heroes_to_waypoint,
             move_tolerance=move_tolerance,
+            avoid_obstacles=avoid_obstacles,
             log=log,
         ),
         pause_on_combat=pause_on_combat,
@@ -1250,6 +1667,7 @@ def VanquishNode(
     name: str = 'VanquishNode',
     move_tolerance: float = 150.0,
     log: bool = False,
+    avoid_obstacles: bool = True,
 ) -> BehaviorTree:
     resolved_children: list[BehaviorTree | BehaviorTree.Node] = []
 
@@ -1268,6 +1686,7 @@ def VanquishNode(
                 pause_on_combat=step_pause_on_combat,
                 flag_heroes_to_waypoint=step_flag_heroes_to_waypoint,
                 move_tolerance=move_tolerance,
+                avoid_obstacles=avoid_obstacles,
                 log=log,
             )
         )
@@ -1339,7 +1758,16 @@ def MoveAndInteractWithGadget(
     multi_account: bool = False,
     include_self: bool = True,
     log: bool = False,
+    ignore_destination_npcs: bool = False,
+    ignore_destination_gadgets: bool = True,
+    suspend_hero_ai: bool = True,
 ) -> BehaviorTree:
+    """Move to a gadget while still avoiding destination-side NPCs by default.
+
+    HeroAI is temporarily suspended on the local account during the actual
+    interaction by default, then restored to its exact previous state.
+    """
+
     def _build(resolved_pause: bool) -> BehaviorTree:
         interaction_tree = RoutinesBT.Agents.MoveAndInteractWithGadget(
             pos=pos,
@@ -1353,6 +1781,7 @@ def MoveAndInteractWithGadget(
             multi_account=multi_account,
             include_self=include_self,
             log=log,
+            suspend_hero_ai=suspend_hero_ai,
         )
 
         if pos is None:
@@ -1365,6 +1794,8 @@ def MoveAndInteractWithGadget(
                 tolerance=move_tolerance,
                 flag_heroes_to_waypoint=flag_heroes_to_waypoint,
                 ignore_destination_obstacles=True,
+                ignore_destination_npcs=ignore_destination_npcs,
+                ignore_destination_gadgets=ignore_destination_gadgets,
                 log=log,
             ),
             _wait_until_player_stops_moving(log=log),
@@ -1979,11 +2410,9 @@ def Resign(
             )
         )
 
-    children: list[BehaviorTree | BehaviorTree.Node] = []
-    children.append(LogMessage(message="Resign initiated"))
-    children.append(_set_wipe_recovery_suppressed(True))
+    resign_steps: list[BehaviorTree | BehaviorTree.Node] = []
     if multi_account:
-        children.append(
+        resign_steps.append(
             RoutinesBT.Multibox.ResignAllAccounts(
                 refs_blackboard_key='__resign_message_refs',
                 timeout_ms=timeout_ms,
@@ -1992,7 +2421,7 @@ def Resign(
                 aftercast_ms=aftercast_ms,
             )
         )
-    children.append(
+    resign_steps.append(
         RoutinesBT.Shared.SendAndWait(
             command=SharedCommandType.Resign,
             include_self=True,
@@ -2004,19 +2433,39 @@ def Resign(
         )
     )
     if wait_for_map_load:
-        children.append(
+        resign_steps.append(
             WaitForMapLoad(
                 map_id=0 if target_map_id is None else int(target_map_id),
                 timeout_ms=timeout_ms,
                 map_name='' if target_map_name is None else str(target_map_name),
             )
         )
-    children.append(_set_wipe_recovery_suppressed(False))
-    children.append(LogMessage(message="Resign completed"))
 
+    # The suppression flag must be released on failure too: a failed resign
+    # that left it set would silence PartyWipeRecoveryService for every later
+    # run until the planner restarted, so a real wipe went unhandled.
     return Sequence(
         name="Resign",
-        children=children,
+        children=[
+            LogMessage(message="Resign initiated"),
+            _set_wipe_recovery_suppressed(True),
+            Selector(
+                name="ResignOrReleaseSuppression",
+                children=[
+                    Sequence(name="ResignSteps", children=resign_steps),
+                    Sequence(
+                        name="ResignFailed",
+                        children=[
+                            _set_wipe_recovery_suppressed(False),
+                            LogMessage(message="Resign failed; party wipe recovery re-enabled"),
+                            Failer(name="ResignFailed"),
+                        ],
+                    ),
+                ],
+            ),
+            _set_wipe_recovery_suppressed(False),
+            LogMessage(message="Resign completed"),
+        ],
     )
 
 def _flag_heroai_accounts_by_party_position(
@@ -2956,4 +3405,28 @@ def IsQuestState(
         quest_id=quest_id,
         state=state,
         log=log,
+    )
+
+def FaceAndHold(
+    pos: PointOrPath,
+    *,
+    facing_angle: float | None = None,
+    facing_move_position: PointOrPath | None = None,
+    hold_ms: int = 1000,
+    position_tolerance: float = 25.0,
+    angle_tolerance: float = 0.08,
+) -> BehaviorTree:
+    position = PointPath.as_path(pos)
+    facing = PointPath.as_path(facing_move_position) if facing_move_position is not None else []
+    if len(position) != 1 or (facing_move_position is not None and len(facing) != 1):
+        raise ValueError("Facing hold requires exactly one position per coordinate role.")
+    return _pause_heroai_for_action(
+        BTMovement.FaceAndHold(
+            position[0], facing_angle=facing_angle,
+            facing_move_position=facing[0] if facing else None,
+            hold_ms=hold_ms, position_tolerance=position_tolerance,
+            angle_tolerance=angle_tolerance,
+        ),
+        suspend_shared_options=True,
+        restore_on_reset=True,
     )

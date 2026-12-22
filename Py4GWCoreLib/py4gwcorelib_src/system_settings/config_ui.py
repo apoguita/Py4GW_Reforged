@@ -11,6 +11,7 @@ import PyImGui
 from Py4GWCoreLib import ImGui
 
 from . import model
+from .window import SystemSettingsWindow
 
 _INFRA_COLOR = (0.95, 0.75, 0.35, 1.0)
 _MUTED_COLOR = (0.60, 0.60, 0.65, 1.0)
@@ -74,6 +75,21 @@ def _draw_listener(controller, cat: "model.Category", lsn: "model.Listener") -> 
             _draw_option(controller, cat, lsn, opt)
 
 
+def _draw_listener_with_extras(controller, cat: "model.Category", lsn: "model.Listener") -> None:
+    """Draw a native listener section plus any Python-side option that extends it."""
+    _draw_listener(controller, cat, lsn)
+    if lsn.name != "auto_open_locked_chest":
+        return
+    PyImGui.spacing()
+    PyImGui.separator()
+    try:
+        from Py4GWCoreLib.py4gwcorelib_src.system_settings.auto_click_chests import config_ui as chests_ui
+
+        chests_ui.draw_options()
+    except Exception as exc:
+        PyImGui.text_colored("Auto-click chests failed to draw: %s" % exc, ERR_COLOR)
+
+
 def _draw_chat_commands_monitor() -> None:
     """Read-only view of the ChatCommands registry: usable commands, their aliases, the callee
     they dispatch to, and how many times each has fired."""
@@ -120,20 +136,29 @@ def _draw_chat_commands_monitor() -> None:
 
 def build_window(controller) -> "ImGui.SidebarWindow":
     """Construct the settings :class:`SidebarWindow` from the catalog (pure construction)."""
-    win = ImGui.SidebarWindow(
+    category_by_title = {cat.title: cat for cat in model.CATALOG}
+
+    def _save_group_state(title: str, is_open: bool) -> None:
+        cat = category_by_title.get(title)
+        if cat is not None:
+            controller.set_group_open(cat.key, is_open)
+
+    win = SystemSettingsWindow(
         "System Settings",
         sidebar_width=240.0,
         content_width=520.0,
         height=560.0,
         collapsible_groups=True,
         show_search=True,
+        on_group_open=_save_group_state,
         on_close=controller.close,   # the window's X hides it (same as toggling the cog off)
     )
     for cat in model.CATALOG:
         group = win.add_group(cat.title, icon=_glyph(cat.icon))
+        win.set_group_open(cat.title, controller.is_group_open(cat.key))
         if cat.key == "map":
             try:
-                from Py4GWCoreLib.py4gwcorelib_src.map_utilities import config_ui as map_ui
+                from Py4GWCoreLib.py4gwcorelib_src.system_settings.map_utilities import config_ui as map_ui
 
                 map_ui.add_sections(win, group)
             except Exception as exc:
@@ -146,7 +171,7 @@ def build_window(controller) -> "ImGui.SidebarWindow":
                     win.add_section(group, _label,
                                     (lambda e=_err: PyImGui.text_colored("Failed to build: %s" % e, ERR_COLOR)))
             try:
-                from Py4GWCoreLib.py4gwcorelib_src.title_on_map_load import config_ui as title_ui
+                from Py4GWCoreLib.py4gwcorelib_src.system_settings.title_on_map_load import config_ui as title_ui
 
                 title_ui.add_sections(win, group)
             except Exception as exc:
@@ -157,13 +182,25 @@ def build_window(controller) -> "ImGui.SidebarWindow":
                 _err = str(exc)
                 win.add_section(group, "Title On Map Load",
                                 (lambda e=_err: PyImGui.text_colored("Failed to build: %s" % e, ERR_COLOR)))
+            try:
+                from Py4GWCoreLib.py4gwcorelib_src.system_settings.travel_on_character_load import config_ui as travel_ui
+
+                travel_ui.add_sections(win, group)
+            except Exception as exc:
+                import traceback
+
+                _log("Map & Missions / Travel On Character Load section failed to build: %r" % (exc,))
+                _log(traceback.format_exc())
+                _err = str(exc)
+                win.add_section(group, "Travel On Character Load",
+                                (lambda e=_err: PyImGui.text_colored("Failed to build: %s" % e, ERR_COLOR)))
         if cat.key == "agents":
             # Custom category rendered by the name_obfuscation feature. Lazy import keeps this module
             # (and the launch_bar toggle path that imports the controller) free of that package until
             # the window is actually built. Never swallow a build failure silently — an empty section
             # with no error is undebuggable; surface it (and add a visible placeholder section).
             try:
-                from Py4GWCoreLib.py4gwcorelib_src.name_obfuscation import config_ui as no_ui
+                from Py4GWCoreLib.py4gwcorelib_src.system_settings.name_obfuscation import config_ui as no_ui
 
                 no_ui.add_sections(win, group)
             except Exception as exc:
@@ -175,7 +212,7 @@ def build_window(controller) -> "ImGui.SidebarWindow":
                 win.add_section(group, "Name Obfuscation",
                                 (lambda e=_err: PyImGui.text_colored("Failed to build: %s" % e, ERR_COLOR)))
             try:
-                from Py4GWCoreLib.py4gwcorelib_src.agent_recolor import config_ui as ar_ui
+                from Py4GWCoreLib.py4gwcorelib_src.system_settings.agent_recolor import config_ui as ar_ui
 
                 ar_ui.add_sections(win, group)
             except Exception as exc:
@@ -189,7 +226,7 @@ def build_window(controller) -> "ImGui.SidebarWindow":
             continue
         if cat.key == "camera":
             try:
-                from Py4GWCoreLib.py4gwcorelib_src.camera_smoothing import config_ui as camera_ui
+                from Py4GWCoreLib.py4gwcorelib_src.system_settings.camera_smoothing import config_ui as camera_ui
 
                 camera_ui.add_sections(win, group)
             except Exception as exc:
@@ -203,7 +240,7 @@ def build_window(controller) -> "ImGui.SidebarWindow":
             continue
         if cat.key == "system":
             try:
-                from Py4GWCoreLib.py4gwcorelib_src.window_renamer import config_ui as renamer_ui
+                from Py4GWCoreLib.py4gwcorelib_src.system_settings.window_renamer import config_ui as renamer_ui
 
                 renamer_ui.add_sections(win, group)
             except Exception as exc:
@@ -215,9 +252,41 @@ def build_window(controller) -> "ImGui.SidebarWindow":
                 win.add_section(group, "Window Renamer",
                                 (lambda e=_err: PyImGui.text_colored("Failed to build: %s" % e, ERR_COLOR)))
             continue
+        if cat.key == "items":
+            # Keep the category's native listener sections visible alongside the
+            # custom Inventory Features sections. Previously this branch ended in
+            # `continue` before `cat.listeners` were rendered, which hid options
+            # such as "Skip gold/green sell confirmation" and
+            # "Auto-open locked chests" from System Settings.
+            for lsn in cat.listeners:
+                win.add_account_section(
+                    group,
+                    "listener.%s" % lsn.name,
+                    lsn.label,
+                    (lambda c=controller, ca=cat, ls=lsn: _draw_listener_with_extras(c, ca, ls)),
+                )
+
+            for label, module_path in (
+                ("Inventory Features", "Py4GWCoreLib.py4gwcorelib_src.system_settings.inventory.config_ui"),
+                ("Identification", "Py4GWCoreLib.py4gwcorelib_src.system_settings.identification.config_ui"),
+                ("Salvage", "Py4GWCoreLib.py4gwcorelib_src.system_settings.salvage.config_ui"),
+            ):
+                try:
+                    import importlib
+
+                    importlib.import_module(module_path).add_sections(win, group)
+                except Exception as exc:
+                    import traceback
+
+                    _log("Items / %s section failed to build: %r" % (label, exc))
+                    _log(traceback.format_exc())
+                    _err = str(exc)
+                    win.add_section(group, label,
+                                    (lambda e=_err: PyImGui.text_colored("Failed to build: %s" % e, ERR_COLOR)))
+            continue
         if cat.key == "skills":
             try:
-                from Py4GWCoreLib.py4gwcorelib_src.skillbar_plus import config_ui as sbp_ui
+                from Py4GWCoreLib.py4gwcorelib_src.system_settings.skillbar_plus import config_ui as sbp_ui
 
                 sbp_ui.add_sections(win, group)
             except Exception as exc:
@@ -232,10 +301,10 @@ def build_window(controller) -> "ImGui.SidebarWindow":
             # Each subcategory is built independently, so a failure in one still leaves the others
             # usable. Never swallow a build failure silently -- surface it as a visible section.
             for label, module_path in (
-                ("Loot Filter Factory", "Py4GWCoreLib.py4gwcorelib_src.loot_filter_factory.config_ui"),
-                ("Beacons", "Py4GWCoreLib.py4gwcorelib_src.beacons.config_ui"),
-                ("Loot Filters", "Py4GWCoreLib.py4gwcorelib_src.loot_filters.config_ui"),
-                ("Recolor & Beacons", "Py4GWCoreLib.py4gwcorelib_src.recolor_beacons.config_ui"),
+                ("Loot Filter Factory", "Py4GWCoreLib.py4gwcorelib_src.system_settings.loot_filter_factory.config_ui"),
+                ("Beacons", "Py4GWCoreLib.py4gwcorelib_src.system_settings.beacons.config_ui"),
+                ("Loot Filters", "Py4GWCoreLib.py4gwcorelib_src.system_settings.loot_filters.config_ui"),
+                ("Recolor & Beacons", "Py4GWCoreLib.py4gwcorelib_src.system_settings.recolor_beacons.config_ui"),
             ):
                 try:
                     import importlib
@@ -255,8 +324,9 @@ def build_window(controller) -> "ImGui.SidebarWindow":
             continue
         for lsn in cat.listeners:
             # Bind each section to its own listener via default args (avoid late-binding capture).
-            win.add_section(
+            win.add_account_section(
                 group,
+                "listener.%s" % lsn.name,
                 lsn.label,
                 (lambda c=controller, ca=cat, ls=lsn: _draw_listener(c, ca, ls)),
             )

@@ -5,4 +5,5 @@ evidence. Treat plans and archived documents as historical or proposed unless
 their status says otherwise.
 
 - `redesign/` contains the active redesign record set.
-- `redesign/archive/` preserves prior designs, audits, and derived data.
+- `plans/` contains proposed migrations for Inventory+ and related item-management behavior.
+- `../../archive/loot/redesign/` preserves prior designs, audits, and derived data.

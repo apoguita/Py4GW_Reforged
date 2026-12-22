@@ -11,7 +11,7 @@ from Py4GWCoreLib.GlobalCache.HexRemovalPriority import HexRemovalPriority, cast
 from Py4GWCoreLib.Builds.Skills._whiteboard import coordinates_whiteboard_skill_target
 
 if TYPE_CHECKING:
-    from HeroAI.custom_skill_src.skill_types import CustomSkill
+    from Py4GWCoreLib.HeroAI.custom_skill_src.skill_types import CustomSkill
     from Py4GWCoreLib.BuildMgr import BuildMgr
 
 __all__ = ["SmitingPrayers"]
@@ -296,6 +296,35 @@ class SmitingPrayers:
         return (yield from self.build.CastSkillIDAndRestoreTarget(
             skill_id=smite_condition_id,
             target_agent_id=target_agent_id,
+            log=False,
+            aftercast_delay=250,
+        ))
+
+    def Symbol_of_Wrath(self) -> BuildCoroutine:
+        symbol_of_wrath_id: int = Skill.GetID("Symbol_of_Wrath")
+
+        if not self.build.IsSkillEquipped(symbol_of_wrath_id):
+            return False
+        if not self.build.CanCastSkillID(symbol_of_wrath_id):
+            return False
+        if not self.build.IsInAggro():
+            return False
+
+        player_x, player_y = Player.GetXY()
+        enemy_array = Routines.Agents.GetFilteredEnemyArray(
+            player_x,
+            player_y,
+            Range.Adjacent.value,
+        )
+        enemy_array = AgentArray.Filter.ByCondition(
+            enemy_array,
+            lambda agent_id: Agent.IsValid(agent_id) and Agent.IsAlive(agent_id),
+        )
+        if not enemy_array:
+            return False
+
+        return (yield from self.build.CastSkillID(
+            skill_id=symbol_of_wrath_id,
             log=False,
             aftercast_delay=250,
         ))
