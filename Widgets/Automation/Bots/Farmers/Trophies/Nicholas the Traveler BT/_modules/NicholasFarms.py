@@ -1451,7 +1451,7 @@ FARMS: tuple[FarmDefinition, ...] = (
         exchange_source_file='',
     ),
     FarmDefinition(
-        key='guardian_moss',
+        key='guardian_moss_maatu_keep',
         name='Guardian Moss',
         model_id=ModelID.Guardian_Moss,
         default_target=5,
