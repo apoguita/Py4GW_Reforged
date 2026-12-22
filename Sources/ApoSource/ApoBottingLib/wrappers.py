@@ -909,6 +909,256 @@ def StoreFactionData(
     )
 
 
+NORN_HUNTING_PARTY_EFFECT_IDS: tuple[int, ...] = (
+    2469, 2470, 2471, 2472, 2551, 2591, 2592, 2593, 2594, 2595,
+)
+_NORN_SEARCH_RADIUS = 350.0
+_NORN_CHALLENGE_SEARCH_RADIUS = 1200.0
+_NORN_NO_DIALOG_SETTLE_MS = 2_000
+_NORN_DIALOG_TIMEOUT_MS = 8_000
+_NORN_BUTTONLESS_SETTLE_MS = 6_000
+_NORN_CHALLENGE_START_TIMEOUT_MS = 8_000
+_NORN_CHALLENGE_TIMEOUT_MS = 90_000
+_NORN_FRIENDLY_SETTLE_MS = 750
+
+
+def _find_identity_agent(
+    target_xy: tuple[float, float],
+    encoded_name: str | None,
+    model_id: int | None,
+    radius: float,
+) -> int:
+    """Return the living agent nearest ``target_xy`` with the given identity, or 0.
+
+    The encoded name wins when given; the model id is the fallback. Several
+    Norn hunters share one model id, so a map-wide model lookup is not enough.
+    """
+    from Py4GWCoreLib.Agent import Agent
+    from Py4GWCoreLib.AgentArray import AgentArray
+
+    best_id, best_distance = 0, float(radius)
+    for agent_id in AgentArray.GetAgentArray() or []:
+        agent_id = int(agent_id)
+        if agent_id <= 0 or not Agent.IsValid(agent_id) or not Agent.IsLiving(agent_id):
+            continue
+        if encoded_name:
+            if Agent.GetEncNameStrByID(agent_id, literal=True) != encoded_name:
+                continue
+        elif int(Agent.GetModelID(agent_id) or 0) != int(model_id or 0):
+            continue
+        x, y = Agent.GetXY(agent_id)
+        distance = ((x - target_xy[0]) ** 2 + (y - target_xy[1]) ** 2) ** 0.5
+        if distance <= best_distance:
+            best_id, best_distance = agent_id, distance
+    return best_id
+
+
+def _agent_is_hostile(agent_id: int) -> bool:
+    from Py4GWCoreLib.Agent import Agent
+
+    allegiance, _name = Agent.GetAllegiance(agent_id)
+    return int(allegiance or 0) == 3
+
+
+def _blessing_effect_signature(effect_ids: tuple[int, ...]) -> tuple[tuple[int, int], ...]:
+    from Py4GWCoreLib.Effect import Effects
+    from Py4GWCoreLib.Player import Player
+
+    player_id = int(Player.GetAgentID() or 0)
+    wanted = set(effect_ids)
+    observed: set[tuple[int, int]] = set()
+    for effect in [*(Effects.GetEffects(player_id) or []), *(Effects.GetBuffs(player_id) or [])]:
+        skill_id = int(getattr(effect, 'skill_id', 0) or 0)
+        if skill_id in wanted:
+            observed.add((skill_id, int(getattr(effect, 'attribute_level', 0) or 0)))
+    return tuple(sorted(observed))
+
+
+def _take_norn_challenge_blessing(
+    approach: PointOrPath,
+    target_xy: tuple[float, float],
+    encoded_name: str | None,
+    model_id: int | None,
+    effect_ids: tuple[int, ...],
+    log: bool,
+) -> BehaviorTree:
+    """Talk to a Norn hunter; accept, fight, and talk again when challenged.
+
+    No dialog after the first talk means nothing is left to do here (a later
+    hunter, or the blessing is already held), so the step succeeds.
+    """
+    from Py4GWCoreLib.Agent import Agent
+    from Py4GWCoreLib.UIManager import UIManager
+    from Py4GWCoreLib.Py4GWcorelib import Utils
+
+    state: dict[str, object] = {}
+    hunter_key = 'norn_hunter_agent_id'
+    outcome_key = 'norn_blessing_outcome'
+
+    def _resolve(radius: float):
+        def _fn(node: BehaviorTree.Node) -> BehaviorTree.NodeState:
+            agent_id = _find_identity_agent(target_xy, encoded_name, model_id, radius)
+            node.blackboard[hunter_key] = agent_id
+            if agent_id <= 0:
+                node.blackboard[outcome_key] = 'hunter_not_found'
+                return BehaviorTree.NodeState.FAILURE
+            return BehaviorTree.NodeState.SUCCESS
+        return BehaviorTree(BehaviorTree.ActionNode(name='ResolveNornHunter', action_fn=_fn))
+
+    def _talk(radius: float, name: str) -> BehaviorTree:
+        return _pause_heroai_for_action(
+            RoutinesBT.Composite.Sequence(
+                _resolve(radius),
+                Subtree(
+                    name=f'{name}Target',
+                    subtree_fn=lambda node: RoutinesBT.Player.ChangeTarget(
+                        int(node.blackboard.get(hunter_key, 0) or 0), log=log,
+                    ),
+                ),
+                RoutinesBT.Player.InteractTarget(log=log),
+                name=name,
+            ),
+            suspend_shared_options=True,
+        )
+
+    def _wait_for_dialog(final: bool):
+        def _fn(node: BehaviorTree.Node) -> BehaviorTree.NodeState:
+            now = Utils.GetBaseTimestamp()
+            started = int(cast(int, state.setdefault('dialog_started', now)))
+            if not UIManager.IsNPCDialogVisible():
+                state.pop('buttonless_since', None)
+                if now - started >= _NORN_NO_DIALOG_SETTLE_MS:
+                    node.blackboard[outcome_key] = 'no_dialog'
+                    state.pop('dialog_started', None)
+                    return BehaviorTree.NodeState.SUCCESS
+                return BehaviorTree.NodeState.RUNNING
+            if int(UIManager.GetDialogButtonCount() or 0) > 0:
+                node.blackboard[outcome_key] = 'final_choice' if final else 'challenge_offered'
+                state.pop('dialog_started', None)
+                return BehaviorTree.NodeState.SUCCESS
+            since = int(cast(int, state.setdefault('buttonless_since', now)))
+            if now - since >= _NORN_BUTTONLESS_SETTLE_MS:
+                node.blackboard[outcome_key] = 'buttonless_response'
+                state.pop('dialog_started', None)
+                state.pop('buttonless_since', None)
+                return BehaviorTree.NodeState.SUCCESS
+            return BehaviorTree.NodeState.RUNNING
+
+        def _reset_and_wait(node: BehaviorTree.Node) -> BehaviorTree:
+            state.pop('dialog_started', None)
+            state.pop('buttonless_since', None)
+            return BehaviorTree(BehaviorTree.WaitUntilNode(
+                name='WaitForNornDialog',
+                condition_fn=_fn,
+                throttle_interval_ms=100,
+                timeout_ms=_NORN_DIALOG_TIMEOUT_MS + _NORN_BUTTONLESS_SETTLE_MS,
+            ))
+        return Subtree(name='NornDialog', subtree_fn=_reset_and_wait)
+
+    def _accept_challenge() -> BehaviorTree:
+        return _pause_heroai_for_action(
+            RoutinesBT.Player.SendAutomaticDialog(button_number=0, log=log),
+            suspend_shared_options=True,
+        )
+
+    def _challenge_started(node: BehaviorTree.Node) -> BehaviorTree.NodeState:
+        if _blessing_effect_signature(effect_ids) != state.get('baseline_effects'):
+            node.blackboard[outcome_key] = 'blessing_granted'
+            return BehaviorTree.NodeState.SUCCESS
+        agent_id = _find_identity_agent(target_xy, encoded_name, model_id, _NORN_SEARCH_RADIUS)
+        if agent_id > 0 and _agent_is_hostile(agent_id):
+            node.blackboard[outcome_key] = 'challenge_started'
+            return BehaviorTree.NodeState.SUCCESS
+        return BehaviorTree.NodeState.RUNNING
+
+    def _challenge_finished(node: BehaviorTree.Node) -> BehaviorTree.NodeState:
+        now = Utils.GetBaseTimestamp()
+        agent_id = _find_identity_agent(target_xy, encoded_name, model_id, _NORN_CHALLENGE_SEARCH_RADIUS)
+        if agent_id > 0 and not _agent_is_hostile(agent_id):
+            since = int(cast(int, state.setdefault('friendly_since', now)))
+            if now - since >= _NORN_FRIENDLY_SETTLE_MS:
+                state.pop('friendly_since', None)
+                return BehaviorTree.NodeState.SUCCESS
+        else:
+            state.pop('friendly_since', None)
+        return BehaviorTree.NodeState.RUNNING
+
+    def _move_to_hunter(node: BehaviorTree.Node) -> BehaviorTree:
+        agent_id = _find_identity_agent(target_xy, encoded_name, model_id, _NORN_CHALLENGE_SEARCH_RADIUS)
+        if agent_id <= 0:
+            return Failer(name='NornHunterLostAfterChallenge')
+        return Move(pos=Agent.GetXY(agent_id), ignore_destination_obstacles=True, log=log)
+
+    def _final_talk() -> BehaviorTree:
+        def _maybe_choose(node: BehaviorTree.Node) -> BehaviorTree:
+            if node.blackboard.get(outcome_key) == 'final_choice':
+                return _accept_challenge()
+            return Succeeder(name='NornFinalTalkDone')
+        return Sequence(
+            name='NornFinalTalk',
+            children=[
+                Subtree(name='MoveToNornHunter', subtree_fn=_move_to_hunter),
+                _talk(_NORN_CHALLENGE_SEARCH_RADIUS, 'TalkToNornHunterAgain'),
+                _wait_for_dialog(final=True),
+                Subtree(name='NornFinalChoice', subtree_fn=_maybe_choose),
+            ],
+        )
+
+    def _after_challenge_start(node: BehaviorTree.Node) -> BehaviorTree:
+        if node.blackboard.get(outcome_key) != 'challenge_started':
+            return Succeeder(name='NornBlessingGrantedWithoutFight')
+        return Sequence(
+            name='NornChallengeFight',
+            children=[
+                LogMessage(message='Norn challenge accepted; fighting the hunter'),
+                BehaviorTree(BehaviorTree.WaitUntilNode(
+                    name='WaitForNornChallengeEnd',
+                    condition_fn=_challenge_finished,
+                    throttle_interval_ms=100,
+                    timeout_ms=_NORN_CHALLENGE_TIMEOUT_MS,
+                )),
+                _final_talk(),
+            ],
+        )
+
+    def _after_first_talk(node: BehaviorTree.Node) -> BehaviorTree:
+        if node.blackboard.get(outcome_key) != 'challenge_offered':
+            return Succeeder(name='NornNothingToChallenge')
+        return Sequence(
+            name='NornChallenge',
+            children=[
+                _accept_challenge(),
+                BehaviorTree(BehaviorTree.WaitUntilNode(
+                    name='WaitForNornChallengeStart',
+                    condition_fn=_challenge_started,
+                    throttle_interval_ms=100,
+                    timeout_ms=_NORN_CHALLENGE_START_TIMEOUT_MS,
+                )),
+                Subtree(name='NornChallengeFightOrDone', subtree_fn=_after_challenge_start),
+            ],
+        )
+
+    def _store_baseline(node: BehaviorTree.Node) -> BehaviorTree.NodeState:
+        state.clear()
+        state['baseline_effects'] = _blessing_effect_signature(effect_ids)
+        node.blackboard.pop(outcome_key, None)
+        return BehaviorTree.NodeState.SUCCESS
+
+    return Sequence(
+        name='Take Norn Blessing',
+        children=[
+            BehaviorTree(BehaviorTree.ActionNode(name='StoreNornBlessingBaseline', action_fn=_store_baseline)),
+            Move(pos=approach, ignore_destination_obstacles=True, log=log),
+            _wait_until_player_stops_moving(log=log),
+            Wait(_POST_MOVEMENT_SETTLE_MS, log=log),
+            LogMessage(message='Obtaining Norn blessing'),
+            _talk(_NORN_SEARCH_RADIUS, 'TalkToNornHunter'),
+            _wait_for_dialog(final=False),
+            Subtree(name='NornChallengeOrDone', subtree_fn=_after_first_talk),
+        ],
+    )
+
+
 def TakeBlessing(
     pos: PointOrPath,
     faction: str | None = None,
@@ -919,7 +1169,34 @@ def TakeBlessing(
     log: bool = False,
     pre_dialog_wait_ms: int = 125,
     post_dialog_wait_ms: int = 125,
+    *,
+    norn_challenge: bool = False,
+    target_xy: tuple[float, float] | None = None,
+    encoded_name: str | None = None,
+    model_id: int | None = None,
+    effect_ids: SequenceABC[int] = NORN_HUNTING_PARTY_EFFECT_IDS,
 ) -> BehaviorTree:
+    """Walk to ``pos``, talk to the blessing NPC there, and take its blessing.
+
+    ``faction`` selects the Luxon/Kurzick priest flow. ``norn_challenge=True``
+    selects the Norn hunter flow: ``pos`` is the approach point, the hunter is
+    the agent matching ``encoded_name`` (or ``model_id``) nearest ``target_xy``,
+    and an accepted challenge is fought by HeroAI before talking again.
+    """
+    if norn_challenge:
+        if faction:
+            raise ValueError('norn_challenge does not take a faction.')
+        if not encoded_name and not model_id:
+            raise ValueError('norn_challenge needs encoded_name or model_id.')
+        return _take_norn_challenge_blessing(
+            approach=pos,
+            target_xy=target_xy if target_xy is not None else (_final_point(pos).x, _final_point(pos).y),
+            encoded_name=encoded_name or None,
+            model_id=int(model_id or 0) or None,
+            effect_ids=tuple(int(effect_id) for effect_id in effect_ids),
+            log=log,
+        )
+
     faction_name = str(faction or '').strip().lower()
     if faction_name and faction_name not in {'luxon', 'kurzick'}:
         raise ValueError("faction must be 'luxon', 'kurzick', or empty.")
