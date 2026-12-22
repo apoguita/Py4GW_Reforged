@@ -112,6 +112,8 @@ class BottingClass:
                  ):
         #internal configuration
         self.bot_name = bot_name
+        from .py4gwcorelib_src import BotRegistry
+        BotRegistry.register(self)
 
         self.config = BotConfig(self, bot_name,
                                 config_log_actions=config_log_actions,
@@ -268,16 +270,65 @@ class BottingClass:
             self.Routine = routine
 
     def Start(self):
+        if not self.helpers.Upkeepers.release_hero_ai_pause(None):
+            return
+        self.config.FSM.resume_by_operator()
         self.config.FSM.start()
         self.config.fsm_running = True
 
     def Stop(self):
+        # Stop progression before cleanup, even if native restoration fails.
+        self.config.fsm_running = False
+        self.config.FSM.resume_by_operator()
         self.config.FSM.RemoveAllManagedCoroutines()
         self.config.FSM.stop()
-        self.config.fsm_running = False
+        self.config.upkeep.hero_ai_paused.set_now("active", False)
+
+        self.helpers.Upkeepers.release_hero_ai_pause(None)
+
+    def _release_operator_pause(self) -> bool:
+        return self.helpers.Upkeepers.release_hero_ai_pause("operator")
+
+    def Pause(self):
+        """Pause route progression and HeroAI through the shared snapshot owner."""
+        if not self.config.fsm_running:
+            return
+        self.config.FSM.pause_by_operator()
+        # Operator and temporary interaction pauses are independent references
+        # to the same Messaging-owned snapshot, not competing option copies.
+        try:
+            self.helpers.Upkeepers.apply_hero_ai_pause("operator")
+        finally:
+
+            from .Player import Player
+            from .Routines import Routines
+
+            # Moving to our current position is not a reliable cancellation of an
+            # already-active click-to-move command. Queue the same short backwards
+            # key action used by the proven StopMovement routine. This runs once;
+            # it does not hold the player in place, so manual intervention remains
+            # possible while the route is paused.
+            Player.Move(*Player.GetXY())
+            self.config.FSM.AddManagedCoroutine(
+                "operator_pause_stop_movement",
+                Routines.Yield.Movement.StopMovement(),
+            )
+            self.config.state_description = "Paused"
+
+    def Resume(self):
+        """Resume a route paused explicitly by the operator."""
+        if not self.config.fsm_running:
+            return
+        if not self._release_operator_pause():
+            return
+        self.config.FSM.resume_by_operator()
+        self.config.state_description = "Running"
 
     def StartAtStep(self, step_name: str) -> None:
         self.Stop()
+        if not self.helpers.Upkeepers.release_hero_ai_pause(None):
+            return
+        self.config.FSM.resume_by_operator()
         self.config.fsm_running = True
         self.config.FSM.reset()
         self.config.FSM.jump_to_state_by_name(step_name)
@@ -298,13 +349,11 @@ class BottingClass:
         from .GlobalCache.shared_memory_src.HeroAIOptionStruct import HeroAIOptionStruct
         from .GlobalCache.shared_memory_src.Globals import SHMEM_MAX_NUMBER_OF_SKILLS
 
+        upkeepers = getattr(getattr(self, "helpers", None), "Upkeepers", None)
+        if upkeepers is not None and not upkeepers.release_hero_ai_pause(None):
+            return
         self.config.upkeep.hero_ai_paused.set_now("active", False)
         self.config.upkeep.hero_ai.set_now("active", active)
-        upkeepers = getattr(getattr(self, "helpers", None), "Upkeepers", None)
-        if upkeepers is not None:
-            upkeepers._hero_ai_pause_applied = False
-            upkeepers._hero_ai_pause_snapshot = None
-            upkeepers.cancel_movement_triggered = False
 
         account_email = Player.GetAccountEmail()
         if not account_email:
@@ -338,9 +387,10 @@ class BottingClass:
 
     def Update(self):
         if self.config.fsm_running:
-            self.config.state_description = "Running" if self.config.fsm_running else "Stopped"
+            self.config.state_description = "Paused" if self.config.FSM.is_operator_paused() else "Running"
             
         if not self.config.fsm_running:
+            self.helpers.Upkeepers.release_hero_ai_pause(None)
             self.config.FSM.stop()
 
         if not self.config.initialized:
@@ -356,6 +406,3 @@ class BottingClass:
             self.config.upkeep.hero_ai.set_now("active", False)
             self.config.upkeep.hero_ai_paused.set_now("active", False)
             self.config.upkeep.build_ticker.set_now("active", True)
-
-
-    
