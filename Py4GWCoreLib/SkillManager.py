@@ -1,5 +1,10 @@
+from typing import Protocol, cast
 from Py4GWCoreLib.HeroAI.combat import should_use_junundu_wail
-from Py4GWCoreLib.HeroAI.custom_skill_src.skill_types import CastConditions
+from Py4GWCoreLib.HeroAI.custom_skill_src.skill_types import CastConditions, CustomSkill
+
+class _CustomSkillDataLike(Protocol):
+    custom_skill_data: CustomSkill
+
 from Py4GWCoreLib.HeroAI.custom_skill import CustomSkillClass
 from Py4GWCoreLib.HeroAI.types import SkillType,SkillNature, Skilltarget
 
@@ -1061,10 +1066,10 @@ def _IsReadyToCast(slot,
                    AreCastConditionsMet_fn,
                    SpiritBuffExists_fn,
                    HasEffect_fn,
-            ):
+            ) -> tuple[bool, int, bool]:
         # Check if the player is already casting
          # Validate target
-        v_target = target
+        v_target = cast(int | None, target)
         in_casting_routine = False
 
         if v_target is None or v_target == 0:
@@ -1147,13 +1152,19 @@ def _IsReadyToCast(slot,
 
             return False, v_target, in_casting_routine
 
-        if HasEffect_fn(v_target, skills[slot].skill_id):
+        order_allowed, allow_refresh, _ = Routines.Checks.Skills.GetEnchantmentOrderState(
+            cast(_CustomSkillDataLike, skills[slot]).custom_skill_data.EnchantmentOrder)
+        if not order_allowed:
+            return False, v_target, in_casting_routine
+        if not allow_refresh and HasEffect_fn(v_target, skills[slot].skill_id):
 
             return False, v_target, in_casting_routine
 
         return True, v_target, in_casting_routine
 
 def _IsOOCSkill(slot, skills) -> bool:
+        if Routines.Checks.Skills.GetEnchantmentOrderState(cast(_CustomSkillDataLike, skills[slot]).custom_skill_data.EnchantmentOrder)[2]:
+            return True
         if skills[slot].custom_skill_data.Conditions.IsOutOfCombat:
             return True
 
@@ -1238,9 +1249,11 @@ def _HandleCombat(
         if not Agent.IsLiving(target_agent_id):
             return False, in_casting_routine, aftercast
 
+        if not Routines.Checks.Skills.GetEnchantmentOrderState(cast(_CustomSkillDataLike, skills[slot]).custom_skill_data.EnchantmentOrder)[0]:
+            AdvanceSkillPointer_fn()
+            return False, in_casting_routine, aftercast
         in_casting_routine = True
 
-        
         if fast_casting_exists:
             activation, recharge = Routines.Checks.Skills.apply_fast_casting(skill_id, fast_casting_level)
         else:
@@ -2105,7 +2118,7 @@ class SkillManager:
             return False
 
         
-        def IsReadyToCast(self, slot):
+        def IsReadyToCast(self, slot: int) -> tuple[bool, int]:
             # --- Cheap target-independent checks first (avoid expensive target resolution) ---
 
             if Agent.IsCasting(Player.GetAgentID()):
@@ -2182,7 +2195,7 @@ class SkillManager:
 
             # --- Expensive target resolution (only if all cheap checks passed) ---
             old_target = Player.GetTargetID()
-            v_target = self.GetAppropiateTarget(slot)
+            v_target = cast(int | None, self.GetAppropiateTarget(slot))
 
             if v_target is None or v_target == 0:
                 self.in_casting_routine = False
@@ -2205,9 +2218,15 @@ class SkillManager:
                 self.in_casting_routine = False
                 return False, v_target
 
+            order_allowed, allow_refresh, _ = Routines.Checks.Skills.GetEnchantmentOrderState(
+                cast(_CustomSkillDataLike, self.skills[slot]).custom_skill_data.EnchantmentOrder)
+            if not order_allowed:
+                self.in_casting_routine = False
+                return False, v_target
             target_allegiance = self.skills[slot].custom_skill_data.TargetAllegiance
             if (
                 target_allegiance != Skilltarget.NonWeaponSpelledAlly.value
+                and not allow_refresh
                 and self.HasEffect(v_target, self.skills[slot].skill_id)
             ):
                 self.in_casting_routine = False
@@ -2216,6 +2235,8 @@ class SkillManager:
             return True, v_target
         
         def IsOOCSkill(self, slot):
+            if Routines.Checks.Skills.GetEnchantmentOrderState(cast(_CustomSkillDataLike, self.skills[slot]).custom_skill_data.EnchantmentOrder)[2]:
+                return True
             if self.skills[slot].custom_skill_data.Conditions.IsOutOfCombat:
                 return True
 
@@ -2300,7 +2321,7 @@ class SkillManager:
             tries to Execute the next skill in the skill order.
             """
         
-            slot = self.skill_pointer
+            slot = cast(int, self.skill_pointer)
             skill_id = self.skills[slot].skill_id
             
             is_skill_ready = self.IsSkillReady(slot)
@@ -2350,6 +2371,10 @@ class SkillManager:
 
             self.aftercast_timer.SetThrottleTime(self.aftercast)
             self.aftercast_timer.Reset()
+            if not Routines.Checks.Skills.GetEnchantmentOrderState(cast(_CustomSkillDataLike, self.skills[slot]).custom_skill_data.EnchantmentOrder)[0]:
+                self.in_casting_routine = False
+                self.ResetSkillPointer()
+                return False
             GLOBAL_CACHE.SkillBar.UseSkill(self.skill_order[self.skill_pointer]+1, target_agent_id)
             self.ResetSkillPointer()
             return True

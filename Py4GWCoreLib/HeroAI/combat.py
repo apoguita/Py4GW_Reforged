@@ -1604,6 +1604,10 @@ class CombatClass:
 
         return skill_id in self.active_spirit_buff_skill_ids
 
+
+
+
+
     def IsReadyToCast(self, slot: int) -> tuple[bool, int]:
 
         #return False, 0 
@@ -1758,6 +1762,7 @@ class CombatClass:
         )
         if (
             target_allegiance != Skilltarget.NonWeaponSpelledAlly.value
+            and not Routines.Checks.Skills.GetEnchantmentOrderState(self.skills[slot].custom_skill_data.EnchantmentOrder)[1]
             and self.HasEffect(v_target, skill_id, exact_weapon_spell=exact_weapon_spell)
         ):
             self.in_casting_routine = False
@@ -1767,6 +1772,14 @@ class CombatClass:
             if self.HasEffect(v_target, self.blood_is_power) or self.HasEffect(v_target, self.blood_ritual):
                 self.in_casting_routine = False
                 return False, v_target
+
+        if (
+            not Routines.Checks.Skills.GetEnchantmentOrderState(
+                self.skills[slot].custom_skill_data.EnchantmentOrder
+            )[0]
+        ):
+            self.in_casting_routine = False
+            return False, v_target
 
         # Check if the skill has the required conditions
         if not self.AreCastConditionsMet(slot, v_target):
@@ -1934,7 +1947,11 @@ class CombatClass:
 
             skill_id = self.skills[slot].skill_id
 
-            if ooc and not self.IsOOCSkill(slot):
+            if (
+                ooc
+                and not self.IsOOCSkill(slot)
+                and not Routines.Checks.Skills.GetEnchantmentOrderState(self.skills[slot].custom_skill_data.EnchantmentOrder)[2]
+            ):
                 continue
 
             is_ready_to_cast, target_agent_id = self.IsReadyToCast(slot)
@@ -2159,6 +2176,14 @@ class CombatClass:
 
         skill_id = self.skills[slot].skill_id
         self.SetSkillPointer(slot)
+
+        if (
+            not Routines.Checks.Skills.GetEnchantmentOrderState(
+                self.skills[slot].custom_skill_data.EnchantmentOrder
+            )[0]
+        ):
+            self.ResetSkillPointer()
+            return False
         
         self.in_casting_routine = True
         self.aftercast = 250

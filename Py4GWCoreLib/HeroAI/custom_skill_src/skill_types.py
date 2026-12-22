@@ -1,8 +1,18 @@
+from dataclasses import dataclass
 from Py4GWCoreLib import Range
 
 from ..types import SkillNature
 from ..types import Skilltarget
 from ..types import SkillType
+
+@dataclass(frozen=True)
+class EnchantmentOrderPolicy:
+    effect_skill_id: int
+    profession: str
+    require_newest: bool = False
+    refresh_when_covered: bool = False
+    allow_ooc_when_newest: bool = False
+
 
 class CastConditions:
     def __init__(self):
@@ -107,6 +117,7 @@ class CustomSkill:
         self.TargetAllegiance = Skilltarget.Enemy.value
         self.Nature = SkillNature.Offensive.value
         self.Conditions = CastConditions()
+        self.EnchantmentOrder: EnchantmentOrderPolicy | None = None
         # When True, this skill participates in the cross-hero whiteboard:
         # before casting, other heroes in the same IsolationGroupID who see an
         # unexpired (SkillID, TargetAgentID) claim will skip this slot.
