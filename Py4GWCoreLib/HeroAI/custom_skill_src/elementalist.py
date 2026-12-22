@@ -1,7 +1,19 @@
+from .skill_types import SkillDecision
 
 from Py4GWCoreLib import GLOBAL_CACHE, Range
 from ..types import SkillNature, Skilltarget, SkillType
 from ..custom_skill import CustomSkill
+
+def _icy_prism_decision(combat_distance: float) -> SkillDecision:
+    from Py4GWCoreLib import Routines
+
+    target = Routines.Targeting.PickWaterHexedClusteredTarget(combat_distance)
+    clustered = bool(target) and Routines.Targeting.CountNearbyEnemies(
+        target, Range.Nearby.value,
+    ) > 0
+    nature = SkillNature.OffensiveA if clustered else SkillNature.CustomN
+    return SkillDecision(nature.value, int(target or 0))
+
 
 class ElementalistSkills:
     def __init__(self, skill_data):
@@ -907,6 +919,7 @@ class ElementalistSkills:
         skill.SkillType = SkillType.Spell.value
         skill.TargetAllegiance = Skilltarget.Enemy.value
         skill.Nature = SkillNature.Offensive.value
+        skill.DecisionSelector = _icy_prism_decision
         skill_data[skill.SkillID] = skill
 
         skill = CustomSkill()
