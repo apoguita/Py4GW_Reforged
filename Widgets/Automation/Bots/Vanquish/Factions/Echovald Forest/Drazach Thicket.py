@@ -387,42 +387,15 @@ def _targeted_missing_patrol_cleanup(bot: "Botting"):
 
 
 def _take_kurzick_blessing(bot: Botting):
-    """Run the existing faction-blessing owner from this route state."""
-    from Py4GWCoreLib.py4gwcorelib_src.BehaviorTree import BehaviorTree
+    """Run the library faction-blessing tree; a failed blessing stops the bot."""
     from Sources.ApoSource.ApoBottingLib import wrappers as BT
 
-    tree = BT.TakeBlessing(pos=COORDS_FOR_PRIEST, faction="kurzick", multi_account=True, log=True, verify_effect=True)
-    saved_pause = bool(bot.Properties.Get("hero_ai_paused", "active"))
-    bot.Properties.ApplyNow("hero_ai_paused", "active", True)
-    try:
-        yield from Routines.Yield.wait(100)
-        while True:
-            state = tree.tick()
-            if state == BehaviorTree.NodeState.SUCCESS:
-                return True
-            if state == BehaviorTree.NodeState.FAILURE:
-                bot.Stop()
-                raise RuntimeError("Kurzick blessing owner failed")
-            yield from Routines.Yield.wait(100)
-    finally:
-        try:
-            tree.reset()
-        finally:
-            if bool(bot.Properties.Get("hero_ai_paused", "active")):
-                bot.Properties.ApplyNow("hero_ai_paused", "active", saved_pause)
-
-
-def _prepare_for_farm(bot: Botting, map_id_to_travel: int, single_account: bool = True) -> None:
-    """Keep this widget's single-account party preparation out of shared templates."""
-    routines = bot.Templates.Routines
-    if not single_account:
-        routines.PrepareForFarm(map_id_to_travel=map_id_to_travel)
-        return
-    bot.States.AddHeader("Prepare For Farm")
-    bot.Events.OnPartyMemberBehindCallback(lambda: routines.OnPartyMemberBehind())
-    bot.Events.OnPartyMemberInDangerCallback(lambda: routines.OnPartyMemberInDanger())
-    bot.Events.OnPartyMemberDeadBehindCallback(lambda: routines.OnPartyMemberDeathBehind())
-    bot.Travel_To_Random_District(target_map_id=map_id_to_travel)
+    succeeded = yield from Routines.Yield.RunBehaviorTree(
+        BT.TakeBlessing(pos=COORDS_FOR_PRIEST, faction="kurzick", multi_account=True, log=True)
+    )
+    if not succeeded:
+        ConsoleLog(BOT_NAME, "Kurzick blessing failed.", PySystem.Console.MessageType.Error)
+        bot.helpers.Events.on_unmanaged_fail()
 
 
 def bot_routine(bot: Botting) -> None:
@@ -430,16 +403,18 @@ def bot_routine(bot: Botting) -> None:
 
     bot.States.AddHeader(BOT_NAME)
     bot.Templates.Multibox_Aggressive()
-    _prepare_for_farm(bot, map_id_to_travel=OUTPOST_TO_START)
+    bot.Templates.Routines.PrepareForFarm(map_id_to_travel=OUTPOST_TO_START, party_reset_mode="keep")
 
     bot.Party.SetHardMode(True)
     bot.Move.XYAndExitMap(*COORDS_TO_EXIT_OUTPOST, EXPLORABLE_TO_VANQUISH)
     bot.Wait.ForTime(4000)
 
+    bot.Interact.ys_pause_hero_ai()
     bot.States.AddCustomState(
         lambda: _take_kurzick_blessing(bot),
         "Take the Kurzick blessing",
     )
+    bot.Interact.ys_restore_hero_ai()
 
     bot.States.AddHeader("Start Combat")
     bot.UI.PrintMessageToConsole(BOT_NAME, "Starting Drazach Thicket kill route.")
