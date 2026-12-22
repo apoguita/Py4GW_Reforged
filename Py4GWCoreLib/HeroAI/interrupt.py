@@ -17,6 +17,7 @@ from Py4GWCoreLib import (
     GLOBAL_CACHE,
     Agent,
     AgentArray,
+    CombatEvents,
     Effects,
     Player,
     Range,
@@ -560,25 +561,39 @@ def _calc_attack_skill_activation_ms(
     return total_ms, release_ms, flight_ms, ias_modifier, breakdown
 
 
+def _enemy_cast_timing(
+    target_id: int, enemy_skill_id: int, table_total_ms: int
+) -> tuple[int, int, str]:
+    """(elapsed_ms, total_ms, source) for the target's current cast.
+
+    The sampler and the skill table are the default and always work. The
+    combat-event library only refines them: its packet start time and, when the
+    server sent one, its real cast time. Event data is ignored when it is
+    missing or inconsistent (cast already past its total, e.g. a missed packet),
+    and it never makes a cast look younger than the sampler sees it.
+    """
+    sampler_elapsed_ms = cast_observer.elapsed_ms(target_id, enemy_skill_id)
+    cast = CombatEvents.GetCast(target_id)
+    if cast is not None and cast.skill_id == enemy_skill_id:
+        total_ms = cast.duration_ms if cast.duration_ms > 0 else table_total_ms
+        elapsed_ms = max(0, _now_ms() - cast.start_ms)
+        if elapsed_ms <= total_ms:
+            elapsed_ms = max(elapsed_ms, sampler_elapsed_ms or 0)
+            source = "packets" if cast.duration_ms > 0 else "packet start + skill table"
+            return elapsed_ms, total_ms, source
+    return sampler_elapsed_ms or 0, table_total_ms, "sampler + skill table"
+
+
 def _queue_outcome(target_id: int, enemy_skill_id: int, our_skill_id: int) -> None:
     """Convenience wrapper used by call-sites after a feasibility check wins."""
     try:
         enemy_total_s = GLOBAL_CACHE.Skill.Data.GetActivation(enemy_skill_id) or 0.0
     except Exception:
         enemy_total_s = 0.0
-    enemy_total_ms = int(enemy_total_s * 1000)
-    try:
-        from Py4GWCoreLib.Builds.Skills import ReforgedSupport
-        native_total_ms = int(
-            ReforgedSupport.get_cast_duration_ms(target_id, enemy_skill_id) or 0
-        )
-        if native_total_ms > 0:
-            enemy_total_ms = native_total_ms
-    except Exception:
-        pass
-    cast_observer.queue_outcome(
-        target_id, enemy_skill_id, our_skill_id, enemy_total_ms
+    _, enemy_total_ms, _ = _enemy_cast_timing(
+        target_id, enemy_skill_id, int(enemy_total_s * 1000)
     )
+    cast_observer.queue_outcome(target_id, enemy_skill_id, our_skill_id, enemy_total_ms)
 
 
 # --- is_interrupt_feasible: the decision helper ---
@@ -655,30 +670,10 @@ def is_interrupt_feasible(
             )
         return False
 
-    # --- Elapsed / remaining (from sampler) ---
-    elapsed_ms = cast_observer.elapsed_ms(target_agent_id, enemy_skill_id) or 0
-    try:
-        from Py4GWCoreLib.Builds.Skills import ReforgedSupport
-        native_elapsed_ms = ReforgedSupport.get_observed_cast_elapsed_ms(
-            target_agent_id, enemy_skill_id
-        )
-        if native_elapsed_ms is not None:
-            elapsed_ms = max(0, int(native_elapsed_ms))
-    except Exception:
-        pass
-    enemy_total_ms = int(enemy_total_s * 1000)
-    # Reforged CASTTIME packets contain the real duration after Fast Casting
-    # and cast-time modifiers. Prefer that exact value when the event bridge
-    # captured it; skill data remains the safe fallback.
-    try:
-        from Py4GWCoreLib.Builds.Skills import ReforgedSupport
-        native_total_ms = int(
-            ReforgedSupport.get_cast_duration_ms(target_agent_id, enemy_skill_id) or 0
-        )
-        if native_total_ms > 0:
-            enemy_total_ms = native_total_ms
-    except Exception:
-        pass
+    # --- Elapsed / remaining ---
+    elapsed_ms, enemy_total_ms, timing_source = _enemy_cast_timing(
+        target_agent_id, enemy_skill_id, int(enemy_total_s * 1000)
+    )
     remaining_ms = max(0, enemy_total_ms - elapsed_ms)
 
     # --- Our activation: branch on skill type ---
@@ -737,6 +732,9 @@ def is_interrupt_feasible(
         )
         _log(
             f"       distance={distance}gw ({range_label} max {max_range_gw}gw)"
+        )
+        _log(
+            f"       enemy cast: elapsed={elapsed_ms}ms of {enemy_total_ms}ms ({timing_source})"
         )
         if is_attack_path:
             _log(
