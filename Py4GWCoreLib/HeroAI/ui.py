@@ -2336,6 +2336,15 @@ def _summon_tree(account_email: str) -> BehaviorTree:
     )
 
 
+def _has_skill_points_for_summon() -> bool:
+    """#122 only summons while the character has skill points."""
+    try:
+        current_sp, _ = Player.GetSkillPointData()
+        return int(current_sp or 0) > 0
+    except Exception:
+        return True
+
+
 def _any_summon_enabled() -> bool:
     return any(
         bool(_summon_candidate_models_for_entry(int(model.value if hasattr(model, "value") else model)))
@@ -2504,7 +2513,7 @@ def tick_consumable_upkeep(cached_data: CacheData) -> None:
 
         # Summoning page toggles share one service so enabling several stones
         # can never dispatch multiple summons at once.
-        if is_explorable and _any_summon_enabled():
+        if is_explorable and _any_summon_enabled() and _has_skill_points_for_summon():
             _summon_tree(account_email).tick()
     except Exception as exc:
         ConsoleLog("HeroAI", f"Consumable auto-upkeep tick error: {exc}", log=False)
