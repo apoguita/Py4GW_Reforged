@@ -2478,14 +2478,25 @@ def CompleteOliasUnlock(log: bool = True) -> BehaviorTree:
             BT.Wait(3_000),
             BT.MoveAndDialog(Vec2f(5117.00, 10515.00), 0x830E04, log=log),
             _aggressive(),
-            BT.VanquishNode([
-                (8518.10, 9309.66),
-                (8067.40, 5703.23),
-                (5657.20, 4485.55),
-                (4461.65, -710.88),
-                (10750.0, 2100.0),
-            ], pause_on_combat=True, log=log),
-            BT.WaitForMapLoad(map_id=55, timeout_ms=120000),
+            # Completing the quest teleports the party to Lion's Arch, often
+            # before this route is done. Stop the route there: its remaining
+            # moves would fail inside Lion's Arch and restart the whole step.
+            BT.RunUntilMapLoad(
+                BT.VanquishNode(
+                    [
+                        (8518.10, 9309.66),
+                        (8067.40, 5703.23),
+                        (5657.20, 4485.55),
+                        (4461.65, -710.88),
+                        (10750.0, 2100.0),
+                    ],
+                    pause_on_combat=True,
+                    log=log,
+                ),
+                map_id=55,
+                timeout_ms=120000,
+            ),
+            BT.WaitForMapLoad(map_id=55, timeout_ms=30000),
             BT.LeaveParty(),
             BT.Travel(target_map_id=449, log=log),
             BT.Move(Vec2f(-8149.02, 14900.65), log=log),

@@ -1200,6 +1200,91 @@ def WaitForMapLoad(map_id: int = 0, timeout_ms: int = 30000, map_name: str = "")
 def WaitForMapToChange(map_id: int, timeout_ms: int = 30000, map_name: str = "") -> BehaviorTree:
     return WaitForMapLoad(map_id=map_id, timeout_ms=timeout_ms, map_name=map_name)
 
+
+def RunUntilMapLoad(
+    child: BehaviorTree | BehaviorTree.Node,
+    map_id: int,
+    timeout_ms: int = 120000,
+    name: str = "RunUntilMapLoad",
+) -> BehaviorTree:
+    """
+    Run `child` on the current map until `map_id` loads, then stop it and succeed.
+
+    Use this around a route that a map transition ends, such as a quest that
+    teleports the party out once it is completed. Without it, the rest of the
+    route runs in the new map, walks toward coordinates of the old one, and
+    fails the step.
+
+    - `child` only ticks while the map it started on is loaded.
+    - Once `map_id` (or a seasonal variant of it) is loaded, `child` is reset
+      and the node succeeds. Follow it with `WaitForMapLoad` when the next step
+      needs the party loaded.
+    - If `child` finishes first, the node keeps waiting for `map_id` and fails
+      after `timeout_ms`.
+    - A failure of `child`, or a load into any other map, fails the node.
+    """
+    from Py4GWCoreLib.Map import Map
+    from Py4GWCoreLib.py4gwcorelib_src.Utils import Utils
+
+    child_node = Node(child)
+
+    class _RunUntilMapLoadNode(BehaviorTree.Node):
+        def __init__(self) -> None:
+            super().__init__(name=name, node_type="RunUntilMapLoad", node_category="decorator")
+            self.child: BehaviorTree.Node = child_node
+            self._start_map_id: int = 0
+            self._wait_started_ms: int | None = None
+
+        def get_children(self) -> list[BehaviorTree.Node]:
+            return [self.child]
+
+        def reset(self) -> None:
+            super().reset()
+            self.child.reset()
+            self._start_map_id = 0
+            self._wait_started_ms = None
+
+        def _finish(self, state: BehaviorTree.NodeState, message: str = "") -> BehaviorTree.NodeState:
+            if message:
+                PySystem.Console.Log(name, message, PySystem.Console.MessageType.Warning)
+            self.reset()
+            return state
+
+        def _tick_impl(self) -> BehaviorTree.NodeState:
+            current_map_id = int(Map.GetMapID() or 0)
+            if current_map_id == 0:
+                return BehaviorTree.NodeState.RUNNING
+
+            if Map.IsMapIDMatch(current_map_id, map_id):
+                return self._finish(BehaviorTree.NodeState.SUCCESS)
+
+            if self._start_map_id == 0:
+                self._start_map_id = current_map_id
+            elif current_map_id != self._start_map_id:
+                return self._finish(
+                    BehaviorTree.NodeState.FAILURE,
+                    f"Expected map {map_id} to load, but map {current_map_id} loaded instead.",
+                )
+
+            if self._wait_started_ms is None:
+                self.child.blackboard = self.blackboard
+                result = self.child.tick()
+                if result == BehaviorTree.NodeState.FAILURE:
+                    return self._finish(BehaviorTree.NodeState.FAILURE)
+                if result == BehaviorTree.NodeState.RUNNING:
+                    return BehaviorTree.NodeState.RUNNING
+                self._wait_started_ms = int(Utils.GetBaseTimestamp())
+
+            if int(Utils.GetBaseTimestamp()) - self._wait_started_ms >= timeout_ms:
+                return self._finish(
+                    BehaviorTree.NodeState.FAILURE,
+                    f"Map {map_id} did not load within {timeout_ms}ms after the route finished.",
+                )
+            return BehaviorTree.NodeState.RUNNING
+
+    return BehaviorTree(_RunUntilMapLoadNode())
+
+
 def WaitUntilCharacterSelect(timeout_ms: int = 45000) -> BehaviorTree:
     return RoutinesBT.Player.WaitUntilCharacterSelect(timeout_ms=timeout_ms,)
 
