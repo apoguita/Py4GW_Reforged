@@ -112,6 +112,7 @@ MOX_HERO_ID = 16
 MOX_SKILLBAR_TEMPLATE = "OgGikys8AdZuD4xrQx+KAKvA"
 
 NEHDUKAH_ENC_STRING = "\\x8101\\x246C\\xFDB5\\xB6AD\\x56AB"
+BENDAH_ENC_STRING = "\\x8101\\x7909\\xFEEA\\xCF27\\x3E65"
 
 botting_tree: BottingTree | None = None
 initialized = False
@@ -259,6 +260,8 @@ def _get_armor_material() -> int:
     if primary == "Ritualist":
         return ModelID.Bolt_Of_Cloth.value
     if primary == "Elementalist":
+        return ModelID.Bolt_Of_Cloth.value
+    if primary == "Ranger":
         return ModelID.Bolt_Of_Cloth.value
     return ModelID.Tanned_Hide_Square.value
 
@@ -874,7 +877,7 @@ def IntoChahbekVillage() -> BehaviorTree:
     return BT.Sequence(
         name="Quest: Into Chahbek Village",
         children=[
-            BT.Travel(target_map_id=CHAHBEK_VILLAGE, log=True),
+            BT.Travel(target_map_id=CHAHBEK_VILLAGE, log=True, random_travel=True),
             BT.MoveAndDialog((3493, -5247), 0x82A507, log=True),
             BT.MoveAndDialog((3493, -5247), 0x82C501, log=True),
         ],
@@ -886,7 +889,7 @@ def QuizTheRecruits() -> BehaviorTree:
     return BT.Sequence(
         name="Quest: Quiz the Recruits",
         children=[
-            BT.Travel(target_map_id=CHAHBEK_VILLAGE, log=True),
+            BT.Travel(target_map_id=CHAHBEK_VILLAGE, log=True, random_travel=True),
             BT.Move((4750, -6105)),
             BT.MoveAndDialog((4750, -6105), 0x82C504, log=True),
             BT.MoveAndDialog((5019, -6940), 0x82C504, log=True),
@@ -901,7 +904,7 @@ def NeverFightAlone() -> BehaviorTree:
     return BT.Sequence(
         name="Quest: Never Fight Alone",
         children=[
-            BT.Travel(target_map_id=CHAHBEK_VILLAGE, log=True),
+            BT.Travel(target_map_id=CHAHBEK_VILLAGE, log=True, random_travel=True),
             PrepareForBattle(hero_list=[6], henchman_list=[1, 2]),
             BT.SpawnAndDestroyBonusItems(
                 exclude_list=[ModelID.Igneous_Summoning_Stone.value]),
@@ -917,7 +920,7 @@ def ChahbekVillageMission() -> BehaviorTree:
     return BT.Sequence(
         name="Chahbek Village Mission",
         children=[
-            BT.Travel(target_map_id=CHAHBEK_VILLAGE, log=True),
+            BT.Travel(target_map_id=CHAHBEK_VILLAGE, log=True, random_travel=True),
             BT.LoadHeroSkillbar(
                 hero_index=1, template="OQASEF6EC1vcNABWAAAA", log=True),
             BT.DialogAtXY((3485, -5246), 0x81, log=True),
@@ -1007,7 +1010,7 @@ def APersonalVault() -> BehaviorTree:
     return BT.Sequence(
         name="Quest: A Personal Vault",
         children=[
-            BT.Travel(target_map_id=KAMADAN, log=True),
+            BT.Travel(target_map_id=KAMADAN, log=True, random_travel=True),
             BT.MoveAndDialog((-9251, 11826), 0x82A101, log=True),
             BT.MoveAndDialog((-7761, 14393), 0x84, log=True),
             BT.MoveAndDialog((-9251, 11826), 0x82A107, log=True),
@@ -1022,7 +1025,7 @@ def ExtendInventorySpace() -> BehaviorTree:
     return BT.Sequence(
         name="Extend Inventory Space",
         children=[
-            BT.Travel(target_map_id=GTOB, log=True),
+            BT.Travel(target_map_id=GTOB, log=True, random_travel=True),
             BT.EqualizeGold(5000),
             BT.MoveAndBuyMerchantItem(merchant, ModelID.Bag.value, quantity=1, log=True),  # Bag 1
             BT.EquipInventoryBag(ModelID.Bag.value, Bags.Bag1, log=True),
@@ -1039,7 +1042,7 @@ def MaterialGirl() -> BehaviorTree:
     return BT.Sequence(
         name="Quest: Material Girl",
         children=[
-            BT.Travel(target_map_id=KAMADAN, log=True),
+            BT.Travel(target_map_id=KAMADAN, log=True, random_travel=True),
             BT.Move((-10839.96, 9197.05)),
             BT.MoveAndDialog((-11363, 9066), 0x826101, log=True),
             PrepareForBattle(hero_list=[], henchman_list=[1, 3, 4]),
@@ -1056,7 +1059,7 @@ def MaterialGirl() -> BehaviorTree:
             BT.Move((-3145, 2412)),
             BT.MoveAndExitMap(pos=(-3236, 4503), target_map_id=SUNSPEAR_GREAT_HALL, log=True),
             BT.Wait(2000),
-            BT.Travel(target_map_id=KAMADAN, log=True),
+            BT.Travel(target_map_id=KAMADAN, log=True, random_travel=True),
             BT.MoveAndDialog((-10024, 8590), 0x828804, log=True),
             BT.DialogAtXY((-10024, 8590), 0x828807, log=True),
             BT.MoveAndDialog((-11356, 9066), 0x826107, log=True),
@@ -1103,7 +1106,7 @@ def ToChampionsDawn() -> BehaviorTree:
     return BT.Sequence(
         name="To Champion's Dawn",
         children=[
-            BT.Travel(target_map_id=SUNSPEAR_GREAT_HALL, log=True),
+            BT.Travel(target_map_id=SUNSPEAR_GREAT_HALL, log=True, random_travel=True),
             PrepareForBattle(hero_list=[], henchman_list=[1, 3, 4]),
             BT.MoveAndExitMap(pos=(-3172, 3271), target_map_id=PLAINS_OF_JARIN, log=True),
             ConfigureAggressiveEnv(),
@@ -1119,9 +1122,9 @@ def QualitySteel() -> BehaviorTree:
     return BT.Sequence(
         name="Quest: Quality Steel",
         children=[
-            BT.Travel(target_map_id=KAMADAN, log=True),
+            BT.Travel(target_map_id=KAMADAN, log=True, random_travel=True),
             BT.MoveAndDialog((-11208, 8815), 0x826001, log=True),
-            BT.Travel(target_map_id=SUNSPEAR_GREAT_HALL, log=True),
+            BT.Travel(target_map_id=SUNSPEAR_GREAT_HALL, log=True, random_travel=True),
             BT.MoveAndDialog((-4076, 5362), 0x826004, log=True),
             BT.MoveAndDialog((-2866, 7093), 0x84, log=True),
             PrepareForBattle(hero_list=[], henchman_list=[1, 3, 4]),
@@ -1129,7 +1132,7 @@ def QualitySteel() -> BehaviorTree:
             ConfigureAggressiveEnv(),
             BT.MoveAndDialog((-1237.25, 3188.38), 0x85, log=True),  # Blessing
             BT.VanquishNode(steps=[(-3225, 1749), (-995, -2423), (-513, 67)]),
-            BT.Travel(target_map_id=KAMADAN, log=True),
+            BT.Travel(target_map_id=KAMADAN, log=True, random_travel=True),
             BT.MoveAndDialog((-11208, 8815), 0x826007, log=True),
         ],
     )
@@ -1140,7 +1143,7 @@ def AttributePointsQuest1() -> BehaviorTree:
     return BT.Sequence(
         name="Attribute points quest n. 1",
         children=[
-            BT.Travel(target_map_id=SUNSPEAR_GREAT_HALL, log=True),
+            BT.Travel(target_map_id=SUNSPEAR_GREAT_HALL, log=True, random_travel=True),
             BT.MoveAndDialog((-2866, 7093), 0x82CB01, log=True),
         ],
     )
@@ -1159,7 +1162,7 @@ def CraftFirstWeapon() -> BehaviorTree:
             name="Craft first weapon",
             children=[
                 _RestockForCrafting(pairs),
-                BT.Travel(target_map_id=KAMADAN, log=True),
+                BT.Travel(target_map_id=KAMADAN, log=True, random_travel=True),
                 BT.MoveAndInteract((-11270, 8785), log=True),
                 BT.Wait(1000),
                 _craft_first_weapon(),
@@ -1178,7 +1181,7 @@ def ProofOfCourageAndSuwashThePirate() -> BehaviorTree:
     return BT.Sequence(
         name="Quests: Proof of Courage and Suwash the Pirate",
         children=[
-            BT.Travel(target_map_id=SUNSPEAR_GREAT_HALL, log=True),
+            BT.Travel(target_map_id=SUNSPEAR_GREAT_HALL, log=True, random_travel=True),
             PrepareForBattle(hero_list=[], henchman_list=[1, 2, 4]),
             BT.MoveAndDialog((-4358, 6535), 0x829301, log=True),  # Proof of Courage
             BT.MoveAndDialog((-4558, 4693), 0x826201, log=True),  # Suwash the Pirate
@@ -1192,7 +1195,7 @@ def ProofOfCourageAndSuwashThePirate() -> BehaviorTree:
             BT.MoveAndDialog((-16795, -12217), 0x85, log=True),  # Blessing
             BT.MoveAndKill(pos=(-15896, -10190)),  # Suwash the Pirate 4
             BT.MoveAndDialog((-15573, -9638), 0x826204, log=True),  # Suwash turn-in
-            BT.Travel(target_map_id=SUNSPEAR_GREAT_HALL, log=True),
+            BT.Travel(target_map_id=SUNSPEAR_GREAT_HALL, log=True, random_travel=True),
             BT.MoveAndDialog((-4367, 6542), 0x829307, log=True),  # PoC reward
             BT.MoveAndDialog((-4558, 4693), 0x826207, log=True),  # Suwash reward
             BT.Wait(2000),
@@ -1205,16 +1208,16 @@ def AHiddenThreat() -> BehaviorTree:
     return BT.Sequence(
         name="Quest: A Hidden Threat",
         children=[
-            BT.Travel(target_map_id=SUNSPEAR_GREAT_HALL, log=True),
+            BT.Travel(target_map_id=SUNSPEAR_GREAT_HALL, log=True, random_travel=True),
             PrepareForBattle(hero_list=[], henchman_list=[1, 2, 4]),
             BT.MoveAndDialog((-1835, 6505), 0x825A01, log=True),  # Shaurom
             BT.MoveAndExitMap(pos=(-3172, 3271), target_map_id=PLAINS_OF_JARIN, log=True),
             ConfigureAggressiveEnv(),
-            BT.VanquishNode(steps=[(-4680.29, 1867.42), (-13276.00, -151.00), (-17946.33, 2426.69), (-17614.74, 11699.77), (-18657.45, 14601.87), (-16911.47, 19039.31)]),
+            BT.VanquishNode(steps=[(-4680.29, 1867.42), (-13276.00, -151.00), (-17946.33, 2426.69), (-18552.92, 4336.15), (-17614.74, 11699.77), (-18657.45, 14601.87), (-16911.47, 19039.31)]),
             BT.WaitUntilOnCombat(),
             BT.WaitUntilOutOfCombat(),
             BT.MoveAndExitMap(pos=(-20136, 16757), target_map_id=THE_ASTRELARIUM, log=True),
-            BT.Travel(target_map_id=SUNSPEAR_GREAT_HALL, log=True),
+            BT.Travel(target_map_id=SUNSPEAR_GREAT_HALL, log=True, random_travel=True),
             BT.MoveAndDialog((-1835, 6505), 0x825A07, log=True),  # reward
         ],
     )
@@ -1225,10 +1228,10 @@ def IdentityTheft() -> BehaviorTree:
     return BT.Sequence(
         name="Quest: Identity Theft",
         children=[
-            BT.Travel(target_map_id=KAMADAN, log=True),
+            BT.Travel(target_map_id=KAMADAN, log=True, random_travel=True),
             BT.Move((-7519.91, 14468.26)),
             BT.MoveAndDialog((-10461, 15229), 0x827201, log=True),  # take quest
-            BT.Travel(target_map_id=CHAMPIONS_DAWN, log=True),
+            BT.Travel(target_map_id=CHAMPIONS_DAWN, log=True, random_travel=True),
             BT.MoveAndDialog((25345, 8604), 0x827204, log=True),
             PrepareForBattle(hero_list=[], henchman_list=[1, 6, 7]),
             BT.MoveAndExitMap(pos=(22483, 6115), target_map_id=CLIFFS_OF_DOHJOK, log=True),
@@ -1239,7 +1242,7 @@ def IdentityTheft() -> BehaviorTree:
             ConfigurePacifistEnv(),
             BT.LootItems(distance=Range.Spirit.value),
             BT.Wait(1000),
-            BT.Travel(target_map_id=KAMADAN, log=True),
+            BT.Travel(target_map_id=KAMADAN, log=True, random_travel=True),
             BT.Move((-7519.91, 14468.26)),
             BT.MoveAndDialog((-10461, 15229), 0x827207, log=True),  # +500xp
         ],
@@ -1249,7 +1252,7 @@ def ConfigurePlayerBuild() -> BehaviorTree:
     caster_hero_points = BT.Sequence(
         name="Kamadan Caster Hero Points",
         children=[
-            BT.Travel(target_map_id=449),
+            BT.Travel(target_map_id=449, random_travel=True),
             BT.MoveAndDialog(pos=(-11385, 16140), dialog_id=0x85),
             BT.DialogAtXY(pos=(-11385, 16140), dialog_id=0x853702),  # Wastrel's Demise
             BT.MoveAndDialog(pos=(-11385, 16140), dialog_id=0x85),
@@ -1293,7 +1296,7 @@ def ConfigurePlayerBuild() -> BehaviorTree:
                 RangerNode=ranger_hero_points,
                 WarriorNode=BT.Succeeder(),
             ),
-            BT.Travel(target_map_id=431),
+            BT.Travel(target_map_id=431, random_travel=True),
             BT.WaitForMapLoad(map_id=431),
             BT.MoveAndDialog(pos=(-2864, 7031), dialog_id=0x82CB07),
             BT.GetNodeByProfession(
@@ -1337,7 +1340,7 @@ def HoningYourSkills() -> BehaviorTree:
     return BT.Sequence(
         name="Honing Your Skills",
         children=[
-            BT.Travel(target_map_id=449),
+            BT.Travel(target_map_id=449, random_travel=True),
             BT.MoveAndDialog(pos=(-7874, 9799), dialog_id=0x828901),
             BT.Wait(duration_ms=1000),
             BT.MoveAndDialog(pos=(-7874, 9799), dialog_id=0x828907),
@@ -1350,7 +1353,7 @@ def CommandTraining() -> BehaviorTree:
     return BT.Sequence(
         name="Command Training",
         children=[
-            BT.Travel(target_map_id=449),
+            BT.Travel(target_map_id=449, random_travel=True),
             BT.MoveAndDialog(pos=(-7874, 9799), dialog_id=0x82C801),
             PrepareForBattle(hero_list=[6], henchman_list=[3, 4]),
             BT.Move(pos=(-7558, 6826)),
@@ -1363,7 +1366,7 @@ def CommandTraining() -> BehaviorTree:
             BT.Wait(duration_ms=35000),
             BT.FlagAllHeroes(-222, -5832),
             BT.Wait(duration_ms=7000),
-            BT.Travel(target_map_id=449),
+            BT.Travel(target_map_id=449, random_travel=True),
             BT.MoveAndDialog(pos=(-7874, 9799), dialog_id=0x82C807),
         ],
     )
@@ -1372,7 +1375,7 @@ def LeavingALegacy() -> BehaviorTree:
     return BT.Sequence(
         name="Quest: Leaving A Legacy",
         children=[
-            BT.Travel(target_map_id=479),
+            BT.Travel(target_map_id=479, random_travel=True),
             PrepareForBattle(hero_list=[], henchman_list=[1, 2, 7]),
             BT.MoveAndDialog(pos=(22884, 7641), dialog_id=0x827804),
             BT.MoveAndExitMap(pos=(22483, 6115), target_map_id=432),
@@ -1427,7 +1430,7 @@ def CraftPlayerArmor() -> BehaviorTree:
     return BT.Sequence(
         name="Craft Player Armor",
         children=[
-            BT.Travel(target_map_id=491),
+            BT.Travel(target_map_id=491, random_travel=True),
             BT.EqualizeGold(5000),
             BT.GetNodeByProfession(
                 ParagonNode=double_mats,
@@ -1456,7 +1459,7 @@ def CraftPlayerWeapon() -> BehaviorTree:
         return BT.Sequence(
             name="Craft Weapon",
             children=[
-                BT.Travel(target_map_id=491),
+                BT.Travel(target_map_id=491, random_travel=True),
                 _RestockForCrafting(pairs),
                 BT.MoveAndInteract(pos=(3857.42, 1700.62)),
                 BuyWeaponMaterials(),
@@ -1498,14 +1501,14 @@ def FarmUntilLevel10() -> BehaviorTree:
             BT.MoveAndDialog(pos=(11238, -2718), dialog_id=0x85),
             BT.MoveAndKill(pos=(13382, -6837)),
             BT.WaitUntilOutOfCombat(timeout_ms=60000),
-            BT.Travel(target_map_id=JOKANUR_DIGGINGS),
+            BT.Travel(target_map_id=JOKANUR_DIGGINGS, random_travel=True),
         ],
     )
 
     return BT.Sequence(
         name="Farm Until Level 10",
         children=[
-            BT.Travel(target_map_id=JOKANUR_DIGGINGS),
+            BT.Travel(target_map_id=JOKANUR_DIGGINGS, random_travel=True),
             BT.LeaveParty(),
             PrepareForBattle(hero_list=[], henchman_list=[1, 2, 7]),
             RepeatWhileBelowLevel10XP(
@@ -1521,7 +1524,7 @@ def ToConsulateDocks() -> BehaviorTree:
     return BT.Sequence(
         name="To Consulate Docks",
         children=[
-            BT.Travel(target_map_id=KAMADAN),
+            BT.Travel(target_map_id=KAMADAN, random_travel=True),
             BT.VanquishNode(steps=[(-8075.89, 14592.47), (-6743.29, 16663.21), (-5271.00, 16740.00)]),
             BT.WaitForMapLoad(map_id=429, timeout_ms=30000),
             BT.MoveAndDialog(pos=(-4631.86, 16711.79), dialog_id=0x85),
@@ -1535,13 +1538,13 @@ def ToKainengCenter() -> BehaviorTree:
     return BT.Sequence(
         name="To Kaineng Center",
         children=[
-            BT.Travel(target_map_id=493),
+            BT.Travel(target_map_id=493, random_travel=True),
             BT.WaitForMapLoad(map_id=493, timeout_ms=30000),
             BT.DialogAtXY(pos=(-2546.09, 16203.26), dialog_id=0x88),
             BT.WaitForMapLoad(map_id=290, timeout_ms=30000),
             BT.VanquishNode(steps=[(-4230.84, 8008.28)]),
             BT.MoveAndDialog(pos=(-5134.16, 7004.48), dialog_id=0x817901),
-            BT.Travel(target_map_id=194),
+            BT.Travel(target_map_id=194, random_travel=True),
             BT.WaitForMapLoad(map_id=194, timeout_ms=30000),
         ],
     )
@@ -1552,7 +1555,7 @@ def ToMarketplace() -> BehaviorTree:
     return BT.Sequence(
         name="To Marketplace",
         children=[
-            BT.Travel(target_map_id=194),
+            BT.Travel(target_map_id=194, random_travel=True),
             BT.LeaveParty(),
             AddHenchmenFC(),
             EquipSkillBar(),
@@ -1570,7 +1573,7 @@ def ToSeitungHarbor() -> BehaviorTree:
     return BT.Sequence(
         name="To Seitung Harbor",
         children=[
-            BT.Travel(target_map_id=303),
+            BT.Travel(target_map_id=303, random_travel=True),
             BT.VanquishNode(steps=[(12313, 19236), (10343, 20329)]),
             BT.WaitForMapLoad(map_id=302, timeout_ms=30000),
             BT.VanquishNode(steps=[(8392, 20845)]),
@@ -1588,7 +1591,7 @@ def ToShinjeaMonastery() -> BehaviorTree:
             PrepareForBattle(),
             BT.LeaveParty(),
             AddHenchmenFC(),
-            BT.Travel(target_map_id=250),
+            BT.Travel(target_map_id=250, random_travel=True),
             BT.VanquishNode(steps=[(17367.47, 12161.08)]),
             BT.MoveAndExitMap(pos=(15868.00, 13455.00), target_map_id=313),
             BT.VanquishNode(steps=[(574.21, 10806.26)]),
@@ -1604,7 +1607,7 @@ def ToTsumeiVillage() -> BehaviorTree:
         name="To Tsumei Village",
         children=[
             BT.LeaveParty(),
-            BT.Travel(target_map_id=242),
+            BT.Travel(target_map_id=242, random_travel=True),
             BT.LeaveParty(),
             AddHenchmenFC(),
             BT.MoveAndExitMap(pos=(-14961, 11453), target_map_name="Sunqua Vale"),
@@ -1620,7 +1623,7 @@ def ToMinisterCho() -> BehaviorTree:
         name="To Minister Cho",
         children=[
             BT.LeaveParty(),
-            BT.Travel(target_map_id=242),
+            BT.Travel(target_map_id=242, random_travel=True),
             BT.LeaveParty(),
             AddHenchmenFC(),
             BT.MoveAndExitMap(pos=(-14961, 11453), target_map_name="Sunqua Vale"),
@@ -1637,13 +1640,13 @@ def ToLionsArch() -> BehaviorTree:
     return BT.Sequence(
         name="To Lion's Arch",
         children=[
-            BT.Travel(target_map_id=493),
+            BT.Travel(target_map_id=493, random_travel=True),
             BT.WaitForMapLoad(map_id=493, timeout_ms=30000),
             BT.MoveAndDialog(pos=(-2546.09, 16203.26), dialog_id=0x89),
             BT.WaitForMapLoad(map_name="Lion's Gate", timeout_ms=30000),
             BT.VanquishNode(steps=[(-1181, 1038)]),
             BT.DialogAtXY(pos=(-1181, 1038), dialog_id=0x85),
-            BT.Travel(target_map_id=55),
+            BT.Travel(target_map_id=55, random_travel=True),
         ],
     )
 
@@ -1653,10 +1656,10 @@ def UnlockOlias() -> BehaviorTree:
     return BT.Sequence(
         name="Unlock Olias",
         children=[
-            BT.Travel(target_map_id=493),
+            BT.Travel(target_map_id=493, random_travel=True),
             BT.MoveAndDialog(pos=(-2367.00, 16796.00), dialog_id=0x830E01),
             BT.LeaveParty(),
-            BT.Travel(target_map_id=55),
+            BT.Travel(target_map_id=55, random_travel=True),
             BT.LeaveParty(),
             StandardHeroTeam(henchman_ids=[1, 3]),
             # Add henchmen 1 and 3 separately since StandardHeroTeam didn't add them
@@ -1667,11 +1670,25 @@ def UnlockOlias() -> BehaviorTree:
             BT.Wait(duration_ms=3000),
             BT.MoveAndDialog(pos=(5117.00, 10515.00), dialog_id=0x830E04),
             ConfigureAggressiveEnv(),
-            BT.VanquishNode(steps=[(8518.10, 9309.66), (8067.40, 5703.23), (5657.20, 4485.55), (4461.65, -710.88), (9973.11, 1581.00)]),
-            BT.Wait(duration_ms=30000),
-            BT.WaitForMapLoad(map_id=55, timeout_ms=30000),
+            # Completing the quest teleports the party to Lion's Arch, often
+            # before this route is done. Stop the route there: its remaining
+            # moves would fail inside Lion's Arch and restart the whole step.
+            BT.RunUntilMapLoad(
+                BT.VanquishNode(
+                    steps=[
+                        (8518.10, 9309.66),
+                        (8067.40, 5703.23),
+                        (5657.20, 4485.55),
+                        (4461.65, -710.88),
+                        (9973.11, 1581.00),
+                    ]
+                ),
+                map_id=LIONS_ARCH,
+                timeout_ms=120000,
+            ),
+            BT.WaitForMapLoad(map_id=LIONS_ARCH, timeout_ms=30000),
             BT.LeaveParty(),
-            BT.Travel(target_map_id=KAMADAN),
+            BT.Travel(target_map_id=KAMADAN, random_travel=True),
             BT.Move((-8149.02, 14900.65)),
             BT.MoveAndDialog(pos=(-6480.00, 16331.00), dialog_id=0x830E07),
         ],
@@ -1698,7 +1715,7 @@ def ToTempleOfTheAges() -> BehaviorTree:
     return BT.Sequence(
         name="To Temple Of The Ages",
         children=[
-            BT.Travel(target_map_id=55),
+            BT.Travel(target_map_id=55, random_travel=True),
             StandardHeroTeam(henchman_ids=[1, 3]),
             EquipSkillBar(),
             BT.VanquishNode(steps=[(1219, 7222), (1021, 10651), (250, 12350)]),
@@ -1742,11 +1759,11 @@ def UnlockMOX() -> BehaviorTree:
     return BT.Sequence(
         name="Unlock MOX",
                 children=[
-                    BT.Travel(target_map_id=KAMADAN),
+                    BT.Travel(target_map_id=KAMADAN, random_travel=True),
                     BT.LeaveParty(),
                     BT.MoveAndExitMap(pos=(-9326, 18151), target_map_id=PLAINS_OF_JARIN),
                     BT.MoveAndDialog(pos=(18191, 167), dialog_id=0x85),
-                    BT.Travel(target_map_id=KAMADAN),
+                    BT.Travel(target_map_id=KAMADAN, random_travel=True),
                 ],
     )
 
@@ -1756,9 +1773,14 @@ def ToBorealStation() -> BehaviorTree:
     return BT.Sequence(
         name="To Boreal Station",
         children=[
-            BT.Travel(target_map_id=KAMADAN),
+            BT.Travel(target_map_id=KAMADAN, random_travel=True),
             BT.LeaveParty(),
-            BT.MoveAndDialog(pos=(-8739, 14200), dialog_id=0x833601),
+            # Target Bendah by identity: Grandfather Kringle can be closer on Wintersday.
+            BT.MoveAndDialogByModelID(
+                modelID_or_encStr=BENDAH_ENC_STRING,
+                dialog_id=0x833601,
+                log=True,
+            ),
             # M.O.X. (HeroID 16) joins as hero 1 for the trip to Boreal Station.
             PrepareForBattle(hero_list=[MOX_HERO_ID], henchman_list=[3, 4]),
             EquipSkillBar(),
@@ -1789,7 +1811,7 @@ def ToEyeOfTheNorthOutpost() -> BehaviorTree:
     return BT.Sequence(
         name="To Eye Of The North Outpost",
         children=[
-            BT.Travel(target_map_id=BOREAL_STATION),
+            BT.Travel(target_map_id=BOREAL_STATION, random_travel=True),
             PrepareForBattle(hero_list=[], henchman_list=[5, 6, 7, 9, 4, 3, 2]),
             BT.MoveAndExitMap(pos=(4684, -27869), target_map_name="Ice Cliff Chasms"),
             ConfigureAggressiveEnv(),
@@ -1807,21 +1829,21 @@ def UnlockEyeOfTheNorthPool() -> BehaviorTree:
     return BT.Sequence(
         name="Unlock Eye Of The North Pool",
         children=[
-            BT.Travel(target_map_id=642),
+            BT.Travel(target_map_id=642, random_travel=True),
             BT.Move((-4416.39, 4932.36)),
             BT.Move((-5198.00, 5595.00)),
             BT.WaitForMapLoad(map_id=646, timeout_ms=30000),
             BT.Move(pos=(-6572.70, 6588.83)),
             BT.MoveAndDialogByModelID(modelID_or_encStr=GWEN_ENC_STRING, dialog_id=0x800001),  # Gwen
             BT.Wait(duration_ms=1000),
-            BT.MoveAndDialogByModelID(modelID_or_encStr=SCRYING_POOL_ENC_STRING, dialog_id=0x63D),  # Scrying Pool
+            BT.MoveAndDialogByModelID(modelID_or_encStr=SCRYING_POOL_ENC_STRING, dialog_id=0x64C),  # Scrying Pool
             BT.Wait(duration_ms=1000),
-            BT.MoveAndDialogByModelID(modelID_or_encStr=SCRYING_POOL_ENC_STRING, dialog_id=0x63F),  # Scrying Pool
+            BT.MoveAndDialogByModelID(modelID_or_encStr=SCRYING_POOL_ENC_STRING, dialog_id=0x64E),  # Scrying Pool
             BT.Wait(duration_ms=1000),
             BT.WaitForMapLoad(map_id=646, timeout_ms=30000),
             BT.MoveAndDialogByModelID(modelID_or_encStr=GWEN_ENC_STRING, dialog_id=0x89),  # Gwen
             BT.MoveAndDialogByModelID(modelID_or_encStr=GWEN_ENC_STRING, dialog_id=0x831904),  # Gwen
-            BT.DialogAtXY(pos=(-6572.70, 6588.83), dialog_id=0x8A), #for the Keiran Bow
+            #BT.DialogAtXY(pos=(-6572.70, 6588.83), dialog_id=0x8A), #for the Keiran Bow
             BT.MoveAndDialogByModelID(modelID_or_encStr=OGDEN_ENC_STRING, dialog_id=0x838904),  # Ogden
             BT.MoveAndDialogByModelID(modelID_or_encStr=VEKK_ENC_STRING, dialog_id=0x839304),  # Vekk
         ],
@@ -1833,7 +1855,7 @@ def ToGunnarsHold() -> BehaviorTree:
     return BT.Sequence(
         name="To Gunnar's Hold",
         children=[
-            BT.Travel(target_map_id=642),
+            BT.Travel(target_map_id=642, random_travel=True),
             PrepareForBattle(hero_list=[], henchman_list=[5, 6, 7, 9, 4, 3, 2]),
             BT.Move((-1814.0, 2917.0)),
             BT.Move((-964.0, 2270.0)),
@@ -1950,7 +1972,7 @@ def UnlockKilroyStonekin() -> BehaviorTree:
         children=[
             # The Imp summoning stone is not allowed in this mission.
             _set_imp_services(enabled=False),
-            BT.Travel(target_map_id=644),
+            BT.Travel(target_map_id=644, random_travel=True),
             BT.MoveAndDialog(pos=(17341.00, -4796.00), dialog_id=0x835A01),
             BT.DialogAtXY(pos=(17341.00, -4796.00), dialog_id=0x84),
             BT.WaitForMapLoad(map_id=703, timeout_ms=30000),
@@ -1985,7 +2007,7 @@ def AttributePointsQuest2() -> BehaviorTree:
     return BT.Sequence(
         name="Attribute points quest n. 2",
         children=[
-            BT.Travel(target_map_id=431),
+            BT.Travel(target_map_id=431, random_travel=True),
             BT.MoveAndDialog(pos=(-2866, 7093), dialog_id=0x82CC01),
             BT.Wait(duration_ms=3000),
             BT.MoveAndDialog(pos=(-2866, 7093), dialog_id=0x82CC07),
@@ -1998,7 +2020,7 @@ def UnlockSunspearSkills() -> BehaviorTree:
     return BT.Sequence(
         name="Unlock Sunspear Skills",
         children=[
-            BT.Travel(target_map_id=431),
+            BT.Travel(target_map_id=431, random_travel=True),
             BT.Sequence(name="Buy Sunspear Skills", children=[
                 BT.DialogAtXY(pos=(-3307.00, 6997.56), dialog_id=0x801101),
                 BT.DialogAtXY(pos=(-3307.00, 6997.56), dialog_id=0x883503),
@@ -2022,7 +2044,7 @@ def UnlockXunlaiMaterialStorage() -> BehaviorTree:
         name="Unlock Xunlai Material Storage",
         children=[
             BT.LeaveParty(),
-            BT.Travel(target_map_id=248),
+            BT.Travel(target_map_id=248, random_travel=True),
             BT.Move((-5540.40, -5733.11)),
             BT.Move((-7050.04, -6392.59)),
             BT.DialogAtXY(pos=(-7050.04, -6392.59), dialog_id=0x800001),
@@ -2037,7 +2059,7 @@ def UnlockMercenaryHeroes() -> BehaviorTree:
         name="Unlock Mercenary Heroes",
         children=[
             BT.LeaveParty(),
-            BT.Travel(target_map_id=248),
+            BT.Travel(target_map_id=248, random_travel=True),
             BT.Move((-4231.87, -8965.95)),
             BT.DialogAtXY(pos=(-4231.87, -8965.95), dialog_id=0x800004),
         ],
@@ -2081,7 +2103,7 @@ def SecondaryTraining() -> BehaviorTree:
         return BT.Sequence(
             name="Quest: Secondary Training",
             children=[
-                BT.Travel(target_map_id=KAMADAN, log=True),
+                BT.Travel(target_map_id=KAMADAN, log=True, random_travel=True),
                 BT.LeaveParty(),
                 BT.MoveAndDialog(pos=(-7910, 9740), dialog_id=0x825901, log=True),
                 BT.MoveAndDialog(pos=(-7525, 6288), dialog_id=0x84, log=True),
@@ -2126,7 +2148,7 @@ def _secondary_training_nodes() -> BehaviorTree:
         primary = _profession_name()
         skip = PROFESSION_TRAINERS.get(primary)
         children: list[BehaviorTree | BehaviorTree.Node] = [
-            BT.Travel(target_map_id=GTOB, log=True),
+            BT.Travel(target_map_id=GTOB, log=True, random_travel=True),
             BT.EqualizeGold(5000),
             BT.Move(pos=(-3151.22, -7255.13)),
         ]
@@ -2189,7 +2211,7 @@ def get_execution_steps() -> list[tuple[str, Callable[[], BehaviorTree]]]:
     # Leveling
     steps.append(("Farm Until Level 10", FarmUntilLevel10))
     steps.append(("To Consulate Docks", ToConsulateDocks))
-    steps.append(("Unlock Remaining Secondary Professions", UnlockRemainingSecondaryProfessions))
+    #steps.append(("Unlock Remaining Secondary Professions", UnlockRemainingSecondaryProfessions))
     steps.append(("Unlock Mercenary Heroes", UnlockMercenaryHeroes))
     steps.append(("Unlock Xunlai Material Storage", UnlockXunlaiMaterialStorage))
     steps.append(("Attribute Points Quest 2", AttributePointsQuest2))
