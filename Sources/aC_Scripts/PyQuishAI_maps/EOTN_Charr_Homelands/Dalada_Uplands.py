@@ -1,30 +1,3 @@
-VANGUARD_PATROL_EFFECT_IDS = (
-    2457, 2458, 2459, 2460, 2550, 2578, 2579, 2580, 2581, 2582,
-)
-
-
-def _vanguard_blessing(
-    *, occurrence_key, interaction_mode, route_standoff_xy, target_xy,
-    encoded_name, model_id, target_name, capture_ids=(),
-):
-    blessing = {
-        "name": f"Dalada Uplands - {target_name} at {target_xy}",
-        "occurrence_key": occurrence_key,
-        "interaction_mode": interaction_mode,
-        "buttons": 0,
-        "route_standoff_xy": route_standoff_xy,
-        "player_approach_xy": route_standoff_xy,
-        "target_xy": target_xy,
-        "encoded_name": encoded_name,
-        "model_id": model_id,
-        "target_name": target_name,
-        "effect_ids": VANGUARD_PATROL_EFFECT_IDS,
-    }
-    if capture_ids:
-        blessing["capture_ids"] = tuple(capture_ids)
-    return blessing
-
-
 _INITIAL_SWEEP = [
     (-14350.5, 12790.6), (-17600.7, 10388.3), (-16649.0, 6485.4), (-16131.3, 2494.2),
     (-13528.1, -571.5), (-15663.4, -3959.4), (-18089.6, -7150.1), (-17921.5, -11167.4),
@@ -64,67 +37,31 @@ _THIRD_SWEEP = [
 
 Dalada_Uplands = [
     {
-        "vanguard_blessing": _vanguard_blessing(
-            occurrence_key="eotn.npc.ascalonian_refugee.dalada_uplands.-14971_11013",
-            interaction_mode="first", route_standoff_xy=(-14991.40, 11131.25),
-            target_xy=(-14971.0, 11013.0), encoded_name="\\x8102\\x0433\\xEC61\\x8B65\\x3147",
-            model_id=2037, target_name="Ascalonian Refugee",
-            capture_ids=("NPC-20260906-123122-771", "NPC-20260922-190658-984", "NPC-20260922-191454-618"),
-        ),
+        "bless": (-14971.0, 11013.0),
         "path": _INITIAL_SWEEP[:8],
     },
     {
-        "vanguard_blessing": _vanguard_blessing(
-            occurrence_key="eotn.npc.ascalonian_refugee.dalada_uplands.-17566_469",
-            interaction_mode="refresh", route_standoff_xy=(-17496.62, 566.91),
-            target_xy=(-17566.0, 469.0), encoded_name="\\x8102\\x051B\\xD4BB\\xE595\\x3360",
-            model_id=2036, target_name="Ascalonian Refugee",
-        ),
+        "bless": (-17566.0, 469.0),
         "path": _INITIAL_SWEEP[8:18],
     },
     {
-        "vanguard_blessing": _vanguard_blessing(
-            occurrence_key="eotn.npc.ascalonian_refugee.dalada_uplands.14918_-18156",
-            interaction_mode="refresh", route_standoff_xy=(14819.72, -18087.15),
-            target_xy=(14918.0, -18156.0), encoded_name="\\x8102\\x051B\\xD4BB\\xE595\\x3360",
-            model_id=2036, target_name="Ascalonian Refugee",
-        ),
+        "bless": (14918.0, -18156.0),
         "path": _INITIAL_SWEEP[18:26],
     },
     {
-        "vanguard_blessing": _vanguard_blessing(
-            occurrence_key="eotn.npc.ascalonian_refugee.dalada_uplands.8655_-3971",
-            interaction_mode="refresh", route_standoff_xy=(8742.41, -3888.78),
-            target_xy=(8655.0, -3971.0), encoded_name="\\x8102\\x051B\\xD4BB\\xE595\\x3360",
-            model_id=2036, target_name="Ascalonian Refugee",
-        ),
+        "bless": (8655.0, -3971.0),
         "path": _INITIAL_SWEEP[26:],
     },
     {
-        "vanguard_blessing": _vanguard_blessing(
-            occurrence_key="eotn.npc.ebon_vanguard_scout.dalada_uplands.-2641_449",
-            interaction_mode="refresh", route_standoff_xy=(-2667.60, 331.99),
-            target_xy=(-2641.0, 449.0), encoded_name="\\x8102\\x25A3\\xA4E9\\xF82A\\x7B52",
-            model_id=6095, target_name="Ebon Vanguard Scout",
-        ),
+        "bless": (-2641.0, 449.0),
         "path": _SECOND_SWEEP,
     },
     {
-        "vanguard_blessing": _vanguard_blessing(
-            occurrence_key="eotn.npc.ebon_vanguard_scout.dalada_uplands.-3954_-11426",
-            interaction_mode="refresh", route_standoff_xy=(-4038.88, -11510.82),
-            target_xy=(-3954.0, -11426.0), encoded_name="\\x8101\\x57AF\\xDA83\\xD025\\x219D",
-            model_id=6096, target_name="Ebon Vanguard Scout",
-        ),
+        "bless": (-3954.0, -11426.0),
         "path": _THIRD_SWEEP,
     },
     {
-        "vanguard_blessing": _vanguard_blessing(
-            occurrence_key="eotn.npc.ascalonian_refugee.dalada_uplands.5884_11749",
-            interaction_mode="refresh", route_standoff_xy=(5802.86, 11660.59),
-            target_xy=(5884.0, 11749.0), encoded_name="\\x8102\\x0433\\xEC61\\x8B65\\x3147",
-            model_id=2037, target_name="Ascalonian Refugee",
-        ),
+        "bless": (5884.0, 11749.0),
         "path": [(4666.3, 10422.2), (1772.7, 13212.8)],
     },
 ]
