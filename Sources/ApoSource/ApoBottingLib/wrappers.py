@@ -909,6 +909,256 @@ def StoreFactionData(
     )
 
 
+NORN_HUNTING_PARTY_EFFECT_IDS: tuple[int, ...] = (
+    2469, 2470, 2471, 2472, 2551, 2591, 2592, 2593, 2594, 2595,
+)
+_NORN_SEARCH_RADIUS = 350.0
+_NORN_CHALLENGE_SEARCH_RADIUS = 1200.0
+_NORN_NO_DIALOG_SETTLE_MS = 2_000
+_NORN_DIALOG_TIMEOUT_MS = 8_000
+_NORN_BUTTONLESS_SETTLE_MS = 6_000
+_NORN_CHALLENGE_START_TIMEOUT_MS = 8_000
+_NORN_CHALLENGE_TIMEOUT_MS = 90_000
+_NORN_FRIENDLY_SETTLE_MS = 750
+
+
+def _find_identity_agent(
+    target_xy: tuple[float, float],
+    encoded_name: str | None,
+    model_id: int | None,
+    radius: float,
+) -> int:
+    """Return the living agent nearest ``target_xy`` with the given identity, or 0.
+
+    The encoded name wins when given; the model id is the fallback. Several
+    Norn hunters share one model id, so a map-wide model lookup is not enough.
+    """
+    from Py4GWCoreLib.Agent import Agent
+    from Py4GWCoreLib.AgentArray import AgentArray
+
+    best_id, best_distance = 0, float(radius)
+    for agent_id in AgentArray.GetAgentArray() or []:
+        agent_id = int(agent_id)
+        if agent_id <= 0 or not Agent.IsValid(agent_id) or not Agent.IsLiving(agent_id):
+            continue
+        if encoded_name:
+            if Agent.GetEncNameStrByID(agent_id, literal=True) != encoded_name:
+                continue
+        elif int(Agent.GetModelID(agent_id) or 0) != int(model_id or 0):
+            continue
+        x, y = Agent.GetXY(agent_id)
+        distance = ((x - target_xy[0]) ** 2 + (y - target_xy[1]) ** 2) ** 0.5
+        if distance <= best_distance:
+            best_id, best_distance = agent_id, distance
+    return best_id
+
+
+def _agent_is_hostile(agent_id: int) -> bool:
+    from Py4GWCoreLib.Agent import Agent
+
+    allegiance, _name = Agent.GetAllegiance(agent_id)
+    return int(allegiance or 0) == 3
+
+
+def _blessing_effect_signature(effect_ids: tuple[int, ...]) -> tuple[tuple[int, int], ...]:
+    from Py4GWCoreLib.Effect import Effects
+    from Py4GWCoreLib.Player import Player
+
+    player_id = int(Player.GetAgentID() or 0)
+    wanted = set(effect_ids)
+    observed: set[tuple[int, int]] = set()
+    for effect in [*(Effects.GetEffects(player_id) or []), *(Effects.GetBuffs(player_id) or [])]:
+        skill_id = int(getattr(effect, 'skill_id', 0) or 0)
+        if skill_id in wanted:
+            observed.add((skill_id, int(getattr(effect, 'attribute_level', 0) or 0)))
+    return tuple(sorted(observed))
+
+
+def _take_norn_challenge_blessing(
+    approach: PointOrPath,
+    target_xy: tuple[float, float],
+    encoded_name: str | None,
+    model_id: int | None,
+    effect_ids: tuple[int, ...],
+    log: bool,
+) -> BehaviorTree:
+    """Talk to a Norn hunter; accept, fight, and talk again when challenged.
+
+    No dialog after the first talk means nothing is left to do here (a later
+    hunter, or the blessing is already held), so the step succeeds.
+    """
+    from Py4GWCoreLib.Agent import Agent
+    from Py4GWCoreLib.UIManager import UIManager
+    from Py4GWCoreLib.Py4GWcorelib import Utils
+
+    state: dict[str, object] = {}
+    hunter_key = 'norn_hunter_agent_id'
+    outcome_key = 'norn_blessing_outcome'
+
+    def _resolve(radius: float):
+        def _fn(node: BehaviorTree.Node) -> BehaviorTree.NodeState:
+            agent_id = _find_identity_agent(target_xy, encoded_name, model_id, radius)
+            node.blackboard[hunter_key] = agent_id
+            if agent_id <= 0:
+                node.blackboard[outcome_key] = 'hunter_not_found'
+                return BehaviorTree.NodeState.FAILURE
+            return BehaviorTree.NodeState.SUCCESS
+        return BehaviorTree(BehaviorTree.ActionNode(name='ResolveNornHunter', action_fn=_fn))
+
+    def _talk(radius: float, name: str) -> BehaviorTree:
+        return _pause_heroai_for_action(
+            RoutinesBT.Composite.Sequence(
+                _resolve(radius),
+                Subtree(
+                    name=f'{name}Target',
+                    subtree_fn=lambda node: RoutinesBT.Player.ChangeTarget(
+                        int(node.blackboard.get(hunter_key, 0) or 0), log=log,
+                    ),
+                ),
+                RoutinesBT.Player.InteractTarget(log=log),
+                name=name,
+            ),
+            suspend_shared_options=True,
+        )
+
+    def _wait_for_dialog(final: bool):
+        def _fn(node: BehaviorTree.Node) -> BehaviorTree.NodeState:
+            now = Utils.GetBaseTimestamp()
+            started = int(cast(int, state.setdefault('dialog_started', now)))
+            if not UIManager.IsNPCDialogVisible():
+                state.pop('buttonless_since', None)
+                if now - started >= _NORN_NO_DIALOG_SETTLE_MS:
+                    node.blackboard[outcome_key] = 'no_dialog'
+                    state.pop('dialog_started', None)
+                    return BehaviorTree.NodeState.SUCCESS
+                return BehaviorTree.NodeState.RUNNING
+            if int(UIManager.GetDialogButtonCount() or 0) > 0:
+                node.blackboard[outcome_key] = 'final_choice' if final else 'challenge_offered'
+                state.pop('dialog_started', None)
+                return BehaviorTree.NodeState.SUCCESS
+            since = int(cast(int, state.setdefault('buttonless_since', now)))
+            if now - since >= _NORN_BUTTONLESS_SETTLE_MS:
+                node.blackboard[outcome_key] = 'buttonless_response'
+                state.pop('dialog_started', None)
+                state.pop('buttonless_since', None)
+                return BehaviorTree.NodeState.SUCCESS
+            return BehaviorTree.NodeState.RUNNING
+
+        def _reset_and_wait(node: BehaviorTree.Node) -> BehaviorTree:
+            state.pop('dialog_started', None)
+            state.pop('buttonless_since', None)
+            return BehaviorTree(BehaviorTree.WaitUntilNode(
+                name='WaitForNornDialog',
+                condition_fn=_fn,
+                throttle_interval_ms=100,
+                timeout_ms=_NORN_DIALOG_TIMEOUT_MS + _NORN_BUTTONLESS_SETTLE_MS,
+            ))
+        return Subtree(name='NornDialog', subtree_fn=_reset_and_wait)
+
+    def _accept_challenge() -> BehaviorTree:
+        return _pause_heroai_for_action(
+            RoutinesBT.Player.SendAutomaticDialog(button_number=0, log=log),
+            suspend_shared_options=True,
+        )
+
+    def _challenge_started(node: BehaviorTree.Node) -> BehaviorTree.NodeState:
+        if _blessing_effect_signature(effect_ids) != state.get('baseline_effects'):
+            node.blackboard[outcome_key] = 'blessing_granted'
+            return BehaviorTree.NodeState.SUCCESS
+        agent_id = _find_identity_agent(target_xy, encoded_name, model_id, _NORN_SEARCH_RADIUS)
+        if agent_id > 0 and _agent_is_hostile(agent_id):
+            node.blackboard[outcome_key] = 'challenge_started'
+            return BehaviorTree.NodeState.SUCCESS
+        return BehaviorTree.NodeState.RUNNING
+
+    def _challenge_finished(node: BehaviorTree.Node) -> BehaviorTree.NodeState:
+        now = Utils.GetBaseTimestamp()
+        agent_id = _find_identity_agent(target_xy, encoded_name, model_id, _NORN_CHALLENGE_SEARCH_RADIUS)
+        if agent_id > 0 and not _agent_is_hostile(agent_id):
+            since = int(cast(int, state.setdefault('friendly_since', now)))
+            if now - since >= _NORN_FRIENDLY_SETTLE_MS:
+                state.pop('friendly_since', None)
+                return BehaviorTree.NodeState.SUCCESS
+        else:
+            state.pop('friendly_since', None)
+        return BehaviorTree.NodeState.RUNNING
+
+    def _move_to_hunter(node: BehaviorTree.Node) -> BehaviorTree:
+        agent_id = _find_identity_agent(target_xy, encoded_name, model_id, _NORN_CHALLENGE_SEARCH_RADIUS)
+        if agent_id <= 0:
+            return Failer(name='NornHunterLostAfterChallenge')
+        return Move(pos=Agent.GetXY(agent_id), ignore_destination_obstacles=True, log=log)
+
+    def _final_talk() -> BehaviorTree:
+        def _maybe_choose(node: BehaviorTree.Node) -> BehaviorTree:
+            if node.blackboard.get(outcome_key) == 'final_choice':
+                return _accept_challenge()
+            return Succeeder(name='NornFinalTalkDone')
+        return Sequence(
+            name='NornFinalTalk',
+            children=[
+                Subtree(name='MoveToNornHunter', subtree_fn=_move_to_hunter),
+                _talk(_NORN_CHALLENGE_SEARCH_RADIUS, 'TalkToNornHunterAgain'),
+                _wait_for_dialog(final=True),
+                Subtree(name='NornFinalChoice', subtree_fn=_maybe_choose),
+            ],
+        )
+
+    def _after_challenge_start(node: BehaviorTree.Node) -> BehaviorTree:
+        if node.blackboard.get(outcome_key) != 'challenge_started':
+            return Succeeder(name='NornBlessingGrantedWithoutFight')
+        return Sequence(
+            name='NornChallengeFight',
+            children=[
+                LogMessage(message='Norn challenge accepted; fighting the hunter'),
+                BehaviorTree(BehaviorTree.WaitUntilNode(
+                    name='WaitForNornChallengeEnd',
+                    condition_fn=_challenge_finished,
+                    throttle_interval_ms=100,
+                    timeout_ms=_NORN_CHALLENGE_TIMEOUT_MS,
+                )),
+                _final_talk(),
+            ],
+        )
+
+    def _after_first_talk(node: BehaviorTree.Node) -> BehaviorTree:
+        if node.blackboard.get(outcome_key) != 'challenge_offered':
+            return Succeeder(name='NornNothingToChallenge')
+        return Sequence(
+            name='NornChallenge',
+            children=[
+                _accept_challenge(),
+                BehaviorTree(BehaviorTree.WaitUntilNode(
+                    name='WaitForNornChallengeStart',
+                    condition_fn=_challenge_started,
+                    throttle_interval_ms=100,
+                    timeout_ms=_NORN_CHALLENGE_START_TIMEOUT_MS,
+                )),
+                Subtree(name='NornChallengeFightOrDone', subtree_fn=_after_challenge_start),
+            ],
+        )
+
+    def _store_baseline(node: BehaviorTree.Node) -> BehaviorTree.NodeState:
+        state.clear()
+        state['baseline_effects'] = _blessing_effect_signature(effect_ids)
+        node.blackboard.pop(outcome_key, None)
+        return BehaviorTree.NodeState.SUCCESS
+
+    return Sequence(
+        name='Take Norn Blessing',
+        children=[
+            BehaviorTree(BehaviorTree.ActionNode(name='StoreNornBlessingBaseline', action_fn=_store_baseline)),
+            Move(pos=approach, ignore_destination_obstacles=True, log=log),
+            _wait_until_player_stops_moving(log=log),
+            Wait(_POST_MOVEMENT_SETTLE_MS, log=log),
+            LogMessage(message='Obtaining Norn blessing'),
+            _talk(_NORN_SEARCH_RADIUS, 'TalkToNornHunter'),
+            _wait_for_dialog(final=False),
+            Subtree(name='NornChallengeOrDone', subtree_fn=_after_first_talk),
+        ],
+    )
+
+
 def TakeBlessing(
     pos: PointOrPath,
     faction: str | None = None,
@@ -919,190 +1169,38 @@ def TakeBlessing(
     log: bool = False,
     pre_dialog_wait_ms: int = 125,
     post_dialog_wait_ms: int = 125,
-    avoid_final_approach_obstacles: bool = True,
-    captured_blessing: Mapping[str, object] | None = None,
-    encoded_identity: str | None = None,
-    model_id: int | None = None,
-    identity_search_radius: float = Range.Area.value,
     *,
-    verify_effect: bool = False,
+    norn_challenge: bool = False,
+    target_xy: tuple[float, float] | None = None,
+    encoded_name: str | None = None,
+    model_id: int | None = None,
+    effect_ids: SequenceABC[int] = NORN_HUNTING_PARTY_EFFECT_IDS,
 ) -> BehaviorTree:
-    """Canonical cross-campaign blessing owner.
+    """Walk to ``pos``, talk to the blessing NPC there, and take its blessing.
 
-    Faction blessings and multi-button conversations retain their released
-    behavior.  The ordinary single-choice path preserves its
-    sequence and timings, but terminal success may be either the requested
-    visible choice dispatch or a fresh non-empty response with no choices.
-
-    ``captured_blessing`` accepts the same immutable mapping consumed by
-    Simple Vanquish's ``CapturedBlessingSpec``.  Every captured mapping uses
-    that implementation's identity-bound ``CanonicalCapturedBlessingRunner``
-    lifecycle.  Norn Hunting Party mappings additionally retain the hostile
-    combat handoff, bounded post-fight reacquisition, and final interaction.
-    The behavior-tree planner remains on the same node throughout, so route
-    execution cannot advance while the captured transaction is active.
-
-    ``avoid_final_approach_obstacles`` is an opt-in geometry control for a
-    captured later-blessing approach.  Its default deliberately preserves the
-    existing movement behavior.  Setting it false affects only this transaction's
-    final movement node; it does not mutate shared or subsequent movement.
-
-    ``verify_effect=True`` additionally waits up to five seconds for the local
-    player's requested Luxon/Kurzick blessing after the existing interaction.
-    It does not certify remote accounts. Other blessing profiles and callers
-    retain their existing completion contracts by default.
-    Ordinary calls may optionally bind an exact ``encoded_identity`` or, when
-    no encoded identity is supplied, a ``model_id`` inside the coordinate
-    envelope. Unresolved identity fails closed. Omitting both preserves the
-    legacy nearest-NPC path. Captured mappings continue to own their identity.
+    ``faction`` selects the Luxon/Kurzick priest flow. ``norn_challenge=True``
+    selects the Norn hunter flow: ``pos`` is the approach point, the hunter is
+    the agent matching ``encoded_name`` (or ``model_id``) nearest ``target_xy``,
+    and an accepted challenge is fought by HeroAI before talking again.
     """
-    if encoded_identity is not None and (
-        not isinstance(encoded_identity, str) or not encoded_identity.strip()
-    ):
-        raise ValueError('encoded_identity must be a non-empty string when supplied')
-    if model_id is not None and (isinstance(model_id, bool) or int(model_id) <= 0):
-        raise ValueError('model_id must be a positive integer when supplied')
-    if float(identity_search_radius) <= 0.0:
-        raise ValueError('identity_search_radius must be positive')
-    if captured_blessing is not None and (encoded_identity is not None or model_id is not None):
-        raise ValueError('captured_blessing owns its captured identity; do not also pass encoded_identity or model_id')
-
-    if verify_effect and (
-        captured_blessing is not None
-        or str(faction or '').strip().lower() not in {'luxon', 'kurzick'}
-    ):
-        raise ValueError('verify_effect requires an ordinary Luxon or Kurzick blessing')
-    if captured_blessing is not None:
-        if multi_account:
-            raise ValueError(
-                'captured blessings currently support local execution only; '
-                'multi_account=True is not supported for this new optional path'
-            )
-        from Sources.aC_Scripts.aC_api.Captured_Blessing import (
-            CanonicalCapturedBlessingRunner,
-            CapturedBlessingSpec,
-            Py4GWCapturedBlessingRuntime,
+    if norn_challenge:
+        if faction:
+            raise ValueError('norn_challenge does not take a faction.')
+        if not encoded_name and not model_id:
+            raise ValueError('norn_challenge needs encoded_name or model_id.')
+        return _take_norn_challenge_blessing(
+            approach=pos,
+            target_xy=target_xy if target_xy is not None else (_final_point(pos).x, _final_point(pos).y),
+            encoded_name=encoded_name or None,
+            model_id=int(model_id or 0) or None,
+            effect_ids=tuple(int(effect_id) for effect_id in effect_ids),
+            log=log,
         )
-
-        spec = CapturedBlessingSpec.from_mapping(captured_blessing)
-
-        class _BottingTreeCapturedBlessingRuntime(Py4GWCapturedBlessingRuntime):
-            """Run the unchanged captured controller under BottingTree ownership."""
-
-            def __init__(self, node: BehaviorTree.Node):
-                self._node = node
-                self._sink = self._emit_to_log
-                self._last_agent_sources = {}
-                self._last_resolution_diagnostic = None
-                self._saved_headless_enabled = bool(
-                    node.blackboard.get('headless_heroai_enabled', True)
-                )
-                self._saved_pause_on_combat = bool(
-                    node.blackboard.get('pause_on_combat', True)
-                )
-                self._automation_restored = False
-                # The canonical controller must continue polling while HeroAI
-                # owns combat.  The only active planner node remains this
-                # transaction, so no route movement can advance concurrently.
-                node.blackboard['pause_on_combat_request'] = False
-
-            def _emit_to_log(self, event):
-                event_copy = dict(event)
-                self._node.blackboard['take_blessing_norn_event'] = event_copy
-                events = self._node.blackboard.setdefault(
-                    'take_blessing_norn_events', []
-                )
-                events.append(event_copy)
-                if len(events) > 256:
-                    del events[:-256]
-                if log:
-                    import json
-                    from Py4GWCoreLib.Py4GWcorelib import Console, ConsoleLog
-
-                    ConsoleLog(
-                        'TakeBlessing',
-                        json.dumps(event_copy, sort_keys=True, default=str),
-                        Console.MessageType.Info,
-                        log=True,
-                    )
-
-            def _request_headless(self, enabled: bool) -> None:
-                self._node.blackboard['headless_heroai_enabled_request'] = bool(enabled)
-                self._node.blackboard['headless_heroai_reset_runtime_request'] = True
-
-            def pause_automation(self) -> None:
-                self._request_headless(False)
-
-            def enable_combat_automation(self) -> None:
-                self._request_headless(True)
-
-            def restore_automation(self) -> None:
-                if self._automation_restored:
-                    return
-                self._automation_restored = True
-                self._request_headless(self._saved_headless_enabled)
-                self._node.blackboard['pause_on_combat_request'] = self._saved_pause_on_combat
-
-        class _CapturedNornBlessingNode(BehaviorTree.ActionNode):
-            def __init__(self):
-                self._runner = None
-                self._pending_result = None
-                super().__init__(
-                    name='TakeBlessingCapturedNornLifecycle',
-                    action_fn=self._tick_captured_norn,
-                    aftercast_ms=0,
-                )
-
-            def _tick_captured_norn(self, node: BehaviorTree.Node) -> BehaviorTree.NodeState:
-                if self._pending_result is not None:
-                    request_keys = (
-                        'headless_heroai_enabled_request',
-                        'headless_heroai_reset_runtime_request',
-                        'pause_on_combat_request',
-                    )
-                    if any(key in node.blackboard for key in request_keys):
-                        return BehaviorTree.NodeState.RUNNING
-                    success, reason = self._pending_result
-                    self._pending_result = None
-                    node.blackboard['take_blessing_dialog_outcome'] = reason
-                    node.blackboard['take_blessing_norn_success'] = bool(success)
-                    return (
-                        BehaviorTree.NodeState.SUCCESS
-                        if success
-                        else BehaviorTree.NodeState.FAILURE
-                    )
-
-                if self._runner is None:
-                    runtime = _BottingTreeCapturedBlessingRuntime(node)
-                    self._runner = CanonicalCapturedBlessingRunner(runtime, spec)
-                    self._runner.start()
-
-                done, success, reason = self._runner.update()
-                if not done:
-                    return BehaviorTree.NodeState.RUNNING
-
-                # The canonical runner restores automation before reporting
-                # done.  Hold this public node until BottingTree consumes those
-                # restoration requests, so no successor can run under the
-                # temporary challenge settings.
-                self._pending_result = (bool(success), str(reason))
-                self._runner = None
-                return BehaviorTree.NodeState.RUNNING
-
-            def reset(self) -> None:
-                if self._runner is not None:
-                    self._runner.cancel()
-                    self._runner = None
-                self._pending_result = None
-                super().reset()
-
-        return BehaviorTree(_CapturedNornBlessingNode())
 
     faction_name = str(faction or '').strip().lower()
     if faction_name and faction_name not in {'luxon', 'kurzick'}:
         raise ValueError("faction must be 'luxon', 'kurzick', or empty.")
 
-    resolved_buttons = [buttons] if isinstance(buttons, int) else list(buttons)
     if faction_name:
         bribe_key = f'{faction_name}_blessing_bribe_priest'
 
@@ -1110,9 +1208,7 @@ def TakeBlessing(
             current_luxon = int(node.blackboard.get('current_luxon_faction', 0) or 0)
             current_kurzick = int(node.blackboard.get('current_kurzick_faction', 0) or 0)
             node.blackboard[bribe_key] = (
-                current_kurzick >= current_luxon
-                if faction_name == 'luxon'
-                else current_luxon >= current_kurzick
+                current_kurzick >= current_luxon if faction_name == 'luxon' else current_luxon >= current_kurzick
             )
             return BehaviorTree.NodeState.SUCCESS
 
@@ -1125,34 +1221,6 @@ def TakeBlessing(
                 )
             return Succeeder(name=f'Skip{faction_name.title()}BlessingBribe')
 
-        effect_checks: list[BehaviorTree] = []
-        if verify_effect:
-            from Py4GWCoreLib.Effect import Effects
-            from Py4GWCoreLib.Player import Player
-            from Sources.aC_Scripts.aC_api.Verify_Blessing import Blessings
-
-            blessing = (
-                Blessings.Blessing_of_the_Luxons
-                if faction_name == 'luxon'
-                else Blessings.Blessing_of_the_Kurzicks
-            )
-
-            def _effect_active() -> BehaviorTree.NodeState:
-                player_id = int(Player.GetAgentID() or 0)
-                if player_id > 0 and any(
-                    Effects.HasEffect(player_id, effect_id)
-                    for effect_id in blessing.ids
-                ):
-                    return BehaviorTree.NodeState.SUCCESS
-                return BehaviorTree.NodeState.RUNNING
-
-            effect_checks.append(BehaviorTree(BehaviorTree.WaitUntilNode(
-                name=f'WaitFor{faction_name.title()}BlessingEffect',
-                condition_fn=_effect_active,
-                throttle_interval_ms=100,
-                timeout_ms=5_000,
-            )))
-
         return Sequence(
             name=f'Take {faction_name.title()} Blessing',
             children=[
@@ -1163,184 +1231,56 @@ def TakeBlessing(
                         action_fn=_set_bribe_flag,
                     )
                 ),
-                MoveAndInteract(
-                    pos=pos, log=log, encoded_identity=encoded_identity,
-                    model_id=model_id, identity_search_radius=identity_search_radius,
-                ),
+                MoveAndInteract(pos=pos, log=log),
                 LogMessage(message=f"Obtaining {faction_name.title()} blessing"),
                 Wait(pre_dialog_wait_ms, log=log),
-                Subtree(
-                    name=f'MaybeBribe{faction_name.title()}Priest',
-                    subtree_fn=_maybe_bribe,
-                ),
+                Subtree(name=f'MaybeBribe{faction_name.title()}Priest', subtree_fn=_maybe_bribe),
                 InteractTargetAndSendDialog(
                     dialog_id=blessing_dialog_id,
                     log=log,
                     multi_account=multi_account,
                 ),
                 Wait(post_dialog_wait_ms, log=log),
-                *effect_checks,
             ],
         )
 
-    if len(resolved_buttons) != 1:
-        return Sequence(
-            name='Take Blessing',
-            children=[
-                MoveAndInteract(
-                    pos=pos, log=log, encoded_identity=encoded_identity,
-                    model_id=model_id, identity_search_radius=identity_search_radius,
-                ),
-                LogMessage(message='Obtaining blessing'),
-                Wait(pre_dialog_wait_ms, log=log),
-                _pause_heroai_for_action(
-                    RoutinesBT.Composite.Sequence(
-                        *(
-                            [
-                                _capture_current_target(),
-                                RoutinesBT.Composite.Sequence(
-                                    *[
-                                        RoutinesBT.Player.SendAutomaticDialog(
-                                            button_number=int(button),
-                                            log=log,
-                                        )
-                                        for button in ([buttons] if isinstance(buttons, int) else list(buttons))
-                                    ],
-                                    _send_multibox_get_blessing_with_target(
-                                        buttons=[buttons] if isinstance(buttons, int) else list(buttons),
-                                        log=log,
-                                    ),
-                                    name='TakeBlessingMultiboxSequence',
-                                ),
-                            ]
-                            if multi_account
-                            else [
+    return Sequence(
+        name='Take Blessing',
+        children=[
+            MoveAndInteract(pos=pos, log=log),
+            LogMessage(message='Obtaining blessing'),
+            Wait(pre_dialog_wait_ms, log=log),
+            _pause_heroai_for_action(
+                RoutinesBT.Composite.Sequence(
+                    *(
+                        [
+                            _capture_current_target(),
+                            RoutinesBT.Composite.Sequence(
                                 *[
                                     RoutinesBT.Player.SendAutomaticDialog(
                                         button_number=int(button),
                                         log=log,
                                     )
                                     for button in ([buttons] if isinstance(buttons, int) else list(buttons))
-                                ]
+                                ],
+                                _send_multibox_get_blessing_with_target(
+                                    buttons=[buttons] if isinstance(buttons, int) else list(buttons),
+                                    log=log,
+                                ),
+                                name='TakeBlessingMultiboxSequence',
+                            ),
+                        ]
+                        if multi_account
+                        else [
+                            *[
+                                RoutinesBT.Player.SendAutomaticDialog(
+                                    button_number=int(button),
+                                    log=log,
+                                )
+                                for button in ([buttons] if isinstance(buttons, int) else list(buttons))
                             ]
-                        ),
-                        name='TakeBlessingDialogGuard',
+                        ]
                     ),
-                    suspend_shared_options=True,
-                ),
-                Wait(post_dialog_wait_ms, log=log),
-            ],
-        )
-
-    baseline_key = 'take_blessing_dialog_baseline'
-    outcome_key = 'take_blessing_dialog_outcome'
-    requested_button = int(resolved_buttons[0])
-    state: dict[str, int | None] = {'started_ms': None}
-
-    def _dialog_fingerprint():
-        from Py4GWCoreLib import Dialog
-
-        active = Dialog.get_active_dialog()
-        if active is None:
-            return None
-        return (
-            int(getattr(active, 'context_dialog_id', 0) or 0),
-            int(getattr(active, 'agent_id', 0) or 0),
-            str(getattr(active, 'raw_message', '') or ''),
-        )
-
-    def _capture_dialog_baseline(node: BehaviorTree.Node) -> BehaviorTree.NodeState:
-        node.blackboard[baseline_key] = _dialog_fingerprint()
-        node.blackboard.pop(outcome_key, None)
-        state['started_ms'] = None
-        return BehaviorTree.NodeState.SUCCESS
-
-    def _complete_dialog(node: BehaviorTree.Node) -> BehaviorTree.NodeState:
-        from Py4GWCoreLib import Dialog
-        from Py4GWCoreLib.Player import Player
-        from Py4GWCoreLib.Py4GWcorelib import Utils
-
-        now = Utils.GetBaseTimestamp()
-        if state['started_ms'] is None:
-            state['started_ms'] = now
-
-        try:
-            active = Dialog.get_active_dialog()
-            buttons_now = [
-                button
-                for button in Dialog.get_active_dialog_buttons()
-                if int(getattr(button, 'dialog_id', 0) or 0) != 0
-            ]
-        except Exception:
-            active = None
-            buttons_now = []
-
-        if requested_button < len(buttons_now):
-            Player.SendAutomaticDialog(requested_button)
-            node.blackboard[outcome_key] = 'choice_sent'
-            state['started_ms'] = None
-            return BehaviorTree.NodeState.SUCCESS
-
-        if active is not None and not buttons_now:
-            raw_message = str(getattr(active, 'raw_message', '') or '').strip()
-            fingerprint = _dialog_fingerprint()
-            if raw_message and fingerprint != node.blackboard.get(baseline_key):
-                node.blackboard[outcome_key] = 'fresh_buttonless_response'
-                state['started_ms'] = None
-                return BehaviorTree.NodeState.SUCCESS
-
-        if now - int(state['started_ms']) >= 3000:
-            state['started_ms'] = None
-            return BehaviorTree.NodeState.FAILURE
-        return BehaviorTree.NodeState.RUNNING
-
-    def _maybe_multibox(node: BehaviorTree.Node) -> BehaviorTree:
-        if node.blackboard.get(outcome_key) == 'fresh_buttonless_response':
-            return Succeeder(name='SkipButtonlessBlessingMultiboxChoice')
-        return _send_multibox_get_blessing_with_target(
-            buttons=resolved_buttons,
-            log=log,
-        )
-
-    dialog_children: list[BehaviorTree] = []
-    if multi_account:
-        dialog_children.append(_capture_current_target())
-    dialog_children.append(
-        BehaviorTree(
-            BehaviorTree.ActionNode(
-                name='TakeBlessingDialogCompletion',
-                action_fn=_complete_dialog,
-                aftercast_ms=250,
-            )
-        )
-    )
-    if multi_account:
-        dialog_children.append(
-            Subtree(name='TakeBlessingMaybeMultibox', subtree_fn=_maybe_multibox)
-        )
-
-    return Sequence(
-        name='Take Blessing',
-        children=[
-            BehaviorTree(
-                BehaviorTree.ActionNode(
-                    name='CaptureTakeBlessingDialogBaseline',
-                    action_fn=_capture_dialog_baseline,
-                )
-            ),
-            MoveAndInteract(
-                pos=pos,
-                log=log,
-                avoid_obstacles=avoid_final_approach_obstacles,
-                encoded_identity=encoded_identity,
-                model_id=model_id,
-                identity_search_radius=identity_search_radius,
-            ),
-            LogMessage(message='Obtaining blessing'),
-            Wait(pre_dialog_wait_ms, log=log),
-            _pause_heroai_for_action(
-                RoutinesBT.Composite.Sequence(
-                    *dialog_children,
                     name='TakeBlessingDialogGuard',
                 ),
                 suspend_shared_options=True,
@@ -1348,7 +1288,6 @@ def TakeBlessing(
             Wait(post_dialog_wait_ms, log=log),
         ],
     )
-
 
 def DonateFaction(
     faction: str = 'luxon',
@@ -1781,88 +1720,6 @@ def MoveAndTarget(
         pause_on_combat=pause_on_combat,
     )
 
-
-
-def _target_identity_and_interact(
-    pos: PointOrPath,
-    target_distance: float,
-    encoded_identity: str | None,
-    model_id: int | None,
-    identity_search_radius: float,
-    log: bool,
-) -> BehaviorTree:
-    """Resolve a blessing NPC by agreed identity precedence, then interact."""
-    if encoded_identity is None and model_id is None:
-        return TargetNearestAndInteract(
-            pos=pos,
-            target_distance=target_distance,
-            log=log,
-        )
-
-    expected = _final_point(pos)
-    resolved_key = 'take_blessing_resolved_agent_id'
-
-    def _resolve(node: BehaviorTree.Node) -> BehaviorTree.NodeState:
-        from Py4GWCoreLib.Agent import Agent
-        from Py4GWCoreLib.AgentArray import AgentArray
-        from Py4GWCoreLib.Py4GWcorelib import Utils
-
-        matches: list[tuple[float, int]] = []
-        for raw_agent_id in AgentArray.GetNPCMinipetArray() or []:
-            try:
-                agent_id = int(raw_agent_id)
-                if agent_id <= 0 or not Agent.IsValid(agent_id) or not Agent.IsNPC(agent_id):
-                    continue
-                distance = float(Utils.Distance((expected.x, expected.y), Agent.GetXY(agent_id)))
-                if distance > float(identity_search_radius):
-                    continue
-                if encoded_identity is not None:
-                    if Agent.GetEncNameStrByID(agent_id, literal=True) != encoded_identity:
-                        continue
-                elif int(Agent.GetModelID(agent_id) or 0) != int(model_id or 0):
-                    continue
-                matches.append((distance, agent_id))
-            except Exception:
-                continue
-
-        matches.sort(key=lambda item: (item[0], item[1]))
-        if not matches:
-            node.blackboard[resolved_key] = 0
-            node.blackboard['take_blessing_identity_outcome'] = 'target_unresolved'
-            return BehaviorTree.NodeState.FAILURE
-
-        distance, agent_id = matches[0]
-        node.blackboard[resolved_key] = agent_id
-        node.blackboard['take_blessing_identity_outcome'] = (
-            'encoded_identity_match'
-            if encoded_identity is not None
-            else 'model_id_match'
-        )
-        node.blackboard['take_blessing_identity_distance'] = distance
-        return BehaviorTree.NodeState.SUCCESS
-
-    return _pause_heroai_for_action(
-        RoutinesBT.Composite.Sequence(
-            BehaviorTree(
-                BehaviorTree.ActionNode(
-                    name='ResolveTakeBlessingIdentity',
-                    action_fn=_resolve,
-                )
-            ),
-            Subtree(
-                name='TargetResolvedTakeBlessingNPC',
-                subtree_fn=lambda node: RoutinesBT.Player.ChangeTarget(
-                    int(node.blackboard.get(resolved_key, 0) or 0),
-                    log=log,
-                ),
-            ),
-            RoutinesBT.Player.InteractTarget(log=log),
-            name='TargetBlessingIdentityAndInteract',
-        ),
-        suspend_shared_options=True,
-    )
-
-
 def MoveAndInteract(
     pos: PointOrPath,
     target_distance: float = Range.Area.value,
@@ -1870,11 +1727,6 @@ def MoveAndInteract(
     pause_on_combat: bool | None = None,
     flag_heroes_to_waypoint: bool = False,
     log: bool = False,
-    *,
-    avoid_obstacles: bool = True,
-    encoded_identity: str | None = None,
-    model_id: int | None = None,
-    identity_search_radius: float = Range.Area.value,
 ) -> BehaviorTree:
     return RoutinesBT.Composite.Sequence(
         Move(
@@ -1883,23 +1735,13 @@ def MoveAndInteract(
             pause_on_combat=pause_on_combat,
             flag_heroes_to_waypoint=flag_heroes_to_waypoint,
             ignore_destination_obstacles=True,
-            avoid_obstacles=avoid_obstacles,
             log=log,
         ),
         _wait_until_player_stops_moving(log=log),
         Wait(_POST_MOVEMENT_SETTLE_MS, log=log),
-        _target_identity_and_interact(
-            pos=pos,
-            target_distance=target_distance,
-            encoded_identity=encoded_identity,
-            model_id=model_id,
-            identity_search_radius=identity_search_radius,
-            log=log,
-        ),
+        TargetNearestAndInteract(pos=pos, target_distance=target_distance, log=log),
         name="MoveAndInteract",
     )
-
-
 
 def MoveAndInteractWithGadget(
     pos: PointOrPath | None = None,
