@@ -18,26 +18,6 @@ def _load():
     return module
 
 
-def test_mourning_veil_falls_localizes_the_captured_kurzick_priest():
-    module = _load()
-    blessing_entry, path_entry = module.MourningVeilFalls
-    assert set(blessing_entry) == {"faction_blessing"}
-    assert set(path_entry) == {"path"}
-
-    blessing = blessing_entry["faction_blessing"]
-    assert blessing == {
-        "name": "Take the Kurzick blessing",
-        "faction": "kurzick",
-        "target_xy": (-16475.0, -6496.0),
-        "encoded_name": "\\x3E98\\xAA38\\x045D",
-        "model_id": 3477,
-        "target_name": "Kurzick Priest",
-        "captured_player_xy": (-16516.58, -6547.67),
-        "capture_id": "USER-20261111-MOURNING-VEIL-KURZICK-PRIEST",
-    }
-    assert "catalog_occurrence" not in blessing
-
-
 def test_mourning_veil_falls_preserves_the_original_route_and_map_metadata():
     module = _load()
     points = module.MourningVeilFalls[1]["path"]
@@ -54,3 +34,20 @@ def test_mourning_veil_falls_preserves_the_original_route_and_map_metadata():
         (-4637, 4991),
     ]
     assert module.MourningVeilFalls_ids == {"outpost_id": 230, "map_id": 209}
+
+
+EXPECTED_BLESSING_STEPS = [
+    ('bless', (-16475.0, -6496.0)),
+]
+
+
+def test_mourningveilfalls_blessings_use_the_steps_main_reads():
+    spec = importlib.util.spec_from_file_location("mourningveilfalls_blessing_steps", ROUTE)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    steps = []
+    for entry in module.MourningVeilFalls:
+        items = entry.items() if isinstance(entry, dict) else entry
+        steps.extend((key, value) for key, value in items if key in {"bless", "npc"})
+    assert steps == EXPECTED_BLESSING_STEPS

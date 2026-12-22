@@ -1,4 +1,3 @@
-
 MourningVeilFalls = [
     (-20006.83, -6088.50),
     (-23619.86, -4024.53),
@@ -56,16 +55,7 @@ MourningVeilFalls = [
 # Captured Kurzick Priest on map 209. Keep the identity and geometry local to
 # this route because the shared interaction catalog is not part of upstream.
 MourningVeilFalls = [
-    {"faction_blessing": {
-        "name": "Take the Kurzick blessing",
-        "faction": "kurzick",
-        "target_xy": (-16475.0, -6496.0),
-        "encoded_name": "\\x3E98\\xAA38\\x045D",
-        "model_id": 3477,
-        "target_name": "Kurzick Priest",
-        "captured_player_xy": (-16516.58, -6547.67),
-        "capture_id": "USER-20261111-MOURNING-VEIL-KURZICK-PRIEST",
-    }},
+    {"bless": (-16475.0, -6496.0)},
     {"path": MourningVeilFalls},
 ]
 
