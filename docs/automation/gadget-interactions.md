@@ -1,24 +1,15 @@
 # Gadget interactions
 
-Status: proposed
-Scope: shared `BTAgents.MoveAndInteractWithGadget` transaction
-Authority: owning library implementation and focused offline tests; no new injected-game validation
+Status: current
+Scope: `BTAgents.MoveAndInteractWithGadget` and its HeroAI hold
+Authority: owning library implementation and offline tests; no injected-game validation yet
 
 ## Purpose and owner
 
-Use the existing public owner to approach and interact with a static gadget,
-such as a known lever, lock or chest. This proposal strengthens that owner; it
-does not introduce a parallel controller or establish upstream approval of a
-new canonical standard. Full mission and dungeon consumers are not bundled.
-
-The library owns target resolution, approach, interaction dispatch, optional
-combat yielding, account sequencing, timeout, cancellation and cleanup. A
-consumer supplies mechanic data and verifies the resulting world state.
-
-## Local account example
-
-The following is a call shape, not a captured route. Supply the real object's
-captured position and gadget identity; do not substitute a nearby route endpoint.
+`BTAgents.MoveAndInteractWithGadget` (`Py4GWCoreLib/routines_src/behaviourtrees_src/agents.py`)
+finds a gadget such as a lever, lock or chest, walks to it and interacts with it,
+optionally followed by the other accounts in the same map instance. The caller
+supplies the gadget data and checks the resulting world state.
 
 ```python
 from Py4GWCoreLib.routines_src.behaviourtrees_src.agents import BTAgents
@@ -31,50 +22,42 @@ interaction = BTAgents.MoveAndInteractWithGadget(
 )
 ```
 
-`gadget_id` is the gadget identity accepted by the owner, not a cached runtime
-agent ID. `pos` anchors the search; it is not itself proof that the selected
-object is the correct mechanic. Use a bounded search radius appropriate to the
-captured occurrence. Repeated objects still require unambiguous mechanic data.
+`gadget_id` is the gadget identity, not a runtime agent id. `pos` anchors the
+search; it does not prove the selected object is the right one.
 
-With the default `suspend_hero_ai=True`, the owner snapshots HeroAI options,
-including individual skill toggles, before final-approach movement. Failure to
-acquire that protection fails without moving or interacting. Completion,
-timeout, failure, user interruption, exception and external `reset()` restore
-the saved state and stop owned movement. Cleanup preserves an outer
-`INTERACTION_SCOPE_ACTIVE` flag instead of clearing another transaction's scope.
+## HeroAI hold
 
-Set `pause_on_combat=True` only when the mechanic should yield during combat.
-The owner releases its local HeroAI suspension for combat and reacquires it
-before approach resumes. The default remains `False`.
+With the default `suspend_hero_ai=True`, the node switches local HeroAI off when
+it arrives at the gadget and back on after the local interaction, so HeroAI
+cannot pull the character away mid-interaction.
 
-## Multiple accounts and cancellation
+The hold is a lease owned by Messaging (`AcquireHeroAIHold` with an owner and
+`lease_ms`). The node renews it every tick and releases it when it finishes,
+fails, times out, raises or is `reset()`. If the node stops being ticked
+without cleaning up (script toggled off, crash), Messaging restores HeroAI by
+itself once the lease runs out (3 s). A failed release is retried the same way.
 
-Set `multi_account=True` to process eligible accounts sequentially after the
-local interaction. Existing same-map-instance filtering remains in force.
+The hold shares Messaging's single HeroAI snapshot with the other holds, such as
+the bot operator pause and follower commands, so HeroAI returns only when the
+last of them is released. Messaging switches off Following, Avoidance, Looting,
+Targeting and Combat; per-skill toggles are left unchanged.
 
-Shared-memory remote commands have no cancellation API. A command still active
-when its transaction resets is therefore retained in module-owned quarantine.
-A successor cannot issue a duplicate until the original is observed complete.
-Unreadable or mismatched status is treated as unknown, never as completion.
-`detached_command_unknown_timeout_ms` bounds a successor's wait for unknown
-status; expiry fails the successor but does not forget the outstanding command.
-Thus reset does not promise that remote side effects have been cancelled.
+## Multiple accounts
+
+Set `multi_account=True` to have each other account in the same map instance
+interact after the local account, one at a time. Each follower handles its own
+HeroAI through the `InteractWithTarget` command.
 
 ## Dispatch is not world-state proof
 
-`SUCCESS` means the requested interaction dispatches and settle stages finished.
-It does **not** prove a door opened, a lock was consumed, a chest yielded loot,
-or the party crossed a boundary. Keep the appropriate concrete observation in
-the caller's successor, or use an existing higher-level mechanic owner that
-already provides that proof. NPC dialogue, blessings and ground-item pickup
-retain their own owners.
+`SUCCESS` means the interactions were sent and the settle time passed. It does
+not prove a door opened, a lock was used or a chest dropped loot. Check that in
+the caller's next step.
 
 ## Evidence and limits
 
-`Examples and tests/tests/native_interaction/test_gadget_interaction.py` executes
-the actual gadget owner with game/shared-memory boundaries doubled. It covers
-approach ownership, exact option restoration, nested scope preservation,
-combat handoff, reset/error cleanup and detached remote-command handling.
-This is offline transaction evidence, not proof of live collision, response
-timing, activation or account-side execution. No local registry is activated by
-this upstream proposal.
+`Examples and tests/tests/test_gadget_interaction.py` runs the
+real node and the real Messaging hold functions against faked game and shared
+memory: completion, reset, exception, lease expiry, renewal, release retry and
+sharing with other holds. This is offline evidence only; live behaviour in the
+client has not been verified.

@@ -109,12 +109,13 @@ class PauseTests(unittest.TestCase):
             'Py4GWCoreLib/routines_src/yield_src/movement.py', 'Movement.StopMovement', stop_scope)
         self.messaging: dict[str, Any] = {
             'GLOBAL_CACHE': self.cache, 'HeroAIoptions': Options, 'SHMEM_MAX_NUMBER_OF_SKILLS': 8,
-            'hero_ai_snapshots': {}, '_heroai_holds': {}, 'trace_movement_event': noop,
+            'hero_ai_snapshots': {}, '_heroai_holds': {}, '_heroai_leases': {}, 'trace_movement_event': noop,
             '_HERO_AI_SUSPENDING_COMMANDS': set(), 'ConsoleLog': noop, 'Console': console,
             'MODULE_NAME': 'Messaging', 'Routines': self.routines}
         names = ['SnapshotHeroAIOptions', 'RestoreHeroAISnapshot', 'DisableHeroAIOptions',
                  'EnableHeroAIOptions', '_hero_ai_options_all_disabled',
                  '_has_active_hero_ai_suspending_message', 'HealStaleHeroAISnapshot',
+                 '_acquire_heroai_hold', '_release_heroai_hold',
                  'AcquireHeroAIHold', 'ReleaseHeroAIHold', 'MessageDisableHeroAI', 'MessageEnableHeroAI']
         for name in names:
             load('Widgets/System/Messaging.py', name, self.messaging)

@@ -1,4 +1,6 @@
 from __future__ import annotations
+import ast
+import __future__ as future_flags
 import importlib.util
 import math
 from pathlib import Path
@@ -7,7 +9,7 @@ import types
 import unittest
 from enum import Enum, auto
 from typing import Any
-ROOT = Path(__file__).resolve().parents[3]
+ROOT = Path(__file__).resolve().parents[2]
 class NodeState(Enum):
     RUNNING = auto()
     SUCCESS = auto()
@@ -81,6 +83,7 @@ class Runtime:
         self.hero_set_raises = False
         self.remote_message = types.SimpleNamespace(Active=True, SenderEmail='test@example.invalid', ReceiverEmail='remote@example.invalid', Command=1)
         self.inbox_mode = 'message'
+        self.now_ms = 1_000
 
     def resolve(self):
         if len(self.resolutions) > 1:
@@ -203,211 +206,184 @@ def _install_module_stubs():
     sys.modules['Py4GWCoreLib.py4gwcorelib_src.Console'] = _stub_module('Py4GWCoreLib.py4gwcorelib_src.Console', ConsoleLog=lambda *_args, **_kwargs: None, Console=types.SimpleNamespace(MessageType=types.SimpleNamespace(Info=1, Warning=2)))
     sys.modules['Py4GWCoreLib.routines_src.behaviourtrees_src.local_avoidance'] = _stub_module('Py4GWCoreLib.routines_src.behaviourtrees_src.local_avoidance', CircularObstacle=object, choose_avoidance_target=lambda *_args, **_kwargs: None, find_first_blocker=lambda *_args, **_kwargs: None)
 
-_install_module_stubs()
+
+class _HeroAIOptions:
+    def __init__(self):
+        self.Following = self.Avoidance = self.Looting = self.Targeting = self.Combat = False
+        self.Skills = [False, False, False]
+
+
+def _load_messaging_holds() -> dict[str, Any]:
+    """Load the real Messaging hold/lease functions against the fake shared memory."""
+    scope: dict[str, Any] = {
+        'GLOBAL_CACHE': types.SimpleNamespace(ShMem=FakeSharedMemory()),
+        'HeroAIoptions': _HeroAIOptions,
+        'SHMEM_MAX_NUMBER_OF_SKILLS': 3,
+        'hero_ai_snapshots': {},
+        '_heroai_holds': {},
+        '_heroai_leases': {},
+        'ConsoleLog': lambda *_a, **_k: None,
+        'Console': types.SimpleNamespace(MessageType=types.SimpleNamespace(Warning=1)),
+        'MODULE_NAME': 'Messaging',
+        'PySystem': types.SimpleNamespace(get_tick_count64=lambda: runtime.now_ms),
+    }
+    wanted = {'SnapshotHeroAIOptions', 'RestoreHeroAISnapshot', 'DisableHeroAIOptions',
+              'EnableHeroAIOptions', '_heroai_now_ms', '_acquire_heroai_hold',
+              '_release_heroai_hold', 'AcquireHeroAIHold', 'ReleaseHeroAIHold', 'ExpireHeroAIHolds'}
+    path = ROOT / 'Widgets/System/Messaging.py'
+    nodes: list[ast.stmt] = [n for n in ast.parse(path.read_text(encoding='utf-8-sig')).body
+             if isinstance(n, ast.FunctionDef) and n.name in wanted]
+    assert {getattr(n, 'name', '') for n in nodes} == wanted
+    exec(compile(ast.Module(body=nodes, type_ignores=[]), str(path), 'exec',
+                 flags=future_flags.annotations.compiler_flag), scope)
+    return scope
+
+
+messaging: dict[str, Any] = {}
+
+
+def _acquire_lease(email, owner, lease_ms):
+    messaging['AcquireHeroAIHold'](email, owner, lease_ms)
+
+
+def _release_lease(email, owner):
+    messaging['ReleaseHeroAIHold'](email, owner)
+
+
+def _install_all_stubs() -> None:
+    _install_module_stubs()
+    sys.modules['Py4GWCoreLib.routines_src.behaviourtrees_src.shared'] = _stub_module(
+        'Py4GWCoreLib.routines_src.behaviourtrees_src.shared',
+        acquire_hero_ai_lease=_acquire_lease, release_hero_ai_lease=_release_lease)
+
+
+# The node imports some modules when a tree is built, so the stubs are installed while
+# loading it and again for each test, and sys.modules is restored afterwards.
+_saved_modules = dict(sys.modules)
+_install_all_stubs()
 spec = importlib.util.spec_from_file_location("Py4GWCoreLib.routines_src.behaviourtrees_src.agents", ROOT / "Py4GWCoreLib/routines_src/behaviourtrees_src/agents.py")
 assert spec is not None and spec.loader is not None
 agents_module = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = agents_module
 spec.loader.exec_module(agents_module)
+sys.modules.clear()
+sys.modules.update(_saved_modules)
+LEASE_MS = agents_module._GADGET_HERO_AI_LEASE_MS
+
+
 class GadgetInteractionTests(unittest.TestCase):
 
     def setUp(self):
         global runtime
         runtime = Runtime()
-        agents_module._DETACHED_GADGET_COMMANDS.clear()
+        messaging.clear()
+        messaging.update(_load_messaging_holds())
+        saved = dict(sys.modules)
+        self.addCleanup(lambda: (sys.modules.clear(), sys.modules.update(saved)))
+        _install_all_stubs()
+        # One fake clock drives both the node and the Messaging lease.
+        real_time = agents_module.time
+        setattr(agents_module, 'time', types.SimpleNamespace(monotonic=lambda: runtime.now_ms / 1000.0))
+        self.addCleanup(setattr, agents_module, 'time', real_time)
 
-    def assert_hero_options_restored(self):
-        self.assertTrue(runtime.hero_options.Following)
-        self.assertTrue(runtime.hero_options.Avoidance)
-        self.assertTrue(runtime.hero_options.Looting)
-        self.assertTrue(runtime.hero_options.Targeting)
-        self.assertTrue(runtime.hero_options.Combat)
-        self.assertEqual(runtime.hero_options.Skills, [True, False, True])
+    def assert_hero_ai_on(self):
+        o = runtime.hero_options
+        self.assertEqual((o.Following, o.Avoidance, o.Looting, o.Targeting, o.Combat), (True,) * 5)
+        self.assertEqual(o.Skills, [True, False, True])
+        self.assertFalse(messaging['_heroai_holds'])
+        self.assertFalse(messaging['_heroai_leases'])
 
-    def assert_move_happened_under_exclusive_lease(self, index=0):
-        snapshot = runtime.move_option_snapshots[index]
-        self.assertFalse(snapshot['Following'])
-        self.assertFalse(snapshot['Avoidance'])
-        self.assertFalse(snapshot['Looting'])
-        self.assertFalse(snapshot['Targeting'])
-        self.assertFalse(snapshot['Combat'])
-        self.assertEqual(snapshot['Skills'], [False, False, False])
+    def assert_hero_ai_off(self):
+        o = runtime.hero_options
+        self.assertEqual((o.Following, o.Avoidance, o.Looting, o.Targeting, o.Combat), (False,) * 5)
 
-    def build_gadget_remote_wait(self, **overrides):
-        values = dict(gadget_id=123, interaction_distance=252.0, interaction_interval_ms=0, account_settle_ms=0, multi_account=True, suspend_hero_ai=False)
+    def arrived_tree(self, **overrides):
+        """Build a local-only tree standing at the gadget and tick until HeroAI is suspended."""
+        values = dict(gadget_id=123, interaction_distance=100.0, interaction_interval_ms=0, suspend_hero_ai=True)
         values.update(overrides)
         runtime.player_xy = runtime.agent_xy[10]
         tree = agents_module.BTAgents.MoveAndInteractWithGadget(**values)
-        for _ in range(7):
-            self.assertEqual(tree.tick(), NodeState.RUNNING)
+        self.assertEqual(tree.tick(), NodeState.RUNNING)  # find
+        self.assertEqual(tree.tick(), NodeState.RUNNING)  # arrive -> suspend
+        self.assert_hero_ai_off()
         return tree
 
-    @staticmethod
-    def gadget_state(tree):
-        for cell in tree.root.action_fn.__closure__ or ():
-            value = cell.cell_contents
-            if isinstance(value, dict) and 'phase' in value and ('current_message_index' in value):
-                return value
-        raise AssertionError('gadget state closure not found')
+    def test_completed_interaction_restores_hero_ai(self):
+        tree = self.arrived_tree()
+        runtime.now_ms += 200  # the node settles 100 ms after suspending
+        result = NodeState.RUNNING
+        for _ in range(10):
+            result = tree.tick()
+            if result != NodeState.RUNNING:
+                break
+        self.assertEqual(result, NodeState.SUCCESS)
+        self.assertEqual(runtime.interactions, [10])
+        self.assert_hero_ai_on()
 
-    def test_public_gadget_owner_reset_restores_heroai_and_stops(self):
-        runtime.player_xy = runtime.agent_xy[10]
-        tree = agents_module.BTAgents.MoveAndInteractWithGadget(gadget_id=123, interaction_distance=100.0, suspend_hero_ai=True)
-        self.assertEqual(tree.tick(), NodeState.RUNNING)
-        self.assertEqual(tree.tick(), NodeState.RUNNING)
-        self.assertFalse(runtime.hero_options.Following)
+    def test_reset_restores_hero_ai_and_stops(self):
+        tree = self.arrived_tree()
         tree.reset()
-        self.assertTrue(runtime.hero_options.Following)
-        self.assertTrue(runtime.hero_options.Combat)
-        self.assertEqual(runtime.hero_options.Skills, [True, False, True])
+        self.assert_hero_ai_on()
         self.assertEqual(runtime.move_calls[-1], runtime.player_xy)
 
-    def test_gadget_retains_live_blackboard_ownership_tracking(self):
-        tree = agents_module.BTAgents.MoveAndInteractWithGadget(gadget_id=123, interaction_distance=100.0, suspend_hero_ai=False)
-        self.assertEqual(tree.tick(), NodeState.RUNNING)
-        self.assertTrue(tree.blackboard['INTERACTION_ACTIVE'])
-        tree.reset()
-        self.assertFalse(tree.blackboard['INTERACTION_ACTIVE'])
+    def test_exception_restores_hero_ai_and_fails(self):
+        tree = self.arrived_tree()
 
-    def test_gadget_reset_preserves_outer_interaction_scope_ownership(self):
-        tree = agents_module.BTAgents.MoveAndInteractWithGadget(gadget_id=123, interaction_distance=100.0, suspend_hero_ai=False)
-        tree.blackboard['INTERACTION_SCOPE_ACTIVE'] = True
-        self.assertEqual(tree.tick(), NodeState.RUNNING)
-        self.assertTrue(tree.blackboard['INTERACTION_ACTIVE'])
-        tree.reset()
-        self.assertTrue(tree.blackboard['INTERACTION_ACTIVE'])
+        class ExplodingBlackboard(dict):
+            def get(self, *_args, **_kwargs):
+                raise RuntimeError('blackboard read failed')
 
-    def test_gadget_out_of_range_acquires_lease_before_first_approach_move(self):
-        runtime.player_xy = (15000.0, 15000.0)
-        tree = agents_module.BTAgents.MoveAndInteractWithGadget(gadget_id=123, interaction_distance=100.0, suspend_hero_ai=True)
-        self.assertEqual(tree.tick(), NodeState.RUNNING)
-        self.assertEqual(tree.tick(), NodeState.RUNNING)
-        self.assertEqual(runtime.move_calls, [runtime.agent_xy[10]])
-        self.assert_move_happened_under_exclusive_lease()
-        self.assertTrue(tree.blackboard['gadget_ownership_acquired'])
-        self.assertEqual(tree.blackboard['gadget_target_agent_id'], 10)
-        self.assertEqual(tree.blackboard['gadget_target_xy'], runtime.agent_xy[10])
-        self.assertGreater(tree.blackboard['gadget_target_distance'], 100.0)
-        tree.reset()
-        self.assert_hero_options_restored()
+        tree.root.blackboard = ExplodingBlackboard()
+        self.assertEqual(tree.tick(), NodeState.FAILURE)
+        self.assert_hero_ai_on()
 
-    def test_gadget_ownership_acquisition_failure_never_moves_or_interacts(self):
-        runtime.player_xy = (15000.0, 15000.0)
+    def test_abandoned_node_hero_ai_comes_back_when_lease_expires(self):
+        self.arrived_tree()  # the script stops ticking the tree and never resets it
+        runtime.now_ms += LEASE_MS - 1
+        messaging['ExpireHeroAIHolds']()
+        self.assert_hero_ai_off()
+        runtime.now_ms += 1
+        messaging['ExpireHeroAIHolds']()
+        self.assert_hero_ai_on()
+
+    def test_ticking_renews_the_lease(self):
+        tree = self.arrived_tree(interaction_count=50, interaction_interval_ms=1)
+        for _ in range(5):
+            runtime.now_ms += LEASE_MS - 100
+            tree.tick()
+            messaging['ExpireHeroAIHolds']()
+            self.assert_hero_ai_off()
+        tree.reset()
+        self.assert_hero_ai_on()
+
+    def test_failed_release_is_retried_by_expiry(self):
+        tree = self.arrived_tree()
         runtime.hero_options_available = False
-        tree = agents_module.BTAgents.MoveAndInteractWithGadget(gadget_id=123, interaction_distance=100.0, suspend_hero_ai=True)
-        self.assertEqual(tree.tick(), NodeState.RUNNING)
-        self.assertEqual(tree.tick(), NodeState.FAILURE)
-        self.assertEqual(runtime.move_calls, [])
-        self.assertEqual(runtime.interactions, [])
-        self.assertFalse(tree.blackboard['gadget_ownership_acquired'])
+        tree.reset()  # restore fails: options unreadable
+        self.assertTrue(messaging['_heroai_leases'])
+        runtime.hero_options_available = True
+        runtime.now_ms += LEASE_MS
+        messaging['ExpireHeroAIHolds']()
+        self.assert_hero_ai_on()
 
-    def test_gadget_ownership_write_exception_restores_without_movement(self):
-        runtime.player_xy = (15000.0, 15000.0)
-        runtime.hero_set_raises = True
-        tree = agents_module.BTAgents.MoveAndInteractWithGadget(gadget_id=123, interaction_distance=100.0, suspend_hero_ai=True)
-        self.assertEqual(tree.tick(), NodeState.RUNNING)
-        self.assertEqual(tree.tick(), NodeState.FAILURE)
-        self.assertEqual(runtime.move_calls, [])
-        self.assertEqual(runtime.interactions, [])
-        self.assert_hero_options_restored()
-
-    def test_gadget_combat_releases_then_reacquires_before_resuming_move(self):
-        runtime.player_xy = (15000.0, 15000.0)
-        tree = agents_module.BTAgents.MoveAndInteractWithGadget(gadget_id=123, interaction_distance=100.0, suspend_hero_ai=True, pause_on_combat=True)
-        self.assertEqual(tree.tick(), NodeState.RUNNING)
-        self.assertEqual(tree.tick(), NodeState.RUNNING)
-        self.assert_move_happened_under_exclusive_lease(0)
-        tree.blackboard['COMBAT_ACTIVE'] = True
-        self.assertEqual(tree.tick(), NodeState.RUNNING)
-        self.assertTrue(tree.blackboard['gadget_combat_paused'])
-        self.assert_hero_options_restored()
-        tree.blackboard['COMBAT_ACTIVE'] = False
-        self.assertEqual(tree.tick(), NodeState.RUNNING)
-        self.assertFalse(tree.blackboard['gadget_combat_paused'])
-        self.assert_move_happened_under_exclusive_lease(-1)
+    def test_lease_shares_messaging_snapshot_with_other_holds(self):
+        messaging['AcquireHeroAIHold']('test@example.invalid')  # e.g. operator pause
+        tree = self.arrived_tree()
         tree.reset()
-        self.assert_hero_options_restored()
+        self.assert_hero_ai_off()  # operator pause still holds it
+        messaging['ReleaseHeroAIHold']('test@example.invalid')
+        self.assert_hero_ai_on()
 
-    def test_gadget_local_exception_restores_exact_heroai_snapshot(self):
-        runtime.player_xy = (15000.0, 15000.0)
-        tree = agents_module.BTAgents.MoveAndInteractWithGadget(gadget_id=123, interaction_distance=100.0, suspend_hero_ai=True)
-        self.assertEqual(tree.tick(), NodeState.RUNNING)
-        self.assertEqual(tree.tick(), NodeState.RUNNING)
+    def test_suspend_disabled_never_touches_hero_ai(self):
+        runtime.player_xy = runtime.agent_xy[10]
+        tree = agents_module.BTAgents.MoveAndInteractWithGadget(
+            gadget_id=123, interaction_distance=100.0, interaction_interval_ms=0, suspend_hero_ai=False)
+        for _ in range(10):
+            if tree.tick() != NodeState.RUNNING:
+                break
+        self.assertTrue(runtime.hero_options.Following)
+        self.assertFalse(messaging['_heroai_holds'])
 
-        class ExplodingBlackboard(dict):
 
-            def get(self, *_args, **_kwargs):
-                raise RuntimeError('blackboard read failed')
-        tree.root.blackboard = ExplodingBlackboard()
-        self.assertEqual(tree.tick(), NodeState.FAILURE)
-        self.assert_hero_options_restored()
-
-    def test_gadget_reset_quarantines_active_remote_command(self):
-        agents_module._DETACHED_GADGET_COMMANDS.clear()
-        tree = self.build_gadget_remote_wait()
-        tree.reset()
-        self.assertEqual(len(agents_module._DETACHED_GADGET_COMMANDS), 1)
-        successor = agents_module.BTAgents.MoveAndInteractWithGadget(gadget_id=123, multi_account=True, suspend_hero_ai=False)
-        self.assertEqual(successor.tick(), NodeState.RUNNING)
-        self.assertEqual(successor.blackboard['gadget_detached_remote_commands'], 1)
-        runtime.remote_message.Active = False
-        self.assertEqual(successor.tick(), NodeState.RUNNING)
-        self.assertEqual(successor.blackboard['gadget_detached_remote_commands'], 0)
-
-    def test_gadget_unknown_remote_status_is_fail_closed_and_bounded(self):
-        agents_module._DETACHED_GADGET_COMMANDS.clear()
-        tree = self.build_gadget_remote_wait()
-        runtime.inbox_mode = 'raise'
-        tree.reset()
-        self.assertEqual(len(agents_module._DETACHED_GADGET_COMMANDS), 1)
-        successor = agents_module.BTAgents.MoveAndInteractWithGadget(gadget_id=123, multi_account=True, suspend_hero_ai=False, detached_command_unknown_timeout_ms=1000)
-        self.assertEqual(successor.tick(), NodeState.RUNNING)
-        self.assertEqual(successor.blackboard['gadget_detached_remote_commands'], 1)
-        self.assertEqual(successor.blackboard['gadget_detached_remote_unknown_expired'], 0)
-        for key in tuple(agents_module._DETACHED_GADGET_COMMANDS):
-            agents_module._DETACHED_GADGET_COMMANDS[key] -= 2.0
-        self.assertEqual(successor.tick(), NodeState.FAILURE)
-        self.assertEqual(successor.blackboard['gadget_detached_remote_unknown_expired'], 1)
-        self.assertEqual(len(agents_module._DETACHED_GADGET_COMMANDS), 1)
-
-    def test_gadget_none_and_mismatched_remote_status_remain_quarantined(self):
-        for inbox_mode in ('none', 'mismatch'):
-            with self.subTest(inbox_mode=inbox_mode):
-                agents_module._DETACHED_GADGET_COMMANDS.clear()
-                runtime.inbox_mode = 'message'
-                runtime.remote_message.Active = True
-                tree = self.build_gadget_remote_wait()
-                runtime.inbox_mode = inbox_mode
-                tree.reset()
-                self.assertEqual(len(agents_module._DETACHED_GADGET_COMMANDS), 1)
-
-    def test_gadget_user_interrupt_precedes_detached_quarantine_wait(self):
-        agents_module._DETACHED_GADGET_COMMANDS.clear()
-        agents_module._DETACHED_GADGET_COMMANDS['test@example.invalid', 'remote@example.invalid', 7] = agents_module.time.monotonic()
-        tree = agents_module.BTAgents.MoveAndInteractWithGadget(gadget_id=123, multi_account=True, suspend_hero_ai=False)
-        tree.blackboard['USER_INTERRUPT_ACTIVE'] = True
-        self.assertEqual(tree.tick(), NodeState.FAILURE)
-        self.assertEqual(len(agents_module._DETACHED_GADGET_COMMANDS), 1)
-
-    def test_gadget_timeout_retains_active_remote_command(self):
-        agents_module._DETACHED_GADGET_COMMANDS.clear()
-        tree = self.build_gadget_remote_wait(timeout_ms=50)
-        state = self.gadget_state(tree)
-        state['started_at'] -= 1.0
-        self.assertEqual(tree.tick(), NodeState.FAILURE)
-        self.assertEqual(len(agents_module._DETACHED_GADGET_COMMANDS), 1)
-
-    def test_gadget_exception_retains_active_remote_command(self):
-        agents_module._DETACHED_GADGET_COMMANDS.clear()
-        tree = self.build_gadget_remote_wait()
-
-        class ExplodingBlackboard(dict):
-
-            def get(self, *_args, **_kwargs):
-                raise RuntimeError('blackboard read failed')
-        tree.root.blackboard = ExplodingBlackboard()
-        self.assertEqual(tree.tick(), NodeState.FAILURE)
-        self.assertEqual(len(agents_module._DETACHED_GADGET_COMMANDS), 1)
-
-if __name__ == "__main__":
-    unittest.main(verbosity=2)
+if __name__ == '__main__':
+    unittest.main()

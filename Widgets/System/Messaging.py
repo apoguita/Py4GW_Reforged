@@ -720,6 +720,8 @@ def DrawWindow():
 # endregion
 # region HeroAI Snapshot
 _heroai_holds: dict[str, int] = {}
+# account -> {owner: expires_at_ms} for holds taken as a lease (see AcquireHeroAIHold).
+_heroai_leases: dict[str, dict[str, int]] = {}
 
 def SnapshotHeroAIOptions(account_email: str):
     global hero_ai_snapshots
@@ -875,11 +877,11 @@ def EnableHeroAIOptions(account_email: str):
 
 # endregion
 
-def AcquireHeroAIHold(account_email: str) -> None:
-    """Suspend through the existing snapshot owner until its final hold releases."""
-    normalized = str(account_email or "")
-    if not normalized:
-        return
+def _heroai_now_ms() -> int:
+    return int(PySystem.get_tick_count64())
+
+
+def _acquire_heroai_hold(normalized: str) -> None:
     existing_holds = int(_heroai_holds.get(normalized, 0))
     _heroai_holds[normalized] = existing_holds + 1
     if existing_holds > 0:
@@ -901,10 +903,7 @@ def AcquireHeroAIHold(account_email: str) -> None:
         raise
 
 
-def ReleaseHeroAIHold(account_email: str) -> None:
-    normalized = str(account_email or "")
-    if not normalized:
-        return
+def _release_heroai_hold(normalized: str) -> None:
     existing_holds = int(_heroai_holds.get(normalized, 0))
     if existing_holds <= 0:
         return
@@ -913,6 +912,72 @@ def ReleaseHeroAIHold(account_email: str) -> None:
         return
     RestoreHeroAISnapshot(normalized)
     _heroai_holds.pop(normalized, None)
+
+
+def AcquireHeroAIHold(account_email: str, owner: str = "", lease_ms: int = 0) -> None:
+    """Suspend through the existing snapshot owner until its final hold releases.
+
+    With ``owner`` and ``lease_ms`` the hold is a lease: calling again with the same owner
+    renews it, and if it is not renewed in time Messaging releases it on its own
+    (``ExpireHeroAIHolds``), so HeroAI comes back even if the holder stopped or crashed.
+    Without them the hold lasts until ``ReleaseHeroAIHold``.
+    """
+    normalized = str(account_email or "")
+    if not normalized:
+        return
+    leased = bool(owner) and int(lease_ms) > 0
+    if leased:
+        leases = _heroai_leases.get(normalized, {})
+        if owner in leases:
+            leases[owner] = _heroai_now_ms() + int(lease_ms)
+            return
+    _acquire_heroai_hold(normalized)
+    if leased:
+        _heroai_leases.setdefault(normalized, {})[owner] = _heroai_now_ms() + int(lease_ms)
+
+
+def ReleaseHeroAIHold(account_email: str, owner: str = "") -> None:
+    normalized = str(account_email or "")
+    if not normalized:
+        return
+    if owner:
+        leases = _heroai_leases.get(normalized, {})
+        if owner not in leases:
+            return
+        # Release first: if the restore fails the lease stays, and expiry retries it.
+        if GLOBAL_CACHE.ShMem.GetHeroAIOptionsFromEmail(normalized) is None:
+            raise RuntimeError(f"HeroAI options for {normalized} are unavailable")
+        _release_heroai_hold(normalized)
+        leases.pop(owner, None)
+        if not leases:
+            _heroai_leases.pop(normalized, None)
+        return
+    _release_heroai_hold(normalized)
+
+
+def ExpireHeroAIHolds() -> None:
+    """Release every lease that was not renewed in time and bring HeroAI back."""
+    now = _heroai_now_ms()
+    for account_email, leases in list(_heroai_leases.items()):
+        for owner, expires_at in list(leases.items()):
+            if int(expires_at) > now:
+                continue
+            try:
+                ReleaseHeroAIHold(account_email, owner)
+                ConsoleLog(
+                    MODULE_NAME,
+                    f"HeroAI hold '{owner}' was not renewed in time; released it.",
+                    Console.MessageType.Warning,
+                    True,
+                )
+            except Exception as exc:
+                leases[owner] = now + 1_000  # retry once a second, not every frame
+                ConsoleLog(
+                    MODULE_NAME,
+                    f"Could not release expired HeroAI hold '{owner}': {exc}; retrying.",
+                    Console.MessageType.Warning,
+                    True,
+                )
 
 
 # region InviteToParty
@@ -3769,6 +3834,7 @@ def ProcessMessages():
 
 
 def main():
+    ExpireHeroAIHolds()
     HealStaleHeroAISnapshot(Player.GetAccountEmail())
     _process_pending_widget_enables()
     ProcessMessages()

@@ -56,15 +56,16 @@ from ..Checks import Checks
 from .composite import BTCompositeHelpers
 from .movement import BTMovement
 from .player import BTPlayer
+from .shared import acquire_hero_ai_lease, release_hero_ai_lease
 import time
 from typing import Any, TypedDict
 import time
 from ...native_src.internals.types import PointOrPath, PointPath, Vec2f
 
 
-# Remote interaction commands cannot be cancelled. Retain active detached
-# commands so later transactions cannot duplicate them.
-_DETACHED_GADGET_COMMANDS: dict[tuple[str, str, int], float] = {}
+# How long a gadget node's HeroAI hold lives without renewal. The node renews it every
+# tick; if the node stops being ticked, Messaging restores HeroAI after this long.
+_GADGET_HERO_AI_LEASE_MS = 3_000
 
 
 def _log(source: str, message: str, *, log: bool = False, message_type=Console.MessageType.Info) -> None:
@@ -652,8 +653,6 @@ class BTAgents:
         include_self: bool = True,
         log: bool = False,
         suspend_hero_ai: bool = True,
-        pause_on_combat: bool = False,
-        detached_command_unknown_timeout_ms: int = 5_000,
     ) -> BehaviorTree:
         """
         Build a tree that finds a gadget by its internal gadget id, moves to it,
@@ -667,8 +666,10 @@ class BTAgents:
         By default, the local account temporarily suspends HeroAI while it is
         performing the gadget interaction. This prevents combat/targeting/skill
         logic from interrupting braziers, locks, levers, chests, and similar
-        scripted interactions. The exact previous HeroAI state is restored as
-        soon as the local interaction finishes, including per-skill toggles.
+        scripted interactions. The hold is a lease owned by Messaging: the node
+        renews it every tick and releases it when the local interaction
+        finishes, and Messaging restores the exact previous HeroAI state on its
+        own if the node stops being ticked (script stopped, crash, missed reset).
 
         Meta:
         Expose: true
@@ -698,17 +699,13 @@ class BTAgents:
             account_interaction_count: int
 
             current_account_email: str
-            current_sender_email: str
             current_message_index: int
             remote_command_deadline: float
 
             settle_until: float
 
-            hero_ai_snapshot: dict[str, Any] | None
+            hero_ai_email: str
             hero_ai_suspended: bool
-            owner_blackboard: dict[str, Any] | None
-            combat_paused: bool
-            combat_pause_started: float
 
         resolved_search_point: Vec2f | None = None
 
@@ -735,189 +732,88 @@ class BTAgents:
             "account_interaction_count": 0,
 
             "current_account_email": "",
-            "current_sender_email": "",
             "current_message_index": -1,
             "remote_command_deadline": 0.0,
 
             "settle_until": 0.0,
 
-            "hero_ai_snapshot": None,
+            "hero_ai_email": "",
             "hero_ai_suspended": False,
-            "owner_blackboard": None,
-            "combat_paused": False,
-            "combat_pause_started": 0.0,
         }
 
-        def _snapshot_and_suspend_local_hero_ai() -> bool:
+        hero_ai_lease_owner = f"MoveAndInteractWithGadget:{gadget_id}:{id(state)}"
+
+        def _snapshot_and_suspend_local_hero_ai() -> None:
             if not suspend_hero_ai or state["hero_ai_suspended"]:
-                return True
+                return
 
             account_email = str(Player.GetAccountEmail() or "").strip()
             if not account_email:
-                return False
+                return
 
             try:
-                options = GLOBAL_CACHE.ShMem.GetHeroAIOptionsFromEmail(
-                    account_email
-                )
-            except Exception:
-                options = None
-
-            if options is None:
-                return False
-
-            snapshot: dict[str, Any] | None = None
-            try:
-                skills = getattr(options, "Skills", None)
-                skill_snapshot = (
-                    [bool(skills[index]) for index in range(len(skills))]
-                    if skills is not None
-                    else []
-                )
-
-                snapshot = {
-                    "account_email": account_email,
-                    "Following": bool(getattr(options, "Following", False)),
-                    "Avoidance": bool(getattr(options, "Avoidance", False)),
-                    "Looting": bool(getattr(options, "Looting", False)),
-                    "Targeting": bool(getattr(options, "Targeting", False)),
-                    "Combat": bool(getattr(options, "Combat", False)),
-                    "Skills": skill_snapshot,
-                }
-
-                # Stop every HeroAI action source that can steal control from a
-                # scripted gadget interaction. Remote InteractWithTarget already
-                # suspends HeroAI; this gives the local/leader account equivalent
-                # protection.
-                for option_name in (
-                    "Following",
-                    "Avoidance",
-                    "Looting",
-                    "Targeting",
-                    "Combat",
-                ):
-                    if hasattr(options, option_name):
-                        setattr(options, option_name, False)
-
-                if skills is not None:
-                    for index in range(len(skills)):
-                        skills[index] = False
-
-                GLOBAL_CACHE.ShMem.SetHeroAIOptionsByEmail(
+                acquire_hero_ai_lease(
                     account_email,
-                    options,
+                    hero_ai_lease_owner,
+                    _GADGET_HERO_AI_LEASE_MS,
                 )
-                state["hero_ai_snapshot"] = snapshot
-                state["hero_ai_suspended"] = True
+            except Exception as error:
+                _fail_log(
+                    "MoveAndInteractWithGadgetByID",
+                    f"Could not suspend local HeroAI; interacting without it: {error}",
+                )
+                return
 
+            state["hero_ai_email"] = account_email
+            state["hero_ai_suspended"] = True
+            _log(
+                "MoveAndInteractWithGadgetByID",
+                "Temporarily suspended local HeroAI for gadget interaction.",
+                log=log,
+            )
+
+        def _renew_local_hero_ai_lease() -> None:
+            if not state["hero_ai_suspended"]:
+                return
+            try:
+                acquire_hero_ai_lease(
+                    state["hero_ai_email"],
+                    hero_ai_lease_owner,
+                    _GADGET_HERO_AI_LEASE_MS,
+                )
+            except Exception as error:
                 _log(
                     "MoveAndInteractWithGadgetByID",
-                    "Temporarily suspended local HeroAI for gadget interaction.",
+                    f"Could not renew the HeroAI hold: {error}",
                     log=log,
+                    message_type=Console.MessageType.Warning,
                 )
-                return True
-            except Exception:
-                if snapshot is not None:
-                    try:
-                        for option_name in (
-                            "Following",
-                            "Avoidance",
-                            "Looting",
-                            "Targeting",
-                            "Combat",
-                        ):
-                            if hasattr(options, option_name):
-                                setattr(
-                                    options,
-                                    option_name,
-                                    bool(snapshot.get(option_name, False)),
-                                )
-                        skills = getattr(options, "Skills", None)
-                        saved_skills = list(snapshot.get("Skills", []) or [])
-                        if skills is not None:
-                            for index in range(min(len(skills), len(saved_skills))):
-                                skills[index] = bool(saved_skills[index])
-                        GLOBAL_CACHE.ShMem.SetHeroAIOptionsByEmail(account_email, options)
-                    except Exception:
-                        pass
-                state["hero_ai_snapshot"] = None
-                state["hero_ai_suspended"] = False
-                return False
 
         def _restore_local_hero_ai() -> None:
             if not state["hero_ai_suspended"]:
-                state["hero_ai_snapshot"] = None
                 return
 
-            snapshot = state["hero_ai_snapshot"]
+            account_email = state["hero_ai_email"]
             state["hero_ai_suspended"] = False
-            state["hero_ai_snapshot"] = None
-
-            if not snapshot:
-                return
-
-            account_email = str(snapshot.get("account_email", "") or "").strip()
-            if not account_email:
-                return
+            state["hero_ai_email"] = ""
 
             try:
-                options = GLOBAL_CACHE.ShMem.GetHeroAIOptionsFromEmail(
-                    account_email
-                )
-                if options is None:
-                    return
-
-                for option_name in (
-                    "Following",
-                    "Avoidance",
-                    "Looting",
-                    "Targeting",
-                    "Combat",
-                ):
-                    if hasattr(options, option_name):
-                        setattr(
-                            options,
-                            option_name,
-                            bool(snapshot.get(option_name, False)),
-                        )
-
-                skills = getattr(options, "Skills", None)
-                skill_snapshot = list(snapshot.get("Skills", []) or [])
-                if skills is not None:
-                    for index in range(min(len(skills), len(skill_snapshot))):
-                        skills[index] = bool(skill_snapshot[index])
-
-                GLOBAL_CACHE.ShMem.SetHeroAIOptionsByEmail(
-                    account_email,
-                    options,
-                )
-
+                release_hero_ai_lease(account_email, hero_ai_lease_owner)
                 _log(
                     "MoveAndInteractWithGadgetByID",
                     "Restored local HeroAI state after gadget interaction.",
                     log=log,
                 )
-            except Exception:
-                # Interaction completion must never fail solely because HeroAI
-                # state restoration could not be written back.
-                pass
+            except Exception as error:
+                # Never fail the interaction over this: the lease is not renewed
+                # any more, so Messaging restores HeroAI when it expires.
+                _fail_log(
+                    "MoveAndInteractWithGadgetByID",
+                    f"Could not restore HeroAI now ({error}); it will be restored when its hold expires.",
+                )
 
         def _reset() -> None:
-            # This function is the single exit cleanup for normal completion,
-            # failure, timeout, interrupt, exception, and external reset.
-            # The late-bound helper conservatively retains remote_wait command
-            # ownership before any transient fields are cleared.
-            _capture_active_remote_command()
             _restore_local_hero_ai()
-            owner_blackboard = state.get("owner_blackboard")
-            if isinstance(owner_blackboard, dict):
-                try:
-                    if not bool(owner_blackboard.get("INTERACTION_SCOPE_ACTIVE", False)):
-                        owner_blackboard["INTERACTION_ACTIVE"] = False
-                except Exception:
-                    # Blackboard bookkeeping must not interrupt the owner's
-                    # mandatory movement/HeroAI/state cleanup.
-                    pass
             state["phase"] = "find"
             state["started_at"] = 0.0
 
@@ -932,17 +828,13 @@ class BTAgents:
             state["account_interaction_count"] = 0
 
             state["current_account_email"] = ""
-            state["current_sender_email"] = ""
             state["current_message_index"] = -1
             state["remote_command_deadline"] = 0.0
 
             state["settle_until"] = 0.0
 
-            state["hero_ai_snapshot"] = None
+            state["hero_ai_email"] = ""
             state["hero_ai_suspended"] = False
-            state["owner_blackboard"] = None
-            state["combat_paused"] = False
-            state["combat_pause_started"] = 0.0
 
         def _stop_local_player() -> None:
             try:
@@ -1223,81 +1115,65 @@ class BTAgents:
 
             return account_emails
 
-        def _message_activity(
+        def _message_is_active(
             message_index: int,
             sender_email: str,
             receiver_email: str,
-        ) -> str:
+        ) -> bool:
             if message_index < 0:
-                return "inactive"
+                return False
 
             try:
                 message = GLOBAL_CACHE.ShMem.GetInbox(
                     message_index
                 )
             except Exception:
-                return "unknown"
+                return False
 
             if message is None:
-                return "unknown"
+                return False
 
             try:
-                if not bool(getattr(message, "Active", False)):
-                    return "inactive"
-                matches = bool(
-                    str(getattr(message, "SenderEmail", "") or "") == sender_email
-                    and str(getattr(message, "ReceiverEmail", "") or "") == receiver_email
-                    and int(getattr(message, "Command", -1)) == int(SharedCommandType.InteractWithTarget)
+                return bool(
+                    getattr(message, "Active", False)
+                    and str(
+                        getattr(
+                            message,
+                            "SenderEmail",
+                            "",
+                        )
+                        or ""
+                    )
+                    == sender_email
+                    and str(
+                        getattr(
+                            message,
+                            "ReceiverEmail",
+                            "",
+                        )
+                        or ""
+                    )
+                    == receiver_email
+                    and int(
+                        getattr(
+                            message,
+                            "Command",
+                            -1,
+                        )
+                    )
+                    == int(
+                        SharedCommandType
+                        .InteractWithTarget
+                    )
                 )
-                return "active" if matches else "unknown"
             except Exception:
-                return "unknown"
-
-        def _capture_active_remote_command() -> None:
-            if state["phase"] != "remote_wait":
-                return
-            message_index = int(state["current_message_index"])
-            receiver_email = str(state["current_account_email"] or "")
-            sender_email = str(state["current_sender_email"] or "")
-            if (
-                message_index >= 0
-                and sender_email
-                and receiver_email
-            ):
-                activity = _message_activity(message_index, sender_email, receiver_email)
-                if activity != "inactive":
-                    key = (sender_email, receiver_email, message_index)
-                    _DETACHED_GADGET_COMMANDS.setdefault(key, time.monotonic())
-
-        def _detached_remote_command_state(node: BehaviorTree.Node) -> str:
-            now = time.monotonic()
-            pending = 0
-            unknown_expired = 0
-            for key, first_seen in tuple(_DETACHED_GADGET_COMMANDS.items()):
-                sender_email, receiver_email, message_index = key
-                activity = _message_activity(message_index, sender_email, receiver_email)
-                if activity == "inactive":
-                    _DETACHED_GADGET_COMMANDS.pop(key, None)
-                    continue
-                pending += 1
-                if (
-                    activity == "unknown"
-                    and (now - first_seen) * 1000.0
-                    >= max(1, int(detached_command_unknown_timeout_ms))
-                ):
-                    unknown_expired += 1
-            node.blackboard["gadget_detached_remote_commands"] = pending
-            node.blackboard["gadget_detached_remote_unknown_expired"] = unknown_expired
-            if unknown_expired:
-                return "failed"
-            return "pending" if pending else "clear"
+                return False
 
         def _move_and_interact(
             node: BehaviorTree.Node,
         ) -> BehaviorTree.NodeState:
             now = time.monotonic()
-            state["owner_blackboard"] = node.blackboard
-            node.blackboard["INTERACTION_ACTIVE"] = True
+            _renew_local_hero_ai_lease()
 
             if bool(
                 node.blackboard.get(
@@ -1309,47 +1185,8 @@ class BTAgents:
                 _reset()
                 return BehaviorTree.NodeState.FAILURE
 
-            detached_state = _detached_remote_command_state(node)
-            if detached_state == "pending":
-                return BehaviorTree.NodeState.RUNNING
-            if detached_state == "failed":
-                _fail_log(
-                    "MoveAndInteractWithGadgetByID",
-                    "A detached remote gadget command remained unreadable past the bounded timeout; duplicate dispatch is blocked.",
-                )
-                _stop_local_player()
-                _reset()
-                return BehaviorTree.NodeState.FAILURE
-
             if state["started_at"] <= 0.0:
                 state["started_at"] = now
-
-            phase = state["phase"]
-            if pause_on_combat and phase in {
-                "local_move",
-                "local_suspend",
-                "local_interact",
-            }:
-                combat_active = bool(
-                    node.blackboard.get("COMBAT_ACTIVE", False)
-                )
-                if combat_active:
-                    if not state["combat_paused"]:
-                        state["combat_paused"] = True
-                        state["combat_pause_started"] = now
-                    if state["hero_ai_suspended"] or not suspend_hero_ai:
-                        _stop_local_player()
-                    _restore_local_hero_ai()
-                    node.blackboard["gadget_combat_paused"] = True
-                    return BehaviorTree.NodeState.RUNNING
-                if state["combat_paused"]:
-                    paused_for = max(0.0, now - state["combat_pause_started"])
-                    state["started_at"] += paused_for
-                    if state["next_action_at"] > 0.0:
-                        state["next_action_at"] += paused_for
-                    state["combat_paused"] = False
-                    state["combat_pause_started"] = 0.0
-                    node.blackboard["gadget_combat_paused"] = False
 
             elapsed_ms = (
                 now - state["started_at"]
@@ -1369,6 +1206,8 @@ class BTAgents:
                 _stop_local_player()
                 _reset()
                 return BehaviorTree.NodeState.FAILURE
+
+            phase = state["phase"]
 
             # -------------------------------------------------
             # Resolve the gadget
@@ -1496,16 +1335,6 @@ class BTAgents:
             # -------------------------------------------------
 
             if phase == "local_move":
-                if not _snapshot_and_suspend_local_hero_ai():
-                    node.blackboard["gadget_ownership_acquired"] = False
-                    _fail_log(
-                        "MoveAndInteractWithGadgetByID",
-                        "Could not acquire exclusive local HeroAI ownership before gadget approach.",
-                    )
-                    _reset()
-                    return BehaviorTree.NodeState.FAILURE
-
-                node.blackboard["gadget_ownership_acquired"] = True
                 distance_to_gadget = float(
                     Utils.Distance(
                         Player.GetXY(),
@@ -1528,6 +1357,7 @@ class BTAgents:
                     return BehaviorTree.NodeState.RUNNING
 
                 _stop_local_player()
+                _snapshot_and_suspend_local_hero_ai()
 
                 state["phase"] = (
                     "local_suspend"
@@ -1614,9 +1444,6 @@ class BTAgents:
 
                 state[
                     "current_account_email"
-                ] = ""
-                state[
-                    "current_sender_email"
                 ] = ""
                 state[
                     "current_message_index"
@@ -1745,9 +1572,6 @@ class BTAgents:
                     "current_account_email"
                 ] = receiver_email
                 state[
-                    "current_sender_email"
-                ] = sender_email
-                state[
                     "current_message_index"
                 ] = message_index
 
@@ -1783,7 +1607,9 @@ class BTAgents:
                 return BehaviorTree.NodeState.RUNNING
 
             if phase == "remote_wait":
-                sender_email = str(state["current_sender_email"] or "")
+                sender_email = str(
+                    Player.GetAccountEmail() or ""
+                )
                 receiver_email = state[
                     "current_account_email"
                 ]
@@ -1791,12 +1617,11 @@ class BTAgents:
                     "current_message_index"
                 ]
 
-                activity = _message_activity(
+                if _message_is_active(
                     message_index,
                     sender_email,
                     receiver_email,
-                )
-                if activity != "inactive":
+                ):
                     if (
                         now
                         < state[
@@ -1808,23 +1633,17 @@ class BTAgents:
                     _fail_log(
                         "MoveAndInteractWithGadgetByID",
                         (
-                            "Remote interaction remained active or unreadable past its deadline "
+                            "Remote interaction timed out "
                             f"for {receiver_email}; "
-                            "duplicate dispatch is blocked."
+                            "continuing with the next step."
                         ),
                     )
-                    _stop_local_player()
-                    _reset()
-                    return BehaviorTree.NodeState.FAILURE
 
                 state[
                     "account_interaction_count"
                 ] += 1
                 state[
                     "current_account_email"
-                ] = ""
-                state[
-                    "current_sender_email"
                 ] = ""
                 state[
                     "current_message_index"
@@ -1867,9 +1686,6 @@ class BTAgents:
                     "current_account_email"
                 ] = ""
                 state[
-                    "current_sender_email"
-                ] = ""
-                state[
                     "current_message_index"
                 ] = -1
 
@@ -1889,14 +1705,15 @@ class BTAgents:
                 except Exception as error:
                     _fail_log(
                         "MoveAndInteractWithGadgetByID",
-                        f"Exception during gadget transaction: {type(error).__name__}: {error}",
+                        f"Exception during gadget interaction: {type(error).__name__}: {error}",
                     )
                     _stop_local_player()
                     _reset()
                     return BehaviorTree.NodeState.FAILURE
 
             def reset(self) -> None:
-                _stop_local_player()
+                if state["phase"] != "find" or state["hero_ai_suspended"]:
+                    _stop_local_player()
                 _reset()
                 super().reset()
 
