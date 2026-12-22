@@ -25,7 +25,7 @@ class ProgressTests(unittest.TestCase):
         helpers = SimpleNamespace(as_tree=lambda item: item)
         scope["BTCompositeHelpers"] = helpers
         sequence = load("Py4GWCoreLib/routines_src/behaviourtrees_src/composite.py", ["Sequence"], scope)["Sequence"]
-        state = SimpleNamespace(uptime=10000, map_id=1, xy=(0., 0.), allow_second=False)
+        state = SimpleNamespace(uptime=10000, map_id=1, xy=(0., 0.), allow_second=False, now=100.0)
         moved: list[float] = []
         def move(**kwargs: Any) -> Any:
             def action(node: Any) -> Any:
@@ -36,7 +36,7 @@ class ProgressTests(unittest.TestCase):
                 return BT.NodeState.SUCCESS
             return BT(BT.ActionNode(action_fn=action))
         owner: Any = SimpleNamespace(_as_path=lambda points: [SimpleNamespace(x=x, y=y) for x, y in points], Move=move)
-        scope.update({"__package__": "offline.routines_src.behaviourtrees_src", "BTMovement": owner, "BTComposite": SimpleNamespace(Sequence=sequence), "DEFAULT_MOVE_TOLERANCE": 1., "Map": SimpleNamespace(GetMapID=lambda: state.map_id, GetInstanceUptime=lambda: state.uptime), "Player": SimpleNamespace(GetXY=lambda: state.xy), "Utils": SimpleNamespace(GetBaseTimestamp=lambda: 0)})
+        scope.update({"__package__": "offline.routines_src.behaviourtrees_src", "BTMovement": owner, "BTComposite": SimpleNamespace(Sequence=sequence), "DEFAULT_MOVE_TOLERANCE": 1., "Map": SimpleNamespace(GetMapID=lambda: state.map_id, GetInstanceUptime=lambda: state.uptime), "Player": SimpleNamespace(GetXY=lambda: state.xy), "Utils": SimpleNamespace(GetBaseTimestamp=lambda: 0), "time": SimpleNamespace(time=lambda: state.now), "_RESUME_VISIT_TOLERANCE_MS": 2000})
         modules: dict[str, Any] = {"offline.routines_src.behaviourtrees_src.player": SimpleNamespace(BTPlayer=object), "offline.Py4GWcorelib": SimpleNamespace(Utils=SimpleNamespace(Distance=lambda a, b: abs(a[0] - b[0])))}
         with patch.dict(sys.modules, modules):
             build = load("Py4GWCoreLib/routines_src/behaviourtrees_src/movement.py", ["MovePath"], scope)["MovePath"]
@@ -56,20 +56,21 @@ class ProgressTests(unittest.TestCase):
                 if retry.tick() == BT.NodeState.SUCCESS: break
             self.assertEqual(moved, [20., 30.], f"completed corridor replayed: saved={saved}, moved={moved}")
             self.assertEqual(board["bt_move_path_progress:corridor"]["next_index"], 3)
-            # Reusing a key on a different map or with a rewound map age must
-            # not restore the old forward floor.
-            for changed_map, uptime in [(2, 20000), (1, 0)]:
-                state.map_id, state.uptime, state.xy = changed_map, uptime, (0., 0.)
+            # A record from another map, or from an earlier visit to the same
+            # map (including a later visit that has been up longer), must not
+            # restore the old forward floor.
+            for changed_map, uptime, now in [(2, 20000, 100.0), (1, 0, 100.0), (1, 20000, 200.0)]:
+                state.map_id, state.uptime, state.now, state.xy = changed_map, uptime, now, (0., 0.)
                 moved.clear()
-                board["bt_move_path_progress:corridor"] = {"map_id": 1, "instance_uptime": 10000, "next_index": 2}
+                board["bt_move_path_progress:corridor"] = {"map_id": 1, "instance_start_ms": 90000, "next_index": 2}
                 fresh = build([(10., 0.), (20., 0.), (30., 0.)], resume_key="corridor", tolerance=1.)
                 fresh.blackboard = board
                 for _ in range(12):
                     fresh.tick()
                     if moved: break
-                self.assertEqual(moved, [10.], f"stale floor survived map={changed_map}, uptime={uptime}")
-            # Named restart runs the real planner method and real prior-tree
-            # reset; a full Start boundary clears transient blackboard state.
+                self.assertEqual(moved, [10.], f"stale floor survived map={changed_map}, uptime={uptime}, now={now}")
+            # Named restart runs the real planner method: it leaves the prior
+            # tree alone and keeps only path progress across Start's clear.
             events: list[str] = []
             class ResetNode(BT.ActionNode):
                 def reset(self) -> None:
@@ -87,7 +88,7 @@ class ProgressTests(unittest.TestCase):
             parent.Reset = parent.Start
             restart = load("Py4GWCoreLib/botting_tree_src/planner.py", ["RestartFromNamedPlannerStep"], scope)["RestartFromNamedPlannerStep"]
             self.assertTrue(restart(parent, "corridor"))
-            self.assertEqual(events, ["cancel-old-tree"])
+            self.assertEqual(events, [], "named restart must not reset the prior tree")
             self.assertNotIn("MOVING", parent.tree.blackboard)
             self.assertEqual(parent.tree.blackboard["bt_move_path_progress:corridor"]["next_index"], 1)
 if __name__ == "__main__": unittest.main(verbosity=2)

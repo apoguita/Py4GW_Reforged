@@ -647,15 +647,13 @@ class BottingTreePlannerMixin:
         if not self._planner_steps:
             return False
 
-        # A named retry is not a fresh run. Preserve only the route owner's
-        # progress records; MovePath validates map/uptime on reuse. Callers
-        # must clear/change keys when starting a fresh run or instance.
-        # Do not preserve transient movement, interaction or restart requests.
+        # A named retry is not a fresh run: keep MovePath progress records
+        # (MovePath itself ignores records from an earlier map visit) and
+        # drop every other transient blackboard value.
         route_progress = {
             key: dict(value) for key, value in self.tree.blackboard.items()
             if key.startswith('bt_move_path_progress:') and isinstance(value, dict)
         }
-        self.planner_tree.reset()
         sequence_name = name or self._planner_sequence_name
 
         self._set_planner_tree(
