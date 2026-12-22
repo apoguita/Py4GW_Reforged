@@ -4,9 +4,8 @@ Name obfuscation rewrites INCOMING names to aliases, so anything the user sees c
 some game actions are sent BY NAME and the server needs the REAL name — e.g. party invite
 (``/invite <name>``). Call :func:`require_real_name` on such a name right before sending it.
 
-Kept dependency-free (no controller / model / store / Settings imports) so hot paths can resolve a
-name with a single lazy native call and no package overhead. ``PyNameObfuscator`` is imported lazily,
-so this is import-safe offline.
+The reverse resolver stays dependency-free; the account display formatter lazily accesses the global
+controller. ``PyNameObfuscator`` is imported lazily, so this is import-safe offline.
 """
 
 
@@ -23,3 +22,31 @@ def require_real_name(name: str) -> str:
         return resolved if resolved else str(name)
     except Exception:
         return str(name)
+
+
+def display_account_name(character_name: str | None, fallback: str = "Unknown account") -> str:
+    """Format an account label without changing its real identity or storage key.
+
+    Use the live global controller, including after a System Settings reload.
+    Never expose a fallback (which may be an email) while masking is enabled.
+    """
+    from .controller import get_controller
+
+    controller = get_controller()
+    name = character_name or ""
+    if not controller.enabled:
+        return name or fallback
+    if not name:
+        return "Anonymous"
+
+    alias = controller.alias_for(name)
+    if alias:
+        return alias
+    # Native/shared-memory names may already be obfuscated.
+    resolved = require_real_name(name)
+    alias = controller.alias_for(resolved)
+    if alias:
+        return alias
+    if name in controller.aliases.values():
+        return name
+    return "Anonymous"

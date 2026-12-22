@@ -17,6 +17,7 @@ from ..py4gwcorelib_src.FrameCache import frame_cache
 
 if TYPE_CHECKING:
     from Py4GWCoreLib.HeroAI.custom_skill_src.skill_types import EnchantmentOrderPolicy
+    from ..py4gwcorelib_src.Timer import ThrottledTimer
 
 class _EnchantmentSkillCatalogLike(Protocol):
     def GetType(self, skill_id: int) -> tuple[int, str]: ...
@@ -1002,8 +1003,30 @@ class Checks:
                     elif timestamp == newest_timestamp:
                         ambiguous = True
                 return None if ambiguous or invalid_timestamp else newest_id
-            except (AttributeError, TypeError, ValueError):
+            except (AttributeError, TypeError, ValueError) as exc:
+                Checks.Skills._log_unreadable_enchantment_order(exc)
                 return None
+
+        _enchantment_order_log_timer: "ThrottledTimer | None" = None
+
+        @staticmethod
+        def _log_unreadable_enchantment_order(exc: Exception) -> None:
+            """Report a failed enchantment-order read, at most once every 10 seconds."""
+            from ..Py4GWcorelib import ConsoleLog, Console, ThrottledTimer
+
+            timer = Checks.Skills._enchantment_order_log_timer
+            if timer is not None and not timer.IsExpired():
+                return
+            if timer is None:
+                timer = ThrottledTimer(10000)
+                Checks.Skills._enchantment_order_log_timer = timer
+            timer.Reset()
+            ConsoleLog(
+                "EnchantmentOrder",
+                f"Could not read the enchantment order ({type(exc).__name__}: {exc}); "
+                "skills that need it are held.",
+                Console.MessageType.Warning,
+            )
 
         @staticmethod
         def GetEnchantmentOrderState(policy: "EnchantmentOrderPolicy | None") -> tuple[bool, bool, bool]:

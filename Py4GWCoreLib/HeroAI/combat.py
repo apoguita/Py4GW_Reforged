@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Optional, Protocol
+from typing import TYPE_CHECKING, Optional, Protocol, cast
 
 import Py4GW
 import PyPing
@@ -10,7 +10,7 @@ from Py4GWCoreLib.enums import SPIRIT_BUFF_MAP, ModelID
 from Py4GWCoreLib.GlobalCache.HexRemovalPriority import get_hexed_ally_for_removal
 from Py4GWCoreLib.EnemyBlacklist import EnemyBlacklist
 from .custom_skill import CustomSkillClass
-from .targeting import TargetLowestAlly, TargetLowestAllyEnergy, TargetClusteredEnemy, TargetLowestAllyCaster, TargetLowestAllyMartial, TargetLowestAllyMelee, TargetLowestAllyRanged, TargetSplinterWeapon, GetAllAlliesArray, TargetAllyWeaponSpell, TargetMinionOrAllyNonEnchanted, TargetMinionNonEnchanted, TargetAllyNonEnchanted, TargetAllyNonWeaponSpelled, TargetDeadPartyMember, IsResurrectablePartyMember
+from .targeting import TargetLowestAlly, TargetLowestAllyEnergy, TargetClusteredEnemy, TargetLowestAllyCaster, TargetLowestAllyMartial, TargetLowestAllyMelee, TargetLowestAllyRanged, TargetSplinterWeapon, TargetAllyWithMostAdjacentEnemies, GetAllAlliesArray, TargetAllyWeaponSpell, TargetMinionOrAllyNonEnchanted, TargetMinionNonEnchanted, TargetAllyNonEnchanted, TargetAllyNonWeaponSpelled, TargetDeadPartyMember, IsResurrectablePartyMember
 from .targeting import GetEnemyAttacking, GetEnemyCasting, GetEnemyCastingSpell, GetEnemyCastingSpellOrChant, GetEnemyInjured, GetEnemyConditioned, GetEnemyHealthy
 from .targeting import GetEnemyHexed, GetEnemyDegenHexed, GetEnemyEnchanted, GetEnemyMoving, GetEnemyKnockedDown
 from .targeting import GetEnemyBleeding, GetEnemyPoisoned, GetEnemyCrippled
@@ -30,6 +30,19 @@ if TYPE_CHECKING:
 
 MAX_SKILLS = 8
 custom_skill_data_handler = CustomSkillClass()
+
+
+def should_use_junundu_wail(
+    player_health: float,
+    health_threshold: float,
+    dead_party_members_in_earshot: int,
+    has_enemy_in_earshot: bool,
+) -> bool:
+    """Heal or resurrect after combat; mass-resurrect during combat."""
+    if has_enemy_in_earshot:
+        return dead_party_members_in_earshot >= 2
+    return dead_party_members_in_earshot >= 1 or player_health < health_threshold
+
 
 class SkillbarDataLike(Protocol):
     @property
@@ -937,6 +950,8 @@ class CombatClass:
             v_target = TargetLowestAllyRanged(filter_skill_id=self.skills[slot].skill_id)
             if v_target == 0 and not targeting_strict:
                 v_target = get_lowest_ally()
+        elif target_allegiance == Skilltarget.AllyWithAdjacentEnemies:
+            v_target = TargetAllyWithMostAdjacentEnemies()
         elif target_allegiance == Skilltarget.SplinterWeapon:
             v_target = TargetSplinterWeapon()
         elif target_allegiance == Skilltarget.OtherAlly:
@@ -1195,17 +1210,14 @@ class CombatClass:
                 return Routines.Checks.Agents.IsHexed(Player.GetAgentID()) or Routines.Checks.Agents.IsConditioned(Player.GetAgentID())
             
             if (self.skills[slot].skill_id == self.junundu_wail):
-                nearest_corpse = Routines.Agents.GetDeadAlly(Range.Earshot.value)
-                if nearest_corpse != 0:
-                    return True
-                
-                life = Agent.GetHealth(Player.GetAgentID()) < Conditions.LessLife
-                nearest = Routines.Agents.GetNearestEnemy(self.get_combat_distance())
-                if nearest == 0:
-                    return life
-                
-                return False
-
+                return should_use_junundu_wail(
+                    player_health=Agent.GetHealth(Player.GetAgentID()),
+                    health_threshold=Conditions.LessLife,
+                    dead_party_members_in_earshot=len(
+                        cast(list[int], Routines.Agents.GetDeadAllyArray(Range.Earshot.value))
+                    ),
+                    has_enemy_in_earshot=cast(int, Routines.Agents.GetNearestEnemy(Range.Earshot.value)) != 0,
+                )
 
             if (self.skills[slot].skill_id == self.junundu_tunnel):
                 return Routines.Agents.GetNearestEnemy(self.get_combat_distance()) == 0
@@ -1295,6 +1307,9 @@ class CombatClass:
         is_poison = Agent.IsPoisoned(vTarget) if needs_poison else False
         is_weakness = self.HasEffect(vTarget, self.weakness) if needs_weakness else False
 
+
+        if needs_any_condition and is_conditioned:
+            number_of_features += 1
 
         if Conditions.HasBleeding:
             if is_bleeding:
@@ -1684,6 +1699,19 @@ class CombatClass:
                 self.in_casting_routine = False
                 return False, 0
             if min_after_pct > 0 and max_hp > 0 and (hp_after_sacrifice / max_hp) <= min_after_pct:
+                self.in_casting_routine = False
+                return False, 0
+
+        # Comfort Animal has an unusually long pet-only range (a little beyond
+        # compass range). Reject an absent, unloaded or distant pet BEFORE any
+        # cast attempt, including when automatic targeting is disabled.
+        if skill_id == self.comfort_animal:
+            pet_id = int(GLOBAL_CACHE.Party.Pets.GetPetID(player_id) or 0)
+            if (
+                pet_id == 0
+                or not Agent.IsValid(pet_id)
+                or Utils.Distance(Player.GetXY(), Agent.GetXY(pet_id)) > Range.SafeCompass.value
+            ):
                 self.in_casting_routine = False
                 return False, 0
 

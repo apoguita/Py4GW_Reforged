@@ -1,5 +1,6 @@
 from typing import Protocol, cast
-from Py4GWCoreLib.HeroAI.custom_skill_src.skill_types import CustomSkill
+from Py4GWCoreLib.HeroAI.combat import should_use_junundu_wail
+from Py4GWCoreLib.HeroAI.custom_skill_src.skill_types import CastConditions, CustomSkill
 
 class _CustomSkillDataLike(Protocol):
     custom_skill_data: CustomSkill
@@ -7,7 +8,7 @@ class _CustomSkillDataLike(Protocol):
 from Py4GWCoreLib.HeroAI.custom_skill import CustomSkillClass
 from Py4GWCoreLib.HeroAI.types import SkillType,SkillNature, Skilltarget
 
-from Py4GWCoreLib.HeroAI.targeting import TargetLowestAlly, TargetLowestAllyEnergy, TargetClusteredEnemy, TargetLowestAllyCaster, TargetLowestAllyMartial, TargetLowestAllyMelee, TargetLowestAllyRanged, TargetSplinterWeapon, GetAllAlliesArray
+from Py4GWCoreLib.HeroAI.targeting import TargetLowestAlly, TargetLowestAllyEnergy, TargetClusteredEnemy, TargetLowestAllyCaster, TargetLowestAllyMartial, TargetLowestAllyMelee, TargetLowestAllyRanged, TargetSplinterWeapon, TargetAllyWithMostAdjacentEnemies, GetAllAlliesArray
 from Py4GWCoreLib.HeroAI.targeting import TargetMinionOrAllyNonEnchanted, TargetMinionNonEnchanted, TargetAllyNonEnchanted, TargetAllyNonWeaponSpelled
 from Py4GWCoreLib.HeroAI.targeting import GetEnemyAttacking, GetEnemyCasting, GetEnemyCastingSpell, GetEnemyInjured, GetEnemyConditioned, GetEnemyHealthy
 from Py4GWCoreLib.HeroAI.targeting import GetEnemyHexed, GetEnemyDegenHexed, GetEnemyEnchanted, GetEnemyMoving, GetEnemyKnockedDown
@@ -16,7 +17,7 @@ from Py4GWCoreLib.GlobalCache import GLOBAL_CACHE
 
 from .AgentArray import AgentArray
 from .Player import Player
-from typing import Optional
+from typing import Optional, cast, Protocol
 from .Py4GWcorelib import ThrottledTimer
 from .Py4GWcorelib import Console
 from .Py4GWcorelib import ConsoleLog
@@ -32,6 +33,10 @@ from .Quest import Quest
 
 MAX_SKILLS = 8
 MAX_NUM_PLAYERS = 8
+
+class _SkillIDLike(Protocol):
+    skill_id: int
+
 
 class UniqueSkills:
     def __init__(self):
@@ -463,6 +468,8 @@ def _GetAppropiateTarget(
             v_target = _TargetLowestAllyRanged(filter_skill_id=skills[slot].skill_id)
             if v_target == 0 and not targeting_strict:
                 v_target = lowest_ally
+        elif target_allegiance == Skilltarget.AllyWithAdjacentEnemies:
+            v_target = TargetAllyWithMostAdjacentEnemies()
         elif target_allegiance == Skilltarget.SplinterWeapon:
             v_target = TargetSplinterWeapon()
         elif target_allegiance == Skilltarget.OtherAlly:
@@ -640,10 +647,14 @@ def _AreCastConditionsMet(slot,
                 return Agent.IsHexed(Player.GetAgentID()) or Agent.IsConditioned(Player.GetAgentID())
 
             if (skills[slot].skill_id == unique_skills.junundu_wail):
-                if Routines.Agents.GetDeadAlly(Range.Earshot.value) != 0:
-                    return True
-                life = Agent.GetHealth(Player.GetAgentID()) < Conditions.LessLife
-                return life and Routines.Agents.GetNearestEnemy(Range.Earshot.value) == 0
+                dead_party_members = cast(list[int], Routines.Agents.GetDeadAllyArray(Range.Earshot.value))
+                nearby_enemy = cast(int, Routines.Agents.GetNearestEnemy(Range.Earshot.value))
+                return should_use_junundu_wail(
+                    player_health=Agent.GetHealth(Player.GetAgentID()),
+                    health_threshold=cast(CastConditions, Conditions).LessLife,
+                    dead_party_members_in_earshot=len(dead_party_members),
+                    has_enemy_in_earshot=nearby_enemy != 0,
+                )
 
             if (skills[slot].skill_id == unique_skills.junundu_tunnel):
                 return Routines.Agents.GetNearestEnemy(Range.Earshot.value) == 0
@@ -1579,6 +1590,8 @@ class SkillManager:
                 v_target = Routines.Targeting.TargetLowestAllyRanged(filter_skill_id=self.skills[slot].skill_id)
                 if v_target == 0 and not targeting_strict:
                     v_target = get_lowest_ally()
+            elif target_allegiance == Skilltarget.AllyWithAdjacentEnemies:
+                v_target = TargetAllyWithMostAdjacentEnemies()
             elif target_allegiance == Skilltarget.SplinterWeapon:
                 v_target = TargetSplinterWeapon()
             elif target_allegiance == Skilltarget.OtherAlly:
@@ -1655,6 +1668,16 @@ class SkillManager:
 
             if self.skills[slot].custom_skill_data.Conditions.UniqueProperty:
                 """ check all UniqueProperty skills """
+                if cast(_SkillIDLike, self.skills[slot]).skill_id == self.unique_skills.junundu_wail:
+                    dead_party_members = cast(list[int], Routines.Agents.GetDeadAllyArray(Range.Earshot.value))
+                    nearby_enemy = cast(int, Routines.Agents.GetNearestEnemy(Range.Earshot.value))
+                    return should_use_junundu_wail(
+                        player_health=Agent.GetHealth(Player.GetAgentID()),
+                        health_threshold=cast(CastConditions, Conditions).LessLife,
+                        dead_party_members_in_earshot=len(dead_party_members),
+                        has_enemy_in_earshot=nearby_enemy != 0,
+                    )
+
                 if (self.skills[slot].skill_id == self.unique_skills.energy_drain or
                     self.skills[slot].skill_id == self.unique_skills.energy_tap or
                     self.skills[slot].skill_id == self.unique_skills.ether_lord
