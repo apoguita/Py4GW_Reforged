@@ -109,6 +109,57 @@ def TargetLowestAlly(other_ally=False, filter_skill_id=0, distance=Range.Spellca
     return Utils.GetFirstFromArray(ally_array)
 
 
+def TargetAllyWithMostAdjacentEnemies(
+    distance: float = Range.Spellcast.value,
+    adjacent_range: float = Range.Adjacent.value,
+    min_enemies: int = 2,
+) -> int:
+    """Select any living allied creature surrounded by enough living foes.
+
+    Unlike the ordinary ally selectors, this intentionally includes spirits
+    and minions and does not apply persistent-effect filtering. Ancestors'
+    Rage ends after one second, so an effect-presence filter would incorrectly
+    suppress valid summoned targets whose effects are not observable.
+    """
+    player_id = Player.GetAgentID()
+    player_xy = Player.GetXY()
+    candidate_ids = set(AgentArray.GetAllyArray() or [])
+    candidate_ids.update(AgentArray.GetSpiritPetArray() or [])
+    candidate_ids.update(AgentArray.GetMinionArray() or [])
+    candidate_ids.update(AgentArray.GetNPCMinipetArray() or [])
+    if player_id:
+        candidate_ids.add(player_id)
+
+    candidates = [
+        agent_id
+        for agent_id in candidate_ids
+        if agent_id
+        and Agent.IsValid(agent_id)
+        and Agent.IsTargettable(agent_id)
+        and Agent.IsAlive(agent_id)
+        and Utils.Distance(Agent.GetXY(agent_id), player_xy) <= distance
+    ]
+
+    return Routines.Targeting.PickClusteredTarget(
+        adjacent_range,
+        filter_radius=distance,
+        candidate_agent_ids=candidates,
+        min_enemy_targets=min_enemies,
+        candidate_is_enemy=False,
+    )
+
+
+def _is_buffable_ally(agent_id: int, player_xy: tuple[float, float], distance: float) -> bool:
+    """Return whether an ally can receive a buff: valid, targetable, alive and in range."""
+    return bool(
+        agent_id
+        and Agent.IsValid(agent_id)
+        and Agent.IsTargettable(agent_id)
+        and Agent.IsAlive(agent_id)
+        and Utils.Distance(Agent.GetXY(agent_id), player_xy) <= distance
+    )
+
+
 def TargetSplinterWeapon(distance=Range.Spellcast.value):
     """Resolve Splinter Weapon's ordered martial/summon target policy.
 
@@ -123,12 +174,8 @@ def TargetSplinterWeapon(distance=Range.Spellcast.value):
     player_xy = Player.GetXY()
 
     def is_eligible(agent_id: int) -> bool:
-        return bool(
-            agent_id
-            and Agent.IsValid(agent_id)
-            and Agent.IsTargettable(agent_id)
-            and Agent.IsAlive(agent_id)
-            and Utils.Distance(Agent.GetXY(agent_id), player_xy) <= distance
+        return (
+            _is_buffable_ally(agent_id, player_xy, distance)
             and not Routines.Checks.Agents.IsWeaponSpelled(agent_id)
         )
 
@@ -596,10 +643,9 @@ def TargetCasterClusterEnemy(
 def TargetStrengthOfHonor(distance=Range.Spellcast.value):
     """Prefer unbuffed melee party members, then melee summons.
 
-    Maintained enchantments expose their target through the caster's buff
-    record. That lets temporary non-party allies participate without relying
-    on their incomplete effect tables and without repeatedly enchanting the
-    same summon.
+    The caster's own maintained-buff list carries each buff's target, so a
+    summon this caster already enchanted is skipped without relying on the
+    summon's incomplete effect table.
     """
     from .utils import CheckForEffect
 
@@ -607,37 +653,16 @@ def TargetStrengthOfHonor(distance=Range.Spellcast.value):
     player_id = Player.GetAgentID()
     player_xy = Player.GetXY()
 
-    maintained_targets: set[int] = set()
-
-    def collect_maintained_targets(buffs) -> None:
-        for buff in buffs or []:
-            if int(getattr(buff, "skill_id", getattr(buff, "SkillId", 0)) or 0) != strength_of_honor_id:
-                continue
-            target_id = int(getattr(buff, "target_agent_id", getattr(buff, "TargetAgentID", 0)) or 0)
-            if target_id:
-                maintained_targets.add(target_id)
-
-    try:
-        collect_maintained_targets(GLOBAL_CACHE.Effects.GetBuffs(player_id))
-    except Exception as error:
-        from Py4GWCoreLib import ConsoleLog, Console
-        ConsoleLog("Strength of Honor", f"Maintained-target lookup failed: {error}", Console.MessageType.Error)
-
-    try:
-        for account in GLOBAL_CACHE.ShMem.GetAllActiveSlotsData() or []:
-            collect_maintained_targets(account.AgentData.Buffs.Buffs)
-    except Exception as error:
-        from Py4GWCoreLib import ConsoleLog, Console
-        ConsoleLog("Strength of Honor", f"Maintained-target lookup failed: {error}", Console.MessageType.Error)
+    maintained_targets = {
+        int(buff.target_agent_id)
+        for buff in GLOBAL_CACHE.Effects.GetBuffs(player_id)
+        if int(buff.skill_id) == strength_of_honor_id and buff.target_agent_id
+    }
 
     def is_eligible(agent_id: int) -> bool:
-        return bool(
-            agent_id
-            and agent_id not in maintained_targets
-            and Agent.IsValid(agent_id)
-            and Agent.IsTargettable(agent_id)
-            and Agent.IsAlive(agent_id)
-            and Utils.Distance(Agent.GetXY(agent_id), player_xy) <= distance
+        return (
+            agent_id not in maintained_targets
+            and _is_buffable_ally(agent_id, player_xy, distance)
             and Routines.Checks.Agents.IsMelee(agent_id)
         )
 

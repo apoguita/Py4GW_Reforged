@@ -2,6 +2,15 @@
 from Py4GWCoreLib import GLOBAL_CACHE, Range
 from ..types import SkillNature, Skilltarget, SkillType
 from ..custom_skill import CustomSkill
+from .skill_types import SkillDecision
+
+
+def _strength_of_honor_decision(combat_distance: float) -> SkillDecision:
+    """Aim at an unbuffed melee party member, then a melee summon; 0 holds the cast."""
+    from ..targeting import TargetStrengthOfHonor
+
+    return SkillDecision(SkillNature.Buff.value, int(TargetStrengthOfHonor()))
+
 
 class MonkSkills:
     def __init__(self, skill_data):
@@ -1031,8 +1040,9 @@ class MonkSkills:
         skill = CustomSkill()
         skill.SkillID = GLOBAL_CACHE.Skill.GetID("Strength_of_Honor")
         skill.SkillType = SkillType.Enchantment.value
-        skill.TargetAllegiance = Skilltarget.StrengthOfHonor.value
+        skill.TargetAllegiance = Skilltarget.AllyMartialMelee.value
         skill.Nature = SkillNature.Buff.value
+        skill.DecisionSelector = _strength_of_honor_decision
         skill.Conditions.TargetingStrict = True
         skill.Conditions.IsOutOfCombat = True
         skill_data[skill.SkillID] = skill

@@ -25,6 +25,7 @@ class HonorTargetTests(unittest.TestCase):
                 return NS(CheckForEffect=lambda agent, skill: agent in covered)
             return builtins.__import__(name, globals, locals, fromlist, level)
         ns['__builtins__'] = dict(vars(builtins), __import__=importing)
+        load('Py4GWCoreLib/HeroAI/targeting.py','_is_buffable_ally',ns)
         fn=load('Py4GWCoreLib/HeroAI/targeting.py','TargetStrengthOfHonor',ns)
         self.assertEqual(fn(),2)
         covered.add(2)

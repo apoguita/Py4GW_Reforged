@@ -212,6 +212,20 @@ class BuildMgr:
             self._custom_skill_data_handler = CustomSkillClass()
         return self._custom_skill_data_handler.get_skill(skill_id)
 
+    def _resolve_skill_decision_target(self, skill_id: int, requested_target: int) -> int | None:
+        """Honor the registered skill policy before ordinary cast validation.
+
+        Controller-authored cast ordering remains controller-owned. Generic
+        fallback ordering runs through HeroAI's shared skill definitions.
+        """
+        from Py4GWCoreLib import Range
+
+        decision = self.GetCustomSkill(skill_id).GetDecision(Range.Spellcast.value)
+        if decision.target_agent_id is None:
+            return requested_target
+        return decision.target_agent_id or None
+
+
     def GetEquippedSkillSlot(self, skill_id: int) -> int:
         from Py4GWCoreLib.Skillbar import SkillBar
 
@@ -273,6 +287,10 @@ class BuildMgr:
             return True
 
         conditions = custom_skill.Conditions
+        from Py4GWCoreLib import Routines
+        if not Routines.Checks.Skills.GetEnchantmentOrderState(custom_skill.EnchantmentOrder)[0]:
+            return False
+
 
         from Py4GWCoreLib import Agent, AgentArray, Player, Range, Routines
 
@@ -419,8 +437,8 @@ class BuildMgr:
             TargetLowestAllyMartial,
             TargetLowestAllyMelee,
             TargetLowestAllyRanged,
+            TargetAllyWithMostAdjacentEnemies,
             TargetSplinterWeapon,
-            TargetStrengthOfHonor,
             TargetAllyNonEnchanted,
             TargetAllyNonWeaponSpelled,
             TargetMinionNonEnchanted,
@@ -457,10 +475,10 @@ class BuildMgr:
             return TargetAllyNonEnchanted(**range_kwargs)
         if target_allegiance == Skilltarget.NonWeaponSpelledAlly.value:
             return Player.GetAgentID() if TargetAllyNonWeaponSpelled(**range_kwargs) else 0
+        if target_allegiance == Skilltarget.AllyWithAdjacentEnemies.value:
+            return TargetAllyWithMostAdjacentEnemies(distance=ally_distance)
         if target_allegiance == Skilltarget.SplinterWeapon.value:
             return TargetSplinterWeapon(distance=ally_distance)
-        if target_allegiance == Skilltarget.StrengthOfHonor.value:
-            return TargetStrengthOfHonor(distance=ally_distance)
 
         if target_allegiance in (
             Skilltarget.Ally.value,
@@ -1609,6 +1627,10 @@ class BuildMgr:
         from Py4GWCoreLib.Skill import Skill
         from Py4GWCoreLib.enums_src.GameData_enums import Allegiance
 
+        custom_skill = self.GetCustomSkill(skill_id)
+        if not Routines.Checks.Skills.GetEnchantmentOrderState(custom_skill.EnchantmentOrder)[0]:
+            return False
+
         if not target_agent_id:
             return True
 
@@ -1893,6 +1915,10 @@ class BuildMgr:
             return False
         if not self._meets_custom_skill_weapon_requirement(skill_id):
             return False
+        decision_target = self._resolve_skill_decision_target(skill_id, target_agent_id)
+        if decision_target is None:
+            return False
+        target_agent_id = decision_target
         if not self._validate_target_for_skill_cast(skill_id, target_agent_id):
             return False
 
@@ -1951,6 +1977,7 @@ class BuildMgr:
 
         return True
 
+
     def CastSkillIDAndRestoreTarget(
         self,
         skill_id: int,
@@ -1964,8 +1991,10 @@ class BuildMgr:
         if False:
             yield
 
-        if not target_agent_id:
+        decision_target = self._resolve_skill_decision_target(skill_id, target_agent_id)
+        if not decision_target:
             return False
+        target_agent_id = decision_target
         if not self.CanCastSkillID(skill_id, extra_condition=extra_condition):
             return False
         if not self._meets_custom_skill_weapon_requirement(skill_id):
@@ -1983,6 +2012,7 @@ class BuildMgr:
             return True
 
         return False
+
 
     def CastSpiritSkillID(
         self,
@@ -2046,6 +2076,10 @@ class BuildMgr:
             return False
 
         skill_id = SkillBar.GetSkillIDBySlot(slot)
+        decision_target = self._resolve_skill_decision_target(skill_id, target_agent_id)
+        if decision_target is None:
+            return False
+        target_agent_id = decision_target
         if not self._validate_target_for_skill_cast(skill_id, target_agent_id):
             return False
 
@@ -2059,6 +2093,7 @@ class BuildMgr:
         self.SetTickSuccess()
 
         return True
+
 
 
     def ProcessSkillCasting(self) -> BuildCoroutine:
