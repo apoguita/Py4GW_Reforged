@@ -622,8 +622,10 @@ def _draw_main_window() -> None:
     global _dialog_last_tick, _last_action_ts, _exit_recording_active, _exit_recording_waiting_load
     global _travel_recording_active
 
-    _recipe_name = PyImGui.input_text("Recipe Name", _recipe_name, 128)
-    _relative_save_path = PyImGui.input_text("Save Path", _relative_save_path, 260)
+    # The third input_text argument is InputTextFlags, not a length: 260 set
+    # CharsScientific and silently dropped every letter but "e" from the path.
+    _recipe_name = PyImGui.input_text("Recipe Name", _recipe_name)
+    _relative_save_path = PyImGui.input_text("Save Path", _relative_save_path)
     _auto_capture_dialogs = PyImGui.checkbox("Auto Capture Dialog Clicks", _auto_capture_dialogs)
     PyImGui.text(f"Recorded steps: {len(_recorded_steps)}")
     captured_enum_count = (

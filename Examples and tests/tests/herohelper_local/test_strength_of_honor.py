@@ -4,6 +4,7 @@ import ast
 import os
 from pathlib import Path
 import unittest
+from typing import Any
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -27,7 +28,7 @@ def _function_node(name: str, *, class_name: str | None = None) -> ast.FunctionD
     )
 
 
-def _load_function(name: str, namespace: dict, *, class_name: str | None = None):
+def _load_function(name: str, namespace: dict[str, Any], *, class_name: str | None = None) -> Any:
     node = _function_node(name, class_name=class_name)
     node.decorator_list = []
     module = ast.Module(body=[node], type_ignores=[])
@@ -83,8 +84,8 @@ class FakeSkill:
 class FakeHelper:
     delay_ready = True
     alive = True
-    smartcast_result = (2, 4, 243, 1)
-    smartcast_calls = []
+    smartcast_result: tuple[int, int, int, int] | None = (2, 4, 243, 1)
+    smartcast_calls: list[dict[str, Any]] = []
 
     @classmethod
     def reset(cls):
@@ -106,11 +107,19 @@ class FakeHelper:
         return holds_physical_weapon()
 
     @staticmethod
+    def get_melee_party_targets():
+        return [1] if FakeAgent.weapon_item_type in {2,15,27,32,35} else []
+
+    @staticmethod
+    def check_for_effects(target: int, skills: list[int]) -> bool:
+        return False
+
+    @staticmethod
     def get_spell_cast_range():
         return 1248.0
 
     @classmethod
-    def smartcast_hero_skill(cls, **kwargs):
+    def smartcast_hero_skill(cls, **kwargs: Any):
         cls.smartcast_calls.append(kwargs)
         return cls.smartcast_result
 
@@ -120,6 +129,9 @@ executed_skills = []
 
 def fake_execute_hero_skill(*args):
     executed_skills.append(args)
+
+
+setattr(FakeHelper, "find_maintenance_cast", staticmethod(_load_function("find_maintenance_cast", {"Helper": FakeHelper}, class_name="Helper")))
 
 
 smart_honor = _load_function(
@@ -197,6 +209,7 @@ class FakeUIHelper:
 
 
 class FakeConfig:
+    smart_honor_enabled: bool
     def __init__(self):
         for attr in (
             "smart_panic_enabled",
@@ -270,8 +283,8 @@ class StrengthOfHonorBehaviorTests(unittest.TestCase):
         FakeHelper.reset()
         executed_skills.clear()
 
-    def test_bow_reaches_shared_smartcast_and_manual_hero_command(self):
-        FakeAgent.weapon_item_type = 5
+    def test_melee_reaches_shared_smartcast_and_manual_hero_command(self):
+        FakeAgent.weapon_item_type = 2
 
         smart_honor()
 
@@ -279,8 +292,15 @@ class StrengthOfHonorBehaviorTests(unittest.TestCase):
         call = FakeHelper.smartcast_calls[0]
         self.assertEqual(call["skill_id"], 243)
         self.assertTrue(call["allow_out_of_combat"])
-        self.assertTrue(call["effect_check"])
+        self.assertFalse(call["effect_check"])
+        self.assertEqual(call["cast_target_id"], 1)
         self.assertEqual(executed_skills, [FakeHelper.smartcast_result])
+
+    def test_bow_is_excluded_from_strength_of_honor(self):
+        FakeAgent.weapon_item_type = 5
+        smart_honor()
+        self.assertEqual(FakeHelper.smartcast_calls, [])
+        self.assertEqual(executed_skills, [])
 
     def test_wand_stops_before_shared_smartcast(self):
         FakeAgent.weapon_item_type = 22
@@ -291,7 +311,7 @@ class StrengthOfHonorBehaviorTests(unittest.TestCase):
         self.assertEqual(executed_skills, [])
 
     def test_existing_shared_smartcast_rejection_remains_authoritative(self):
-        FakeAgent.weapon_item_type = 5
+        FakeAgent.weapon_item_type = 2
         FakeHelper.smartcast_result = None
 
         smart_honor()
@@ -317,6 +337,25 @@ class SmartSkillPersistenceTests(unittest.TestCase):
 
         self.assertTrue(config.smart_honor_enabled)
         self.assertEqual(config.save_calls, 1)
+
+
+class PartyMaintenanceTests(unittest.TestCase):
+    def test_covered_target_is_skipped_and_caster_exclusion_is_forwarded(self):
+        calls: list[dict[str, Any]]=[]
+        helper=__import__('types').SimpleNamespace()
+        def covered(target: int, skills: list[int]) -> bool:
+            return target==1
+        helper.check_for_effects=covered
+        helper.get_spell_cast_range=staticmethod(lambda:1248.0)
+        def cast(**kwargs: Any) -> tuple[int, int, int, int]:
+            calls.append(kwargs)
+            return (2,4,241,kwargs['cast_target_id'])
+        helper.smartcast_hero_skill=staticmethod(cast)
+        fn=_load_function('find_maintenance_cast',{'Helper':helper},class_name='Helper')
+        result=fn(241,[1,2,3],exclude_caster_target=True)
+        self.assertEqual(result[1],2)
+        self.assertEqual(len(calls),1)
+        self.assertTrue(calls[0]['exclude_caster_target'])
 
 
 if __name__ == "__main__":
