@@ -17,6 +17,7 @@ from Py4GWCoreLib.py4gwcorelib_src.BehaviorTree import BehaviorTree
 from Py4GWCoreLib.py4gwcorelib_src.JsonFactory import JsonFactory
 from Py4GWCoreLib.py4gwcorelib_src.Settings import Settings
 from Py4GWCoreLib.routines_src.behaviourtrees_src.items import BTItems
+from Py4GWCoreLib.routines_src.behaviourtrees_src.consumables import BTConsumables
 from Py4GWCoreLib.routines_src.behaviourtrees_src.shared import BTShared
 from Sources.ApoSource.ApoBottingLib import wrappers as BT
 
@@ -480,7 +481,7 @@ def _local_use_consumables_tree() -> BehaviorTree:
     if not consumables:
         return BT.Succeeder("Consumable Use Disabled")
 
-    return BTItems.UseConsumables(
+    return BTConsumables.UseList(
         consumables,
         aftercast_ms=100,
     )

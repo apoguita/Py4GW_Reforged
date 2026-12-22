@@ -26,6 +26,7 @@ from Py4GWCoreLib.routines_src.BehaviourTrees import BT as RoutinesBT
 from Py4GWCoreLib.routines_src.behaviourtrees_src.constants.lists import CONSET_UPKEEPS
 from Py4GWCoreLib.routines_src.behaviourtrees_src.constants.lists import CONSUMABLE_UPKEEPS
 from Py4GWCoreLib.routines_src.behaviourtrees_src.items import BTItems
+from Py4GWCoreLib.routines_src.behaviourtrees_src.consumables import BTConsumables
 from Py4GWCoreLib.routines_src.behaviourtrees_src.shared import BTShared
 from Sources.ApoSource.ApoBottingLib import wrappers as BT
 from Widgets.System.Messaging import (
@@ -2330,7 +2331,7 @@ def _conset() -> BehaviorTree:
     def _build(_node: BehaviorTree.Node) -> BehaviorTree:
         if not (_hard_mode and _use_conset and _consumables_allowed()):
             return BT.Succeeder('Conset Disabled')
-        return BTItems.UseConsumables(
+        return BTConsumables.UseList(
             [(int(model_id), '') for model_id in CONSET_UPKEEPS],
             aftercast_ms=150,
         )

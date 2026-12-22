@@ -52,7 +52,7 @@ from typing import Any, TYPE_CHECKING, Callable, TypedDict, cast
 
 import PyImGui
 
-from Py4GWCoreLib.routines_src.behaviourtrees_src.botting_consumables import local_effect_active
+from Py4GWCoreLib.routines_src.behaviourtrees_src.consumables import BTConsumables
 from ...Py4GWcorelib import ConsoleLog, Console, Vec2f
 from ...enums_src.IO_enums import CHAR_MAP, Key
 from ...enums_src.GameData_enums import Range
@@ -2130,11 +2130,11 @@ class BTPlayer:
             Display: Has Local Effect
             Purpose: Check whether the local player currently has a specific effect.
             UserDescription: Use this when a branch should continue only while a given effect is active on the local player.
-            Notes: Delegates the low-level effect lookup to `local_effect_active`.
+            Notes: Delegates the low-level effect lookup to `BTConsumables.local_effect_active`.
             """
 
             def _has_local_effect() -> bool:
-                active = local_effect_active(
+                active = BTConsumables.local_effect_active(
                     int(effect_id)
                 )
 

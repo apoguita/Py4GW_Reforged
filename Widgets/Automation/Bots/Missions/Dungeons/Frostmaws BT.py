@@ -141,7 +141,7 @@ _configured_consumable_upkeeps: tuple[int, ...] | None = None
 _inventory_status_snapshot: dict[str, dict[str, object]] = {}
 
 # Personal consumables are dispatched directly instead of relying on the generic
-# ConsumableService recipient resolver.  This keeps PCons reliable with Headless
+# BTConsumables.Upkeep recipient resolver.  This keeps PCons reliable with Headless
 # HeroAI and across named-planner restarts / dungeon floor transitions.
 _PCON_DIRECT_DISPATCH_INTERVAL_MS = 650
 PCON_USAGE_LOG = False  # Set True only for PCon consumption diagnostics.
@@ -727,7 +727,7 @@ def _pcon_effect_name(model_id: int) -> str:
     """Resolve the effect name sent with SharedCommandType.PCon."""
     model_id = int(model_id)
 
-    # Current ConsumableService presets use these names for rock candy and they
+    # Current BTConsumables.Upkeep presets use these names for rock candy and they
     # are important because UsePcon must receive a non-zero effect id to avoid
     # repeatedly consuming the same candy while its effect is already active.
     overrides = {

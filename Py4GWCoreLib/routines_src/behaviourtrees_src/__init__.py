@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from .agents import BTAgents
     from .composite import BTComposite, BTCompositeHelpers
+    from .consumables import BTConsumables
     from .items import BTItems
     from .keybinds import BTKeybinds
     from .map import BTMap
@@ -25,6 +26,7 @@ __all__ = [
     "BTAgents",
     "BTComposite",
     "BTCompositeHelpers",
+    "BTConsumables",
     "BTItems",
     "BTKeybinds",
     "BTMap",
@@ -47,6 +49,9 @@ def __getattr__(name: str) -> Any:
     if name == "BTCompositeHelpers":
         from .composite import BTCompositeHelpers
         return BTCompositeHelpers
+    if name == "BTConsumables":
+        from .consumables import BTConsumables
+        return BTConsumables
     if name == "BTItems":
         from .items import BTItems
         return BTItems
