@@ -7,14 +7,15 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 ROUTE = ROOT / "Sources/aC_Scripts/PyQuishAI_maps/EOTN_Charr_Homelands/Dalada_Uplands.py"
 
-EXPECTED_BLESSINGS = [
-    (-14971.0, 11013.0),
-    (-17566.0, 469.0),
-    (14918.0, -18156.0),
-    (8655.0, -3971.0),
-    (-2641.0, 449.0),
-    (-3954.0, -11426.0),
-    (5884.0, 11749.0),
+# The first Vanguard stop takes the blessing; later stops only talk to refresh it.
+EXPECTED_BLESSING_STEPS = [
+    ("bless", (-14971.0, 11013.0)),
+    ("npc", (-17566.0, 469.0)),
+    ("npc", (14918.0, -18156.0)),
+    ("npc", (8655.0, -3971.0)),
+    ("npc", (-2641.0, 449.0)),
+    ("npc", (-3954.0, -11426.0)),
+    ("npc", (5884.0, 11749.0)),
 ]
 
 
@@ -26,10 +27,11 @@ def _load_route():
     return module
 
 
-def test_dalada_blessings_use_the_bless_step_main_reads():
+def test_dalada_blessings_use_the_steps_main_reads():
     entries = _load_route().Dalada_Uplands
-    assert all(set(entry) == {"bless", "path"} for entry in entries)
-    assert [entry["bless"] for entry in entries] == EXPECTED_BLESSINGS
+    steps = [(key, value) for entry in entries for key, value in entry.items() if key in {"bless", "npc"}]
+    assert all(len(entry) == 2 and "path" in entry for entry in entries)
+    assert steps == EXPECTED_BLESSING_STEPS
 
 
 def test_dalada_preserves_installed_sweep_partitioning():
