@@ -5,6 +5,7 @@ from Py4GWCoreLib.GlobalCache.SharedMemory import SHMEM_MAX_NUMBER_OF_SKILLS, Ac
 from .constants import SHARED_MEMORY_FILE_NAME, STAY_ALERT_TIME, MAX_NUM_PLAYERS, NUMBER_OF_SKILLS
 from .globals import HeroAI_varsClass, HeroAI_Window_varsClass
 from .combat import CombatClass
+from .targeting import GetEnemiesNearHeroes
 from Py4GWCoreLib import GLOBAL_CACHE
 from Py4GWCoreLib import Timer, ThrottledTimer
 from Py4GWCoreLib import Range, Agent, ConsoleLog, Player
@@ -43,6 +44,7 @@ class GameData:
         
         #combat field data
         self.local_in_aggro = False
+        self.hero_in_aggro = False
         self.in_aggro = False
         self.leader_in_aggro = False
         self.party_in_aggro = False
@@ -325,7 +327,18 @@ class CacheData:
                     if account_in_aggro:
                         self.data.party_in_aggro = True
                     
-                local_in_aggro = self.InAggro(AgentArray.GetEnemyArray(), self.GetActiveScanRange())
+                enemy_array = AgentArray.GetEnemyArray()
+                active_scan_range = self.GetActiveScanRange()
+                # Leader-only and local: hero combat joins this account's own
+                # fight but is not published to the shared in-aggro flag.
+                hero_in_aggro = (
+                    bool(GetEnemiesNearHeroes(enemy_array, Range.Spellcast.value))
+                    if self.data.party_position == 0 else False
+                )
+                self.data.hero_in_aggro = hero_in_aggro
+                if hero_in_aggro:
+                    self.data.party_in_aggro = True
+                local_in_aggro = self.InAggro(enemy_array, active_scan_range)
                 self.data.local_in_aggro = local_in_aggro
 
                 # Publish our own aggro into shared memory so other party members can
@@ -338,7 +351,7 @@ class CacheData:
 
                 from .settings import Settings
                 if self.data.party_position == 0 or Settings().get_combat_range_mode() == Settings.COMBAT_RANGE_MODE_LEGACY:
-                    effective_in_aggro = local_in_aggro
+                    effective_in_aggro = local_in_aggro or hero_in_aggro
                 else:
                     effective_in_aggro = self.data.party_in_aggro
 

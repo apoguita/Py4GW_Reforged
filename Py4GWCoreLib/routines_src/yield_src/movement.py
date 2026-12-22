@@ -15,7 +15,13 @@ from .player import Player as YieldPlayer
 class Movement:
     @staticmethod
     def StopMovement(log=False):
-        yield from Movement.WalkBackwards(125, log=log)
+        from ...UIManager import UIManager
+
+        # The native keypress pairs its release on the game thread. A timed
+        # Python key hold can be stranded when combat withholds planner ticks.
+        UIManager.Keypress(ControlAction.ControlAction_MoveBackward.value, 0)
+        yield from wait(125)
+        ConsoleLog("StopMovement", "Stopped movement.", Console.MessageType.Info, log=log)
 
     @staticmethod
     def WalkBackwards(duration_ms: int, log=False):
@@ -192,8 +198,14 @@ class Movement:
 
                 if custom_pause_fn:
                     was_paused = False
+                    pause_stop_issued = False
                     while custom_pause_fn():
                         was_paused = True
+                        if not pause_stop_issued:
+                            # Withholding the next waypoint does not cancel
+                            # the click-to-move destination already in flight.
+                            yield from Movement.StopMovement()
+                            pause_stop_issued = True
                         if not _map_still_valid():
                             return _abort_on_map_invalid("Map changed while movement was paused, aborting.")
                         if custom_exit_condition():

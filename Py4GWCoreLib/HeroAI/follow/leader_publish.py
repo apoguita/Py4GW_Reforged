@@ -104,7 +104,7 @@ class FollowPublisherState:
     registered_follow_sections: set[str] = field(default_factory=set)
     selected_id_cache: str = ""
     points_cache: list[tuple[float, float]] = field(default_factory=list)
-    map_signature: tuple[int, int, int, int, int] | None = None
+    map_signature: tuple[int, int, int, int] | None = None
     hold_until_leader_moves: bool = False
     leader_entry_pos: tuple[float, float] | None = None
     leader_in_combat_last: bool = False
@@ -291,14 +291,30 @@ class FollowFormationPublisher:
         return ((local_x * c) - (local_y * s), (local_x * s) + (local_y * c))
 
     @staticmethod
-    def _same_party_and_map(a: AccountStruct, b: AccountStruct) -> bool:
-        return (
-            a.AgentPartyData.PartyID == b.AgentPartyData.PartyID and
-            a.AgentData.Map.MapID == b.AgentData.Map.MapID and
-            a.AgentData.Map.Region == b.AgentData.Map.Region and
-            a.AgentData.Map.District == b.AgentData.Map.District and
-            a.AgentData.Map.Language == b.AgentData.Map.Language
-        )
+    def _get_live_party_position(account: AccountStruct) -> int:
+        """Return the account's slot in the live party list, or -1 if absent.
+
+        Shared-memory PartyID/PartyPosition can be stale while a client
+        reconnects into the same party, so Follow reads the live game party.
+        """
+        return int(Party.Players.GetPartyNumberFromLoginNumber(account.AgentData.LoginNumber))
+
+    def _is_publishable_party_account(
+        self,
+        all_accounts: AllAccounts,
+        index: int,
+        leader_index: int,
+    ) -> bool:
+        from ..utils import SameMapAsAccount
+
+        account = all_accounts.AccountData[index]
+        if not (account.IsSlotActive and account.IsAccount):
+            return False
+        if all_accounts._is_slot_isolated_from_viewer(index, leader_index):
+            return False
+        if not SameMapAsAccount(account):
+            return False
+        return self._get_live_party_position(account) >= 0
 
     def _is_nonzero_vec2(self, vec: Vec2f) -> bool:
         return abs(float(vec.x)) > self.tuning.nonzero_epsilon or abs(float(vec.y)) > self.tuning.nonzero_epsilon
@@ -348,7 +364,7 @@ class FollowFormationPublisher:
         self,
         all_accounts: AllAccounts,
         leader_index: int,
-        current_map_signature: tuple[int, int, int, int, int],
+        current_map_signature: tuple[int, int, int, int],
         leader_x: float,
         leader_y: float,
     ) -> None:
@@ -479,11 +495,9 @@ class FollowFormationPublisher:
             return bool(getattr(leader_account, "InAggro", False))
 
         for index in range(self.shared_memory_manager.max_num_players):
+            if not self._is_publishable_party_account(all_accounts, index, leader_index):
+                continue
             account = all_accounts.AccountData[index]
-            if not (account.IsSlotActive and account.IsAccount) or all_accounts._is_slot_isolated_from_viewer(index, leader_index):
-                continue
-            if not self._same_party_and_map(leader_account, account):
-                continue
             if bool(getattr(account, "InAggro", False)):
                 return True
         return False
@@ -681,12 +695,14 @@ class FollowFormationPublisher:
         leader_zplane = int(Agent.GetZPlane(leader_agent_id))
         leader_facing = Agent.GetRotationAngle(leader_agent_id)
 
+        # Follow's map identity must stay stable when only party membership
+        # metadata changes during a reconnect. Read it from the live client and
+        # deliberately exclude PartyID.
         current_map_signature = (
-            self._as_int(leader_account.AgentData.Map.MapID),
-            self._as_int(leader_account.AgentData.Map.Region),
-            self._as_int(leader_account.AgentData.Map.District),
-            self._as_int(leader_account.AgentData.Map.Language),
-            self._as_int(leader_account.AgentPartyData.PartyID),
+            self._as_int(Map.GetMapID()),
+            self._as_int(Map.GetRegion()[0]),
+            self._as_int(Map.GetDistrict()),
+            self._as_int(Map.GetLanguage()[0]),
         )
         if self.state.map_signature != current_map_signature:
             self._handle_map_signature_change(
@@ -727,21 +743,17 @@ class FollowFormationPublisher:
         )
         party_positions: list[tuple[float, float]] = []
         for index in range(self.shared_memory_manager.max_num_players):
+            if not self._is_publishable_party_account(all_accounts, index, leader_index):
+                continue
             account = all_accounts.AccountData[index]
-            if not (account.IsSlotActive and account.IsAccount) or all_accounts._is_slot_isolated_from_viewer(index, leader_index):
-                continue
-            if not self._same_party_and_map(leader_account, account):
-                continue
             party_positions.append((float(account.AgentData.Pos.x), float(account.AgentData.Pos.y)))
 
         for index in range(self.shared_memory_manager.max_num_players):
+            if not self._is_publishable_party_account(all_accounts, index, leader_index):
+                continue
             account: AccountStruct = all_accounts.AccountData[index]
-            if not (account.IsSlotActive and account.IsAccount) or all_accounts._is_slot_isolated_from_viewer(index, leader_index):
-                continue
-            if not self._same_party_and_map(leader_account, account):
-                continue
 
-            party_pos = int(account.AgentPartyData.PartyPosition)
+            party_pos = self._get_live_party_position(account)
             options: HeroAIOptionStruct = all_accounts.HeroAIOptions[index]
 
             if party_pos <= 0:
