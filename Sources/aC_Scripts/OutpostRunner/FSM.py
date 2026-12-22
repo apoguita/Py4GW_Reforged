@@ -55,6 +55,17 @@ class OutpostRunnerFSM:
         captured_map_data = data
         segments = data.get("segments", [])
 
+        # Step-based routes (blessings, dialogue transfers, direct bridges) are
+        # only understood by Outpost Runner v2 / Outpost Fighter; skip them here
+        # instead of crashing on a segment without a "path".
+        if any("path" not in seg for seg in segments):
+            ConsoleLog(
+                "OutpostRunnerFSM",
+                f"Skipping {run_info.id}: this route uses route steps; run it with Outpost Runner v2.",
+                Console.MessageType.Warning,
+            )
+            return
+
          # Mark start
         self.fsm.AddState(f"[{idx}] MarkStarted", lambda ri=run_info: ri.mark_started())
 

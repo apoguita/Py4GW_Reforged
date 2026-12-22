@@ -1,7 +1,14 @@
+from typing import Callable, Protocol, TypeVar, cast
+from Py4GWCoreLib.HeroAI.combat import should_use_junundu_wail
+from Py4GWCoreLib.HeroAI.custom_skill_src.skill_types import CastConditions, CustomSkill
+
+class _CustomSkillDataLike(Protocol):
+    custom_skill_data: CustomSkill
+
 from Py4GWCoreLib.HeroAI.custom_skill import CustomSkillClass
 from Py4GWCoreLib.HeroAI.types import SkillType,SkillNature, Skilltarget
 
-from Py4GWCoreLib.HeroAI.targeting import TargetLowestAlly, TargetLowestAllyEnergy, TargetClusteredEnemy, TargetLowestAllyCaster, TargetLowestAllyMartial, TargetLowestAllyMelee, TargetLowestAllyRanged, TargetSplinterWeapon, GetAllAlliesArray
+from Py4GWCoreLib.HeroAI.targeting import TargetLowestAlly, TargetLowestAllyEnergy, TargetClusteredEnemy, TargetLowestAllyCaster, TargetLowestAllyMartial, TargetLowestAllyMelee, TargetLowestAllyRanged, TargetSplinterWeapon, TargetAllyWithMostAdjacentEnemies, GetAllAlliesArray
 from Py4GWCoreLib.HeroAI.targeting import TargetMinionOrAllyNonEnchanted, TargetMinionNonEnchanted, TargetAllyNonEnchanted, TargetAllyNonWeaponSpelled
 from Py4GWCoreLib.HeroAI.targeting import GetEnemyAttacking, GetEnemyCasting, GetEnemyCastingSpell, GetEnemyInjured, GetEnemyConditioned, GetEnemyHealthy
 from Py4GWCoreLib.HeroAI.targeting import GetEnemyHexed, GetEnemyDegenHexed, GetEnemyEnchanted, GetEnemyMoving, GetEnemyKnockedDown
@@ -10,7 +17,7 @@ from Py4GWCoreLib.GlobalCache import GLOBAL_CACHE
 
 from .AgentArray import AgentArray
 from .Player import Player
-from typing import Optional
+from typing import Optional, cast, Protocol
 from .Py4GWcorelib import ThrottledTimer
 from .Py4GWcorelib import Console
 from .Py4GWcorelib import ConsoleLog
@@ -26,6 +33,16 @@ from .Quest import Quest
 
 MAX_SKILLS = 8
 MAX_NUM_PLAYERS = 8
+
+class _SkillIDLike(Protocol):
+    skill_id: int
+
+
+class _SortableSkillDataLike(_SkillIDLike, _CustomSkillDataLike, Protocol):
+    pass
+
+
+_SortSkill = TypeVar("_SortSkill", bound=_SortableSkillDataLike)
 
 class UniqueSkills:
     def __init__(self):
@@ -125,20 +142,28 @@ def _matches_required_weapon(required_weapon: str) -> bool:
         _, current_weapon_name = Agent.GetWeaponType(player_id)
         return _normalize_weapon_requirement_name(current_weapon_name) == normalized_required_weapon
 
-def _PrioritizeSkills(Skill_Data, Skill_Order):
+def _PrioritizeSkills(
+    Skill_Data: Callable[[int], _SortSkill],
+    Skill_Order: list[int],
+    combat_distance: float = Range.Spellcast.value,
+) -> list[_SortSkill]:
         """
         Create a priority-based skill execution order.
         """
         #initialize skillbar
-        original_skills = []
+        original_skills: list[_SortSkill] = []
         for i in range(MAX_SKILLS):
             original_skills.append(Skill_Data(i+1))
 
         # Initialize the pointer and tracking list
         ptr = 0
         ptr_chk = [False] * MAX_SKILLS
-        ordered_skills = []
-        
+        ordered_skills: list[_SortSkill] = []
+        effective_natures = {
+            id(skill): skill.custom_skill_data.GetDecision(combat_distance).nature
+            for skill in original_skills
+        }
+
         priorities = [
             SkillNature.CustomA,
             SkillNature.Interrupt,
@@ -173,7 +198,8 @@ def _PrioritizeSkills(Skill_Data, Skill_Order):
             #for i in range(ptr,MAX_SKILLS):
             for i in range(MAX_SKILLS):
                 skill = original_skills[i]
-                if not ptr_chk[i] and skill.custom_skill_data.Nature == priority.value:
+                effective_nature = effective_natures[id(skill)]
+                if not ptr_chk[i] and effective_nature == priority.value:
                     Skill_Order[ptr] = i
                     ptr_chk[i] = True
                     ptr += 1
@@ -232,6 +258,7 @@ def _PrioritizeSkills(Skill_Data, Skill_Order):
                 ordered_skills.append(original_skills[i])
         
         return ordered_skills
+
     
 def _IsSkillReady(slot, skill_order, skills, is_skill_enabled):
         original_index = skill_order[slot]
@@ -457,6 +484,8 @@ def _GetAppropiateTarget(
             v_target = _TargetLowestAllyRanged(filter_skill_id=skills[slot].skill_id)
             if v_target == 0 and not targeting_strict:
                 v_target = lowest_ally
+        elif target_allegiance == Skilltarget.AllyWithAdjacentEnemies:
+            v_target = TargetAllyWithMostAdjacentEnemies()
         elif target_allegiance == Skilltarget.SplinterWeapon:
             v_target = TargetSplinterWeapon()
         elif target_allegiance == Skilltarget.OtherAlly:
@@ -634,10 +663,14 @@ def _AreCastConditionsMet(slot,
                 return Agent.IsHexed(Player.GetAgentID()) or Agent.IsConditioned(Player.GetAgentID())
 
             if (skills[slot].skill_id == unique_skills.junundu_wail):
-                if Routines.Agents.GetDeadAlly(Range.Earshot.value) != 0:
-                    return True
-                life = Agent.GetHealth(Player.GetAgentID()) < Conditions.LessLife
-                return life and Routines.Agents.GetNearestEnemy(Range.Earshot.value) == 0
+                dead_party_members = cast(list[int], Routines.Agents.GetDeadAllyArray(Range.Earshot.value))
+                nearby_enemy = cast(int, Routines.Agents.GetNearestEnemy(Range.Earshot.value))
+                return should_use_junundu_wail(
+                    player_health=Agent.GetHealth(Player.GetAgentID()),
+                    health_threshold=cast(CastConditions, Conditions).LessLife,
+                    dead_party_members_in_earshot=len(dead_party_members),
+                    has_enemy_in_earshot=nearby_enemy != 0,
+                )
 
             if (skills[slot].skill_id == unique_skills.junundu_tunnel):
                 return Routines.Agents.GetNearestEnemy(Range.Earshot.value) == 0
@@ -1049,10 +1082,10 @@ def _IsReadyToCast(slot,
                    AreCastConditionsMet_fn,
                    SpiritBuffExists_fn,
                    HasEffect_fn,
-            ):
+            ) -> tuple[bool, int, bool]:
         # Check if the player is already casting
          # Validate target
-        v_target = target
+        v_target = cast(int | None, target)
         in_casting_routine = False
 
         if v_target is None or v_target == 0:
@@ -1135,13 +1168,19 @@ def _IsReadyToCast(slot,
 
             return False, v_target, in_casting_routine
 
-        if HasEffect_fn(v_target, skills[slot].skill_id):
+        order_allowed, allow_refresh, _ = Routines.Checks.Skills.GetEnchantmentOrderState(
+            cast(_CustomSkillDataLike, skills[slot]).custom_skill_data.EnchantmentOrder)
+        if not order_allowed:
+            return False, v_target, in_casting_routine
+        if not allow_refresh and HasEffect_fn(v_target, skills[slot].skill_id):
 
             return False, v_target, in_casting_routine
 
         return True, v_target, in_casting_routine
 
 def _IsOOCSkill(slot, skills) -> bool:
+        if Routines.Checks.Skills.GetEnchantmentOrderState(cast(_CustomSkillDataLike, skills[slot]).custom_skill_data.EnchantmentOrder)[2]:
+            return True
         if skills[slot].custom_skill_data.Conditions.IsOutOfCombat:
             return True
 
@@ -1226,9 +1265,11 @@ def _HandleCombat(
         if not Agent.IsLiving(target_agent_id):
             return False, in_casting_routine, aftercast
 
+        if not Routines.Checks.Skills.GetEnchantmentOrderState(cast(_CustomSkillDataLike, skills[slot]).custom_skill_data.EnchantmentOrder)[0]:
+            AdvanceSkillPointer_fn()
+            return False, in_casting_routine, aftercast
         in_casting_routine = True
 
-        
         if fast_casting_exists:
             activation, recharge = Routines.Checks.Skills.apply_fast_casting(skill_id, fast_casting_level)
         else:
@@ -1253,6 +1294,9 @@ class SkillManager:
     class Autocombat: 
         custom_skill_data_handler = CustomSkillClass()
         class _SkillData:
+            skill_id: int
+            custom_skill_data: CustomSkill
+
             def __init__(self, slot):
                 self.skill_id = GLOBAL_CACHE.SkillBar.GetSkillIDBySlot(slot)  # slot is 1 based
                 self.skillbar_data = GLOBAL_CACHE.SkillBar.GetSkillData(slot)  # Fetch additional data from the skill bar
@@ -1347,7 +1391,7 @@ class SkillManager:
             """
             Create a priority-based skill execution order.
             """
-            self.skills = _PrioritizeSkills(self._SkillData, self.skill_order)
+            self.skills = _PrioritizeSkills(self._SkillData, self.skill_order, self.get_combat_distance())
             
   
         def GetSkills(self):
@@ -1444,6 +1488,10 @@ class SkillManager:
             #return _GetAppropiateTarget(self, slot, Routines.Agents, Routines.Targeting)
  
             v_target = 0
+
+            decision = cast(_CustomSkillDataLike, self.skills[slot]).custom_skill_data.GetDecision(self.get_combat_distance())
+            if decision.target_agent_id is not None:
+                return decision.target_agent_id
 
             targeting_strict = self.skills[slot].custom_skill_data.Conditions.TargetingStrict
             target_allegiance = self.skills[slot].custom_skill_data.TargetAllegiance
@@ -1565,6 +1613,8 @@ class SkillManager:
                 v_target = Routines.Targeting.TargetLowestAllyRanged(filter_skill_id=self.skills[slot].skill_id)
                 if v_target == 0 and not targeting_strict:
                     v_target = get_lowest_ally()
+            elif target_allegiance == Skilltarget.AllyWithAdjacentEnemies:
+                v_target = TargetAllyWithMostAdjacentEnemies()
             elif target_allegiance == Skilltarget.SplinterWeapon:
                 v_target = TargetSplinterWeapon()
             elif target_allegiance == Skilltarget.OtherAlly:
@@ -1641,6 +1691,16 @@ class SkillManager:
 
             if self.skills[slot].custom_skill_data.Conditions.UniqueProperty:
                 """ check all UniqueProperty skills """
+                if cast(_SkillIDLike, self.skills[slot]).skill_id == self.unique_skills.junundu_wail:
+                    dead_party_members = cast(list[int], Routines.Agents.GetDeadAllyArray(Range.Earshot.value))
+                    nearby_enemy = cast(int, Routines.Agents.GetNearestEnemy(Range.Earshot.value))
+                    return should_use_junundu_wail(
+                        player_health=Agent.GetHealth(Player.GetAgentID()),
+                        health_threshold=cast(CastConditions, Conditions).LessLife,
+                        dead_party_members_in_earshot=len(dead_party_members),
+                        has_enemy_in_earshot=nearby_enemy != 0,
+                    )
+
                 if (self.skills[slot].skill_id == self.unique_skills.energy_drain or
                     self.skills[slot].skill_id == self.unique_skills.energy_tap or
                     self.skills[slot].skill_id == self.unique_skills.ether_lord
@@ -2081,7 +2141,7 @@ class SkillManager:
             return False
 
         
-        def IsReadyToCast(self, slot):
+        def IsReadyToCast(self, slot: int) -> tuple[bool, int]:
             # --- Cheap target-independent checks first (avoid expensive target resolution) ---
 
             if Agent.IsCasting(Player.GetAgentID()):
@@ -2158,7 +2218,7 @@ class SkillManager:
 
             # --- Expensive target resolution (only if all cheap checks passed) ---
             old_target = Player.GetTargetID()
-            v_target = self.GetAppropiateTarget(slot)
+            v_target = cast(int | None, self.GetAppropiateTarget(slot))
 
             if v_target is None or v_target == 0:
                 self.in_casting_routine = False
@@ -2181,9 +2241,15 @@ class SkillManager:
                 self.in_casting_routine = False
                 return False, v_target
 
+            order_allowed, allow_refresh, _ = Routines.Checks.Skills.GetEnchantmentOrderState(
+                cast(_CustomSkillDataLike, self.skills[slot]).custom_skill_data.EnchantmentOrder)
+            if not order_allowed:
+                self.in_casting_routine = False
+                return False, v_target
             target_allegiance = self.skills[slot].custom_skill_data.TargetAllegiance
             if (
                 target_allegiance != Skilltarget.NonWeaponSpelledAlly.value
+                and not allow_refresh
                 and self.HasEffect(v_target, self.skills[slot].skill_id)
             ):
                 self.in_casting_routine = False
@@ -2192,6 +2258,8 @@ class SkillManager:
             return True, v_target
         
         def IsOOCSkill(self, slot):
+            if Routines.Checks.Skills.GetEnchantmentOrderState(cast(_CustomSkillDataLike, self.skills[slot]).custom_skill_data.EnchantmentOrder)[2]:
+                return True
             if self.skills[slot].custom_skill_data.Conditions.IsOutOfCombat:
                 return True
 
@@ -2276,7 +2344,7 @@ class SkillManager:
             tries to Execute the next skill in the skill order.
             """
         
-            slot = self.skill_pointer
+            slot = cast(int, self.skill_pointer)
             skill_id = self.skills[slot].skill_id
             
             is_skill_ready = self.IsSkillReady(slot)
@@ -2326,6 +2394,10 @@ class SkillManager:
 
             self.aftercast_timer.SetThrottleTime(self.aftercast)
             self.aftercast_timer.Reset()
+            if not Routines.Checks.Skills.GetEnchantmentOrderState(cast(_CustomSkillDataLike, self.skills[slot]).custom_skill_data.EnchantmentOrder)[0]:
+                self.in_casting_routine = False
+                self.ResetSkillPointer()
+                return False
             GLOBAL_CACHE.SkillBar.UseSkill(self.skill_order[self.skill_pointer]+1, target_agent_id)
             self.ResetSkillPointer()
             return True
