@@ -1308,6 +1308,9 @@ class CombatClass:
         is_weakness = self.HasEffect(vTarget, self.weakness) if needs_weakness else False
 
 
+        if needs_any_condition and is_conditioned:
+            number_of_features += 1
+
         if Conditions.HasBleeding:
             if is_bleeding:
                 number_of_features += 1
