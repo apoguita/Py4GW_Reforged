@@ -47,44 +47,59 @@ class _CarrierUse:
     """Get one copy of a party-wide consumable used for the whole party.
 
     The account that claims the whiteboard consumable-use lock asks the party accounts that
-    carry the item, one at a time (local account first), through ``SharedCommandType.PCon``,
-    and stops as soon as the effect shows on the local player. Each receiver uses its own copy
-    in the Messaging ``UsePcon`` handler.
+    carry one of ``model_ids``, one at a time (models in the given order, local account first
+    for each), through ``SharedCommandType.PCon``. Each receiver uses its own copy in the
+    Messaging ``UsePcon`` handler.
+
+    ``goal_met_fn(headless_cached_data)`` says whether the goal is reached (True), not yet
+    (False), or cannot be evaluated (None, so nothing is spent). ``progress_fn``, when given, returns a value that
+    rises when a use lands (party morale); a rise after a request counts as success even
+    before the goal is reached. The lock is keyed on the first model, so one list shares one lock.
+    ``only_emails`` narrows the carriers to that list; None means every party account.
     """
 
     def __init__(
         self,
-        model_id: int,
-        effect_ids_fn: Callable[[], list[int]],
-        effect_skill_id_fn: Callable[[], int],
+        model_ids: Sequence[int],
+        goal_met_fn: Callable[[object], bool | None],
+        params_fn: Callable[[int], tuple[int, int, int, int]],
         *,
+        progress_fn: Callable[[], int | None] | None = None,
+        only_emails: Sequence[str] | None = None,
         effect_wait_ms: int,
         debug: bool,
     ) -> None:
-        self.model_id = int(model_id)
-        self._effect_ids_fn = effect_ids_fn
-        self._effect_skill_id_fn = effect_skill_id_fn
+        self._wanted_emails = (
+            {str(email or "").strip() for email in only_emails} if only_emails is not None else None
+        )
+        self.model_ids = [int(model_id) for model_id in model_ids if int(model_id or 0) > 0]
+        self.lock_model_id = self.model_ids[0] if self.model_ids else 0
+        self._goal_met_fn = goal_met_fn
+        self._params_fn = params_fn
+        self._progress_fn = progress_fn
         self.effect_wait_ms = max(0, int(effect_wait_ms))
         self.debug = bool(debug)
-        self._carriers: list[str] | None = None
+        self._carriers: list[tuple[str, int]] | None = None
         self._index = 0
         self._sent_ms = 0
         self._waiting_for = ""
+        self._progress_before: int | None = None
 
     @property
     def active(self) -> bool:
         return self._carriers is not None
 
     def _log(self, message: str) -> None:
-        BTConsumables._log_debug("BTConsumables.UseFromCarrier", f"model={self.model_id} {message}", enabled=self.debug)
+        BTConsumables._log_debug("BTConsumables.UseFromCarrier", f"models={self.model_ids} {message}", enabled=self.debug)
 
     def abort(self) -> None:
         if self._carriers is not None:
-            release_consumable_use(self.model_id)
+            release_consumable_use(self.lock_model_id)
         self._carriers = None
         self._index = 0
         self._sent_ms = 0
         self._waiting_for = ""
+        self._progress_before = None
 
     def _finish(self, state: BehaviorTree.NodeState, reason: str) -> BehaviorTree.NodeState:
         self._log(f"done: {state.name} ({reason})")
@@ -95,36 +110,36 @@ class _CarrierUse:
     def _party_key() -> int:
         return int(GLOBAL_CACHE.Party.GetPartyID() or 0)
 
-    def _find_carriers(self) -> list[str]:
+    def _find_carriers(self) -> list[tuple[str, int]]:
         from .shared import _account_emails_in_local_party
 
         sender_email = str(Player.GetAccountEmail() or "")
         emails = _account_emails_in_local_party(include_self=True)
+        if self._wanted_emails is not None:
+            emails = [email for email in emails if email in self._wanted_emails]
         emails.sort(key=lambda email: email != sender_email)
         return [
-            email for email in emails
-            if GLOBAL_CACHE.ShMem.AccountHasInventoryModel(email, self.model_id)
+            (email, model_id)
+            for model_id in self.model_ids
+            for email in emails
+            if GLOBAL_CACHE.ShMem.AccountHasInventoryModel(email, model_id)
         ]
 
     def tick(self, headless_cached_data=None) -> BehaviorTree.NodeState:
         from ...Py4GWcorelib import Utils
 
-        effect_ids = self._effect_ids_fn()
-        if not effect_ids:
-            # Without an effect id the use cannot be confirmed; one carrier per party is unsafe.
-            return self._finish(BehaviorTree.NodeState.FAILURE, "no effect id to confirm the use")
-        if BTConsumables._has_any_shared_effect_for_agent(
-            Player.GetAgentID(),
-            effect_ids,
-            headless_cached_data=headless_cached_data,
-        ):
-            return self._finish(BehaviorTree.NodeState.SUCCESS, "effect active")
+        goal_met = self._goal_met_fn(headless_cached_data)
+        if goal_met is None:
+            # The use cannot be confirmed; one carrier per party is unsafe.
+            return self._finish(BehaviorTree.NodeState.FAILURE, "cannot confirm the use")
+        if goal_met:
+            return self._finish(BehaviorTree.NodeState.SUCCESS, "goal reached")
 
         party_key = self._party_key()
         hold_ms = self.effect_wait_ms + 1000
         now = int(Utils.GetBaseTimestamp())
         if self._carriers is None:
-            if not claim_consumable_use(self.model_id, party_key, hold_ms):
+            if not self.lock_model_id or not claim_consumable_use(self.lock_model_id, party_key, hold_ms):
                 # Another account is already handing this item out.
                 return BehaviorTree.NodeState.FAILURE
             self._carriers = self._find_carriers()
@@ -135,31 +150,36 @@ class _CarrierUse:
                 return self._finish(BehaviorTree.NodeState.FAILURE, "no party account carries the item")
 
         if self._waiting_for:
+            if self._progress_fn is not None and self._progress_before is not None:
+                progress = self._progress_fn()
+                if progress is not None and int(progress) > int(self._progress_before):
+                    return self._finish(BehaviorTree.NodeState.SUCCESS, f"use landed from {self._waiting_for}")
             if now - self._sent_ms < self.effect_wait_ms:
                 return BehaviorTree.NodeState.RUNNING
-            self._log(f"no effect after {self._waiting_for}; trying the next carrier")
+            self._log(f"no result after {self._waiting_for}; trying the next carrier")
             self._waiting_for = ""
 
         if self._index >= len(self._carriers):
             return self._finish(BehaviorTree.NodeState.FAILURE, "every carrier tried")
 
         # Extend our hold before each request; losing it means another account took over.
-        if not claim_consumable_use(self.model_id, party_key, hold_ms):
+        if not claim_consumable_use(self.lock_model_id, party_key, hold_ms):
             self._carriers = None
             return BehaviorTree.NodeState.FAILURE
 
-        receiver_email = self._carriers[self._index]
+        receiver_email, model_id = self._carriers[self._index]
         self._index += 1
+        self._progress_before = self._progress_fn() if self._progress_fn is not None else None
         sender_email = str(Player.GetAccountEmail() or "")
         GLOBAL_CACHE.ShMem.SendMessage(
             sender_email,
             receiver_email,
             SharedCommandType.PCon,
-            (self.model_id, int(self._effect_skill_id_fn()), 0, 0),
+            self._params_fn(model_id),
         )
         self._waiting_for = receiver_email
         self._sent_ms = now
-        self._log(f"sent to {receiver_email}")
+        self._log(f"sent model={model_id} to {receiver_email}")
         return BehaviorTree.NodeState.RUNNING
 
 
@@ -192,6 +212,20 @@ class BTConsumables:
     CRATE_FIREWORKS_DISPLAY_MS = 10 * 60 * 1000
     DISCO_BALL_DISPLAY_MS = 3 * 60 * 1000
     CARRIER_EFFECT_WAIT_MS = 1500
+    # 3-point alcohol: one drink already gives the top drunk level, so a second one must wait
+    # until the drunk level catches up (or this window passes).
+    STRONG_ALCOHOL_MODEL_IDS = frozenset({
+        ModelID.Aged_Dwarven_Ale.value,
+        ModelID.Aged_Hunters_Ale.value,
+        ModelID.Bottle_Of_Grog.value,
+        ModelID.Flask_Of_Firewater.value,
+        ModelID.Keg_Of_Aged_Hunters_Ale.value,
+        ModelID.Krytan_Brandy.value,
+        ModelID.Spiked_Eggnog.value,
+    })
+    STRONG_ALCOHOL_PENDING_MS = 3000
+    # Shared by every alcohol upkeep in this client: no drink while one is still settling.
+    _alcohol_pending_until_ms = 0
 
     CONSUMABLE_UPKEEP_PRESETS = {
         "armor_of_salvation": {
@@ -732,6 +766,28 @@ class BTConsumables:
             return None
 
     @staticmethod
+    def _effect_goal(effect_ids_fn: Callable[[], list[int]]) -> Callable[[object], bool | None]:
+        """Carrier goal: any of the effects shows on the local player; None without an effect id."""
+        def _goal(headless_cached_data: object = None) -> bool | None:
+            effect_ids = effect_ids_fn()
+            if not effect_ids:
+                return None
+            return BTConsumables._has_any_shared_effect_for_agent(
+                Player.GetAgentID(), effect_ids, headless_cached_data=headless_cached_data
+            )
+        return _goal
+
+    @staticmethod
+    def _party_morale_goal(target_morale: int) -> Callable[[object], bool | None]:
+        """Carrier goal: the lowest party morale reached the target; None when morale is unknown."""
+        def _goal(_headless_cached_data: object = None) -> bool | None:
+            party_morale = BTConsumables._min_party_morale()
+            if party_morale is None:
+                return None
+            return party_morale >= int(target_morale)
+        return _goal
+
+    @staticmethod
     def _log_debug(source: str, message: str, *, enabled: bool) -> None:
         if not enabled:
             return
@@ -1017,6 +1073,7 @@ class BTConsumables:
         defer_to_model_ids: Sequence[int] | None = None,
         once_per_map: bool = False,
         single_carrier: bool = False,
+        only_emails: Sequence[str] | None = None,
         debug: bool = False,
     ) -> BehaviorTree:
         """
@@ -1030,6 +1087,8 @@ class BTConsumables:
         `single_carrier` is for party-wide effects (conset, Heroes' Trifecta): instead of asking
         every account that lacks the effect, one account at a time is asked to use one copy,
         coordinated through the whiteboard consumable-use lock (see `UseFromCarrier`).
+        `only_emails` narrows the accounts that are sent the item to that list; None means every
+        account. Pass only this account's email to keep the upkeep to this account and its own copy.
 
         Meta:
           Expose: true
@@ -1065,6 +1124,11 @@ class BTConsumables:
         resolved_effect_name = effect_name or CONSUMABLE_MODELID_TO_EFFECT_NAME.get(int(resolved_model_id), "")
         configured_effect_ids = tuple(int(value) for value in (effect_ids or []) if int(value or 0) > 0)
         deferred_model_ids = tuple(int(value) for value in (defer_to_model_ids or []) if int(value or 0) > 0)
+        wanted_emails = (
+            {str(email or "").strip() for email in only_emails}
+            if only_emails is not None
+            else None
+        )
         service_key = (
             f"upkeep_service:consumable:{resolved_model_id}:{resolved_effect_name}:{effect_id}:{configured_effect_ids}:"
             f"{use_where}:{target_morale}:{target_alcohol_level}:{blocked_effect_id}:{fallback_duration_ms}:"
@@ -1119,9 +1183,26 @@ class BTConsumables:
             return party_morale >= int(target_morale)
 
         def _alcohol_blocks_use() -> bool:
+            from ...Py4GWcorelib import Utils
+
             if target_alcohol_level is None:
                 return False
-            return BTConsumables._get_alcohol_level() >= int(target_alcohol_level)
+            if BTConsumables._get_alcohol_level() >= int(target_alcohol_level):
+                BTConsumables._alcohol_pending_until_ms = 0
+                return True
+            return int(Utils.GetBaseTimestamp()) < int(BTConsumables._alcohol_pending_until_ms)
+
+        def _record_alcohol_use() -> None:
+            from ...Py4GWcorelib import Utils
+
+            if target_alcohol_level is None:
+                return
+            pending_ms = (
+                BTConsumables.STRONG_ALCOHOL_PENDING_MS
+                if int(resolved_model_id) in BTConsumables.STRONG_ALCOHOL_MODEL_IDS
+                else int(aftercast_ms)
+            )
+            BTConsumables._alcohol_pending_until_ms = int(Utils.GetBaseTimestamp()) + int(pending_ms)
 
         def _blocked_effect_blocks_use(node: BehaviorTree.Node) -> bool:
             if int(blocked_effect_id or 0) <= 0:
@@ -1201,6 +1282,8 @@ class BTConsumables:
                 account_email = str(getattr(account, "AccountEmail", "") or "")
                 if not account_email:
                     continue
+                if wanted_emails is not None and account_email not in wanted_emails:
+                    continue
                 agent_id = int(getattr(getattr(account, "AgentData", None), "AgentID", 0) or 0)
                 account_morale = int(getattr(getattr(account, "AgentData", None), "Morale", 0) or 0)
 
@@ -1248,17 +1331,30 @@ class BTConsumables:
             )
             return sent_any
 
-        carrier = (
-            _CarrierUse(
-                int(resolved_model_id),
-                _effect_upkeep_ids,
-                lambda: int(GLOBAL_CACHE.Skill.GetID(resolved_effect_name) or 0) if resolved_effect_name else 0,
-                effect_wait_ms=BTConsumables.CARRIER_EFFECT_WAIT_MS,
-                debug=debug,
-            )
-            if single_carrier
-            else None
-        )
+        carrier: _CarrierUse | None = None
+        if single_carrier:
+            if target_morale is not None and party_wide_morale:
+                carrier = _CarrierUse(
+                    [int(resolved_model_id)],
+                    BTConsumables._party_morale_goal(int(target_morale)),
+                    lambda model_id: (int(model_id), 0, 0, 0),
+                    progress_fn=BTConsumables._min_party_morale,
+                    effect_wait_ms=BTConsumables.CARRIER_EFFECT_WAIT_MS,
+                    debug=debug,
+                )
+            else:
+                carrier = _CarrierUse(
+                    [int(resolved_model_id)],
+                    BTConsumables._effect_goal(_effect_upkeep_ids),
+                    lambda model_id: (
+                        int(model_id),
+                        int(GLOBAL_CACHE.Skill.GetID(resolved_effect_name) or 0) if resolved_effect_name else 0,
+                        0,
+                        0,
+                    ),
+                    effect_wait_ms=BTConsumables.CARRIER_EFFECT_WAIT_MS,
+                    debug=debug,
+                )
 
         def _tick_consumable_service(node: BehaviorTree.Node) -> BehaviorTree.NodeState:
             if _base_runtime_blocks_use():
@@ -1335,6 +1431,7 @@ class BTConsumables:
             if _broadcast_consumable_message(node):
                 _record_fallback_duration_start(node)
                 _record_once_per_map_use(node)
+                _record_alcohol_use()
                 return BehaviorTree.NodeState.RUNNING
 
             return BehaviorTree.NodeState.RUNNING
@@ -1348,11 +1445,13 @@ class BTConsumables:
 
     @staticmethod
     def UseFromCarrier(
-        modelID_or_encStr: int,
+        modelID_or_encStr: int | Sequence[int],
         effect_name: str = "",
         *,
         effect_id: int = 0,
         effect_ids: list[int] | None = None,
+        target_party_morale: int | None = None,
+        only_emails: Sequence[str] | None = None,
         use_where: str = "",
         effect_wait_ms: int = 0,
         debug: bool = False,
@@ -1361,18 +1460,27 @@ class BTConsumables:
         Build a tree that gets one copy of a party-wide consumable used for the whole party.
 
         The party accounts that carry the item are asked one at a time (this account first)
-        until the effect shows on the local player. A whiteboard lock makes sure only one
-        account hands the item out at a time. Effect ids and `use_where` default to the catalog.
+        until the result shows. A whiteboard lock makes sure only one account hands the item
+        out at a time. Given a list of models, they are tried in order and share one lock.
+
+        The result is the item's effect on the local player (effect ids default to the catalog
+        entry of the first model), or, with `target_party_morale`, the lowest party morale
+        reaching that target; a morale rise after a request also counts as one use landed.
+        `only_emails` narrows the carriers to that list; None means every party account.
+        `use_where` defaults to the catalog.
 
         Meta:
           Expose: true
           Audience: advanced
           Display: Use Consumable From Carrier
-          Purpose: Use one party-wide consumable (conset, Heroes' Trifecta) from whichever party account carries it.
+          Purpose: Use one party-wide consumable (conset, Heroes' Trifecta, party morale items) from whichever party account carries it.
           UserDescription: Use this when one item applies to the whole party and only one account should spend a copy.
-          Notes: Succeeds when the effect is active; fails when no account carries the item, no account produced the effect, or another account is already handing it out.
+          Notes: Succeeds when the effect or morale shows; fails when no account carries the item, no account produced the result, the result cannot be read, or another account is already handing it out.
         """
-        resolved_model_id = int(BTItems._resolve_model_id_value(modelID_or_encStr))
+        raw_models = [modelID_or_encStr] if isinstance(modelID_or_encStr, (int, str)) else list(modelID_or_encStr)
+        resolved_model_ids = [int(BTItems._resolve_model_id_value(model)) for model in raw_models]
+        resolved_model_ids = [model_id for model_id in resolved_model_ids if model_id > 0]
+        resolved_model_id = resolved_model_ids[0] if resolved_model_ids else 0
         preset = BTConsumables._preset_for_model(resolved_model_id) or {}
         resolved_effect_name = (
             effect_name
@@ -1392,13 +1500,28 @@ class BTConsumables:
                     ids.append(skill_id)
             return ids
 
-        carrier = _CarrierUse(
-            resolved_model_id,
-            _effect_ids,
-            lambda: int(GLOBAL_CACHE.Skill.GetID(resolved_effect_name) or 0) if resolved_effect_name else 0,
-            effect_wait_ms=int(effect_wait_ms or BTConsumables.CARRIER_EFFECT_WAIT_MS),
-            debug=debug,
-        )
+        if target_party_morale is not None:
+            carrier = _CarrierUse(
+                resolved_model_ids,
+                BTConsumables._party_morale_goal(int(target_party_morale)),
+                lambda model_id: (int(model_id), 0, 0, 0),
+                progress_fn=BTConsumables._min_party_morale,
+                only_emails=only_emails,
+                effect_wait_ms=int(effect_wait_ms or BTConsumables.CARRIER_EFFECT_WAIT_MS),
+                debug=debug,
+            )
+        else:
+            effect_skill_id = (
+                lambda: int(GLOBAL_CACHE.Skill.GetID(resolved_effect_name) or 0) if resolved_effect_name else 0
+            )
+            carrier = _CarrierUse(
+                resolved_model_ids,
+                BTConsumables._effect_goal(_effect_ids),
+                lambda model_id: (int(model_id), effect_skill_id(), 0, 0),
+                only_emails=only_emails,
+                effect_wait_ms=int(effect_wait_ms or BTConsumables.CARRIER_EFFECT_WAIT_MS),
+                debug=debug,
+            )
 
         def _use_from_carrier(node: BehaviorTree.Node) -> BehaviorTree.NodeState:
             if not BTConsumables._can_run_local_consumable_service() or not BTConsumables._can_use_consumable_here(resolved_use_where):

@@ -1892,6 +1892,19 @@ def UseSummoningStone(index: int, message: SharedMessageStruct):
         GLOBAL_CACHE.ShMem.MarkMessageAsFinished(message.ReceiverEmail, index)
         return
 
+    player_level = Player.GetLevel()
+
+    # Params[0]: the stone the sender asked for; 0 leaves the choice to the priority below.
+    requested_model_id = int(message.Params[0] or 0)
+    if requested_model_id > 0:
+        igneous_too_high = requested_model_id == ModelID.Igneous_Summoning_Stone.value and player_level >= 20
+        requested_id = 0 if igneous_too_high else GLOBAL_CACHE.Inventory.GetFirstModelID(requested_model_id)
+        if requested_id:
+            GLOBAL_CACHE.Inventory.UseItem(requested_id)
+            yield from Routines.Yield.wait(500)
+        GLOBAL_CACHE.ShMem.MarkMessageAsFinished(message.ReceiverEmail, index)
+        return
+
     legionnaire_id = GLOBAL_CACHE.Inventory.GetFirstModelID(ModelID.Legionnaire_Summoning_Crystal.value)
     if legionnaire_id:
         GLOBAL_CACHE.Inventory.UseItem(legionnaire_id)
@@ -1899,7 +1912,6 @@ def UseSummoningStone(index: int, message: SharedMessageStruct):
         GLOBAL_CACHE.ShMem.MarkMessageAsFinished(message.ReceiverEmail, index)
         return
 
-    player_level = Player.GetLevel()
     if player_level < 20:
         igneous_id = GLOBAL_CACHE.Inventory.GetFirstModelID(ModelID.Igneous_Summoning_Stone.value)
         if igneous_id:

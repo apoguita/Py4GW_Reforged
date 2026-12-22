@@ -14,7 +14,7 @@ import sys
 import types
 import unittest
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -134,6 +134,10 @@ class Effects:
     active: Set[int] = set()
 
 
+class Morale:
+    party_min: Optional[int] = None
+
+
 class FakeBTConsumables:
     @staticmethod
     def _log_debug(source: str, message: str, *, enabled: bool) -> None:
@@ -214,6 +218,7 @@ def _load_carrier(locks: Dict[str, Any]) -> Any:
         "__name__": f"{PKG}.consumables",
         "__package__": PKG,
         "Callable": Callable,
+        "Sequence": Sequence,
         "BehaviorTree": FakeBehaviorTree,
         "BTConsumables": FakeBTConsumables,
         "GLOBAL_CACHE": FakeGlobalCache,
@@ -237,13 +242,30 @@ class CarrierTestBase(unittest.TestCase):
         FakeGlobalCache.ShMem = FakeShMem()
         FakePlayer.email = "a@x"
         Effects.active = set()
+        Morale.party_min = None
         PARTY_EMAILS[:] = ["b@x", "a@x", "c@x"]
         self.enums = _load_enums()
         self.locks = _load_locks(self.enums)
         self.CarrierUse = _load_carrier(self.locks)
 
-    def make(self, wait_ms: int = 1500) -> Any:
-        return self.CarrierUse(MODEL, lambda: [EFFECT], lambda: EFFECT, effect_wait_ms=wait_ms, debug=False)
+    def make(self, wait_ms: int = 1500, effect_ids: Optional[List[int]] = None) -> Any:
+        ids = [EFFECT] if effect_ids is None else effect_ids
+
+        def goal(_cached: Any = None) -> Optional[bool]:
+            if not ids:
+                return None
+            return any(effect_id in Effects.active for effect_id in ids)
+
+        return self.CarrierUse([MODEL], goal, lambda model_id: (model_id, EFFECT, 0, 0), effect_wait_ms=wait_ms, debug=False)
+
+    def make_morale(self, models: List[int], target: int = 110, wait_ms: int = 1500) -> Any:
+        def goal(_cached: Any = None) -> Optional[bool]:
+            return None if Morale.party_min is None else Morale.party_min >= target
+
+        return self.CarrierUse(
+            models, goal, lambda model_id: (model_id, 0, 0, 0),
+            progress_fn=lambda: Morale.party_min, effect_wait_ms=wait_ms, debug=False,
+        )
 
     def receivers(self) -> List[str]:
         return [receiver for _sender, receiver, _cmd, _params in FakeGlobalCache.ShMem.sent]
@@ -307,9 +329,66 @@ class CarrierOrderTests(CarrierTestBase):
 
     def test_no_effect_id_refuses_to_hand_out(self) -> None:
         FakeGlobalCache.ShMem.inventory = {"a@x": {MODEL}}
-        carrier = self.CarrierUse(MODEL, lambda: [], lambda: 0, effect_wait_ms=1500, debug=False)
+        carrier = self.make(effect_ids=[])
         self.assertEqual(carrier.tick(), NodeState.FAILURE)
         self.assertEqual(self.receivers(), [], "cannot confirm the use, so nothing is spent")
+
+
+MORALE_A = 21000
+MORALE_B = 21001
+
+
+class CarrierModelListTests(CarrierTestBase):
+    def test_models_tried_in_order_each_local_first(self) -> None:
+        FakeGlobalCache.ShMem.inventory = {"b@x": {MORALE_A}, "a@x": {MORALE_B}}
+        Morale.party_min = 90
+        carrier = self.make_morale([MORALE_A, MORALE_B], wait_ms=100)
+        carrier.tick()
+        Clock.now += 200
+        carrier.tick()
+        sent = [(receiver, params[0]) for _s, receiver, _c, params in FakeGlobalCache.ShMem.sent]
+        self.assertEqual(sent, [("b@x", MORALE_A), ("a@x", MORALE_B)], "first model before second, whoever carries it")
+
+    def test_one_lock_for_the_whole_list(self) -> None:
+        FakeGlobalCache.ShMem.inventory = {"a@x": {MORALE_A}, "b@x": {MORALE_B}}
+        Morale.party_min = 90
+        self.make_morale([MORALE_A, MORALE_B]).tick()
+        FakePlayer.email = "b@x"
+        self.assertEqual(self.make_morale([MORALE_A, MORALE_B]).tick(), NodeState.FAILURE)
+        self.assertEqual(self.receivers(), ["a@x"], "b@x must not hand out another morale item meanwhile")
+
+
+class CarrierMoraleTests(CarrierTestBase):
+    def test_morale_rise_counts_as_success(self) -> None:
+        FakeGlobalCache.ShMem.inventory = {"a@x": {MORALE_A}, "c@x": {MORALE_A}}
+        Morale.party_min = 90
+        carrier = self.make_morale([MORALE_A])
+        carrier.tick()
+        Morale.party_min = 100  # rose, still below 110
+        self.assertEqual(carrier.tick(), NodeState.SUCCESS)
+        self.assertEqual(self.receivers(), ["a@x"], "one use landed; no second carrier asked")
+        self.assertEqual(self.live_locks(), [])
+
+    def test_target_reached_sends_nothing(self) -> None:
+        FakeGlobalCache.ShMem.inventory = {"a@x": {MORALE_A}}
+        Morale.party_min = 110
+        self.assertEqual(self.make_morale([MORALE_A]).tick(), NodeState.SUCCESS)
+        self.assertEqual(self.receivers(), [])
+
+    def test_unknown_morale_spends_nothing(self) -> None:
+        FakeGlobalCache.ShMem.inventory = {"a@x": {MORALE_A}}
+        Morale.party_min = None
+        self.assertEqual(self.make_morale([MORALE_A]).tick(), NodeState.FAILURE)
+        self.assertEqual(self.receivers(), [])
+
+    def test_no_rise_moves_to_next_carrier(self) -> None:
+        FakeGlobalCache.ShMem.inventory = {"a@x": {MORALE_A}, "c@x": {MORALE_A}}
+        Morale.party_min = 90
+        carrier = self.make_morale([MORALE_A], wait_ms=100)
+        carrier.tick()
+        Clock.now += 200
+        self.assertEqual(carrier.tick(), NodeState.RUNNING)
+        self.assertEqual(self.receivers(), ["a@x", "c@x"])
 
 
 class CarrierLockTests(CarrierTestBase):
