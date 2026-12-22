@@ -120,8 +120,20 @@ class BridgeClientState:
         self.socket_thread.start()
 
     def stop(self):
+        """Ask the socket thread to flush what is queued and close.
+
+        The reply to the command that triggered a widget reload is queued before the
+        manager disables this widget at the end of the same frame, so it may still be in
+        the outbox when the reload reaches here. Closing the socket first loses it and
+        the caller sees a timeout for a command that did happen, which is exactly what
+        `widgets.reload` reports today. The loop owns the socket, so it flushes and
+        closes; this waits for it, bounded, because a module reload follows.
+        """
         self.stop_evt.set()
         self.connected = False
+        thread = self.socket_thread
+        if thread is not None and thread.is_alive() and thread is not threading.current_thread():
+            thread.join(timeout=1.0)
         try:
             if self.sock:
                 self.sock.close()
@@ -192,6 +204,8 @@ class BridgeClientState:
     def _socket_loop(self):
         while not self.stop_evt.is_set():
             if not self.connected:
+                if self.stop_evt.is_set():
+                    break
                 self._try_connect()
                 time.sleep(0.25)
                 continue
@@ -216,6 +230,19 @@ class BridgeClientState:
                     pass
                 self.sock = None
                 time.sleep(1.0)
+
+        # Leaving: the outbox can still hold the reply to the command that stopped this
+        # client (a widget reload does exactly that), so flush before closing.
+        try:
+            self._flush_outbox()
+        except Exception:
+            pass
+        try:
+            if self.sock:
+                self.sock.close()
+        except Exception:
+            pass
+        self.sock = None
 
 
 STATE = BridgeClientState()
@@ -504,29 +531,34 @@ def _widget_config_functions(widget: Any) -> tuple[Any, Any]:
     )
 
 
-def _resolve_botting_tree(module: Any) -> "BottingTree | None":
-    """Return the tree a widget owns, typed as `BottingTree`.
+def _resolve_botting_tree(module: Any) -> tuple["BottingTree | None", str]:
+    """Return the tree a widget owns, and why it could not when the factory raised.
 
-    `ensure_botting_tree` is the widget's own factory and the only supported way
-    to obtain the tree; reading the attribute is the fallback for a widget that
-    builds it once at import. Casting here keeps the start/stop path below from
-    poking an untyped `object`.
+    `ensure_botting_tree` is the widget's own factory and the only supported way to
+    obtain the tree; reading the attribute is the fallback for a widget that builds it
+    once at import. A factory that raises is not allowed to take the caller down with
+    it: `widgets.list`, `widgets.reload` and the start/stop path all resolve every
+    widget's tree, so one broken widget would otherwise fail the whole command.
     """
-    factory = getattr(module, "ensure_botting_tree", None)
-    tree = factory() if callable(factory) else getattr(module, "botting_tree", None)
-    return cast("BottingTree | None", tree)
+    try:
+        factory = getattr(module, "ensure_botting_tree", None)
+        tree = factory() if callable(factory) else getattr(module, "botting_tree", None)
+    except Exception as exc:
+        return None, f'{type(exc).__name__}: {exc}'
+    return cast("BottingTree | None", tree), ""
 
 
 def _widget_payload(widget: Any, *, include_step_names: bool = True) -> dict[str, Any]:
     """Report one widget without changing its state.
 
     `botting_tree` is null until the widget has built one, which is what a caller
-    needs to know before asking to start or stop it. A real tree reports its
-    current named planner step; single-widget responses also list the available
-    step names (the all-widget listing omits them to stay small).
+    needs to know before asking to start or stop it. A widget whose factory raises
+    reports `tree_error` and keeps the rest of the listing intact. A real tree
+    reports its current named planner step; single-widget responses also list the
+    available step names (the all-widget listing omits them to stay small).
     """
     module = getattr(widget, "module", None)
-    tree = _resolve_botting_tree(module) if module is not None else None
+    tree, tree_error = _resolve_botting_tree(module) if module is not None else (None, "")
     payload: dict[str, Any] = {
         "id": str(getattr(widget, "folder_script_name", "") or ""),
         "name": str(getattr(widget, "plain_name", "") or ""),
@@ -534,6 +566,8 @@ def _widget_payload(widget: Any, *, include_step_names: bool = True) -> dict[str
         "module_loaded": module is not None,
         "botting_tree": None,
     }
+    if tree_error:
+        payload["tree_error"] = tree_error
     if tree is not None:
         try:
             current_step = str(tree.GetBlackboardValue("current_step_name", "") or "")
@@ -1133,8 +1167,14 @@ def _handle_command(request: dict[str, Any]) -> dict[str, Any]:
                     "widget_module_missing",
                     f"{plain_name} has no loaded module; enable it first",
                 )
-            tree = _resolve_botting_tree(module)
+            tree, tree_error = _resolve_botting_tree(module)
             if tree is None:
+                if tree_error:
+                    return make_error_response(
+                        request_id,
+                        "widget_tree_failed",
+                        f"{plain_name}: {tree_error}",
+                    )
                 return make_error_response(
                     request_id,
                     "widget_has_no_botting_tree",
