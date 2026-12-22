@@ -8,8 +8,10 @@ the tabbed 'Name Obfuscation' section hosted by System Settings' Agents group.
 
 from .controller import NameObfuscationController
 from .controller import get_controller
+from .resolve import display_account_name
 
 __all__ = [
     "NameObfuscationController",
     "get_controller",
+    "display_account_name",
 ]
