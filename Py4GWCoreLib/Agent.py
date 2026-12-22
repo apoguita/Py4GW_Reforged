@@ -1536,11 +1536,12 @@ class Agent:
 
     @staticmethod
     def GetOvercast(agent_id: int) -> float:
-        """Retrieve live overcast points from the native energy-bar boundary."""
-        try:
-            return max(0.0, float(PyAgent.get_overcast(agent_id)))
-        except (AttributeError, TypeError, ValueError):
-            return 0.0
+        """Retrieve live overcast points (energy points) from the native reader.
+
+        Raises if the DLL has no reader or the read fails, so a missing or
+        broken native function is visible instead of reading as no overcast.
+        """
+        return PyAgent.get_overcast(agent_id)
     
     @staticmethod
     def GetProfessionsTexturePaths(agent_id: int) -> tuple[str, str]:
