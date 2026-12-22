@@ -7,10 +7,11 @@ import sys
 import types
 import unittest
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[3]
 MECHANICS = ROOT / "Sources" / "aC_Scripts" / "OutpostRunner" / "route_mechanics.py"
-DIALOGS_OWNER = ROOT / "Py4GWCoreLib" / "botting_src" / "subclases_src" / "DIALOGS_src.py"
+OLD_RUNNER = ROOT / "Sources" / "aC_Scripts" / "OutpostRunner" / "FSM.py"
 RUNNER = ROOT / "Widgets" / "Automation" / "Bots" / "Runners" / "OutpostRunnerV2.py"
 FIGHTER = ROOT / "Widgets" / "Automation" / "Bots" / "Runners" / "OutpostFighter.py"
 MAPS = ROOT / "Sources" / "aC_Scripts" / "OutpostRunner" / "maps"
@@ -64,9 +65,9 @@ NIGHTFALL_ROUTE_EXPECTATIONS = {
 }
 
 
-def _route_assignments(route: Path) -> dict[str, object]:
+def _route_assignments(route: Path) -> dict[str, Any]:
     tree = ast.parse(route.read_text(encoding="utf-8"))
-    result: dict[str, object] = {}
+    result: dict[str, Any] = {}
 
     class ReplaceMapLookups(ast.NodeTransformer):
         def visit_Subscript(self, node: ast.Subscript) -> ast.Constant:
@@ -85,16 +86,106 @@ def _route_assignments(route: Path) -> dict[str, object]:
 
 def _load_mechanics():
     spec = importlib.util.spec_from_file_location("test_route_mechanics_runtime", MECHANICS)
-    module = importlib.util.module_from_spec(spec)
     assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+class _FakeTree:
+    class NodeState:
+        SUCCESS = "SUCCESS"
+        RUNNING = "RUNNING"
+        FAILURE = "FAILURE"
+
+    class WaitUntilNode:
+        def __init__(self, condition_fn, throttle_interval_ms=100, timeout_ms=0, name="WaitUntilNode"):
+            self.condition_fn = condition_fn
+            self.timeout_ms = timeout_ms
+            self.name = name
+
+    class SequenceNode:
+        def __init__(self, children=None, name="SequenceNode"):
+            self.children = list(children or [])
+            self.name = name
+
+    def __init__(self, root):
+        self.root = root
+
+
+class _FakeRuntime:
+    """Install fake Py4GWCoreLib/BT modules so a registered tree step can run offline."""
+
+    def __init__(self, tree_succeeds: bool = True) -> None:
+        self.tree_succeeds = tree_succeeds
+        self.trees: list[_FakeTree] = []
+        self.logs: list[str] = []
+        self.bt_calls: list[tuple[str, dict[str, object]]] = []
+        self._saved: dict[str, Any] = {}
+
+    def __enter__(self) -> "_FakeRuntime":
+        runtime = self
+
+        def _run_behavior_tree(tree):
+            runtime.trees.append(tree)
+            yield
+            return runtime.tree_succeeds
+
+        def _recorder(name):
+            def _call(**kwargs):
+                runtime.bt_calls.append((name, kwargs))
+                return (name, kwargs)
+            return _call
+
+        core: Any = types.ModuleType("Py4GWCoreLib")
+        core.Routines = types.SimpleNamespace(Yield=types.SimpleNamespace(RunBehaviorTree=_run_behavior_tree))
+        core.ConsoleLog = lambda _name, message, _kind=None: runtime.logs.append(message)
+        core.PySystem = types.SimpleNamespace(
+            Console=types.SimpleNamespace(MessageType=types.SimpleNamespace(Error="Error", Warning="Warning"))
+        )
+        corelib_src = types.ModuleType("Py4GWCoreLib.py4gwcorelib_src")
+        bt_module: Any = types.ModuleType("Py4GWCoreLib.py4gwcorelib_src.BehaviorTree")
+        bt_module.BehaviorTree = _FakeTree
+        wrappers: Any = types.ModuleType("Sources.ApoSource.ApoBottingLib.wrappers")
+        for name in ("TakeBlessing", "MoveToModelID", "TargetAgentByModelIDAndAutoDialog", "WaitForMapLoad"):
+            setattr(wrappers, name, _recorder(name))
+        botting_lib: Any = types.ModuleType("Sources.ApoSource.ApoBottingLib")
+        botting_lib.wrappers = wrappers
+        modules: dict[str, Any] = {
+            "Py4GWCoreLib": core,
+            "Py4GWCoreLib.py4gwcorelib_src": corelib_src,
+            "Py4GWCoreLib.py4gwcorelib_src.BehaviorTree": bt_module,
+            "Sources": types.ModuleType("Sources"),
+            "Sources.ApoSource": types.ModuleType("Sources.ApoSource"),
+            "Sources.ApoSource.ApoBottingLib": botting_lib,
+            "Sources.ApoSource.ApoBottingLib.wrappers": wrappers,
+        }
+        for name, module in modules.items():
+            self._saved[name] = sys.modules.get(name)
+            sys.modules[name] = module
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        for name, module in self._saved.items():
+            if module is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = module
+
+    @staticmethod
+    def run(state_fn) -> None:
+        generator = state_fn()
+        try:
+            while True:
+                next(generator)
+        except StopIteration:
+            pass
 
 
 class SharedRouteMechanicsTests(unittest.TestCase):
     @staticmethod
     def _bot():
-        calls: list[tuple[str, object, object]] = []
+        calls: list[tuple[str, Any, Any]] = []
 
         class Move:
             @staticmethod
@@ -146,22 +237,10 @@ class SharedRouteMechanicsTests(unittest.TestCase):
             def AddCustomState(execute_fn, name):
                 calls.append(("custom", execute_fn, name))
 
-        class Dialogs:
+        class Events:
             @staticmethod
-            def MoveAndAutoDialogByModelID(
-                model_id_or_encoded_name,
-                button_numbers,
-                target_map_id,
-                timeout_ms=90000,
-                step_name="",
-            ):
-                calls.append(
-                    (
-                        "canonical_dialog",
-                        (model_id_or_encoded_name, list(button_numbers)),
-                        (target_map_id, timeout_ms, step_name),
-                    )
-                )
+            def on_unmanaged_fail():
+                calls.append(("unmanaged_fail", None, None))
 
         return (
             types.SimpleNamespace(
@@ -170,7 +249,7 @@ class SharedRouteMechanicsTests(unittest.TestCase):
                 Wait=Wait,
                 Party=Party,
                 States=States,
-                Dialogs=Dialogs,
+                helpers=types.SimpleNamespace(Events=Events),
             ),
             calls,
         )
@@ -269,7 +348,7 @@ class SharedRouteMechanicsTests(unittest.TestCase):
                 {"map_id": 1, "steps": [{"type": "invented_interaction"}]},
             )
 
-    def test_blessing_composes_public_botting_owners(self) -> None:
+    def test_blessing_runs_library_take_blessing_then_timed_effect_check(self) -> None:
         mechanics = _load_mechanics()
         bot, calls = self._bot()
         owns_map_travel = mechanics.register_botting_segment(
@@ -291,34 +370,59 @@ class SharedRouteMechanicsTests(unittest.TestCase):
             },
         )
         self.assertFalse(owns_map_travel)
-        self.assertEqual([call[0] for call in calls], ["path", "npc", "custom", "condition"])
-        selected_buttons: list[tuple[int, bool]] = []
-
-        class YieldPlayer:
-            @staticmethod
-            def SendAutomaticDialog(button_number, log=False):
-                selected_buttons.append((button_number, log))
-                yield
-
-        fake_core = types.SimpleNamespace(
-            Routines=types.SimpleNamespace(
-                Yield=types.SimpleNamespace(Player=YieldPlayer),
-            )
+        self.assertEqual([(call[0], call[2]) for call in calls], [("custom", "Margonite Battle")])
+        with _FakeRuntime() as runtime:
+            runtime.run(calls[0][1])
+        self.assertEqual(
+            runtime.bt_calls,
+            [("TakeBlessing", {"pos": [(8.0, 18.0), (10.0, 20.0)], "buttons": 0, "log": True})],
         )
-        previous_core = sys.modules.get("Py4GWCoreLib")
-        sys.modules["Py4GWCoreLib"] = fake_core
-        try:
-            dialog_state = calls[2][1]
-            generator = dialog_state()
-            next(generator)
-            with self.assertRaises(StopIteration):
-                next(generator)
-        finally:
-            if previous_core is None:
-                del sys.modules["Py4GWCoreLib"]
-            else:
-                sys.modules["Py4GWCoreLib"] = previous_core
-        self.assertEqual(selected_buttons, [(0, True)])
+        sequence = runtime.trees[0].root
+        self.assertEqual(len(sequence.children), 2)
+        wait = sequence.children[1].root
+        self.assertEqual(wait.timeout_ms, mechanics.BLESSING_EFFECT_TIMEOUT_MS)
+        self.assertNotIn(("unmanaged_fail", None, None), calls)
+
+    def test_failed_tree_step_stops_the_route(self) -> None:
+        mechanics = _load_mechanics()
+        bot, calls = self._bot()
+        mechanics.register_botting_segment(
+            bot,
+            "Blessing route",
+            0,
+            {
+                "map_id": 1,
+                "steps": [
+                    {
+                        "type": "blessing",
+                        "name": "Margonite Battle",
+                        "target_xy": (10.0, 20.0),
+                        "player_approach_xy": (8.0, 18.0),
+                        "effect_ids": (1849,),
+                    }
+                ],
+            },
+        )
+        with _FakeRuntime(tree_succeeds=False) as runtime:
+            runtime.run(calls[0][1])
+        self.assertIn(("unmanaged_fail", None, None), calls)
+        self.assertEqual(runtime.logs, ["Margonite Battle: step failed."])
+
+    def test_timed_condition_logs_errors_and_keeps_waiting(self) -> None:
+        mechanics = _load_mechanics()
+
+        def _broken() -> bool:
+            raise RuntimeError("skillbar unavailable")
+
+        with _FakeRuntime() as runtime:
+            wait = mechanics._timed_condition(_broken, 5_000, "Regroup").root
+            self.assertEqual(wait.timeout_ms, 5_000)
+            self.assertEqual(wait.condition_fn(), _FakeTree.NodeState.RUNNING)
+            self.assertEqual(runtime.logs, ["Regroup: check failed: skillbar unavailable"])
+            done = mechanics._timed_condition(lambda: True, 5_000, "Done").root
+            self.assertEqual(done.condition_fn(), _FakeTree.NodeState.SUCCESS)
+            pending = mechanics._timed_condition(lambda: False, 5_000, "Pending").root
+            self.assertEqual(pending.condition_fn(), _FakeTree.NodeState.RUNNING)
 
     def test_junundu_composes_party_gadget_and_postcondition_owners(self) -> None:
         mechanics = _load_mechanics()
@@ -342,10 +446,10 @@ class SharedRouteMechanicsTests(unittest.TestCase):
         )
         self.assertEqual(
             [call[0] for call in calls],
-            ["path", "flag", "condition", "gadget", "condition", "unflag"],
+            ["path", "flag", "custom", "gadget", "custom", "unflag"],
         )
 
-    def test_dialog_sequence_uses_canonical_multi_page_owner(self) -> None:
+    def test_dialog_sequence_runs_library_multi_page_composition(self) -> None:
         mechanics = _load_mechanics()
         bot, calls = self._bot()
         owns_map_travel = mechanics.register_botting_segment(
@@ -366,55 +470,46 @@ class SharedRouteMechanicsTests(unittest.TestCase):
             },
         )
         self.assertTrue(owns_map_travel)
+        self.assertEqual([(call[0], call[2]) for call in calls], [("custom", "Gatekeeper Dedrick transfer")])
+        with _FakeRuntime() as runtime:
+            runtime.run(calls[0][1])
         self.assertEqual(
-            calls,
+            runtime.bt_calls,
             [
-                (
-                    "canonical_dialog",
-                    (3435, [0, 0, 0]),
-                    (2, 90_000, "Gatekeeper Dedrick transfer"),
-                )
+                ("MoveToModelID", {"modelID_or_encStr": 3435, "log": True}),
+                ("TargetAgentByModelIDAndAutoDialog", {"modelID_or_encStr": 3435, "buttons": [0, 0, 0], "log": True}),
+                ("WaitForMapLoad", {"map_id": 2, "timeout_ms": mechanics.MAP_TRANSFER_TIMEOUT_MS}),
             ],
         )
-
-    def test_botting_dialog_adapter_uses_exact_canonical_transaction(self) -> None:
-        source = DIALOGS_OWNER.read_text(encoding="utf-8")
-        self.assertIn("tree = BT.Sequence(", source)
-        self.assertIn('name="Move through fixed multi-page dialogue"', source)
-        self.assertIn("children=[", source)
-        self.assertIn("BT.MoveAndAutoDialogByModelID(", source)
-        self.assertIn("modelID_or_encStr=model_id_or_encoded_name", source)
-        self.assertIn("button_number=list(button_numbers)", source)
-        self.assertIn("BT.WaitForMapLoad(", source)
-        self.assertIn("map_id=target_map_id", source)
-        self.assertIn("yield from _run_bt_tree(tree, return_bool=True)", source)
 
     def test_route_helper_contains_no_private_or_parallel_interaction_owner(self) -> None:
         source = MECHANICS.read_text(encoding="utf-8")
         self.assertNotIn("._coro_", source)
         self.assertNotIn("reliable_interaction", source)
         self.assertNotIn("_RouteInteractionRuntime", source)
+        self.assertNotIn("UntilCondition", source)
+        self.assertNotIn("bot.Dialogs.", source)
         self.assertIn("bot.Move.FollowPathAndExitMap", source)
-        self.assertIn("bot.Interact.WithNpcAtXY", source)
         self.assertIn("bot.Interact.WithGadgetAtXY", source)
-        self.assertIn("bot.Dialogs.MoveAndAutoDialogByModelID", source)
-        self.assertIn("Routines.Yield.Player.SendAutomaticDialog", source)
+        self.assertIn("Routines.Yield.RunBehaviorTree", source)
+        self.assertIn("BT.TakeBlessing(", source)
 
-    def test_both_consumers_bind_shared_public_route_mechanics(self) -> None:
+    def test_both_consumers_import_route_mechanics_without_reload(self) -> None:
         for path in (RUNNER, FIGHTER):
             with self.subTest(path=path.name):
                 source = path.read_text(encoding="utf-8")
-                self.assertIn("importlib.reload(_route_mechanics)", source)
-                self.assertIn(
-                    "register_outpost_departure = _route_mechanics.register_outpost_departure",
-                    source,
-                )
-                self.assertIn(
-                    "requires_physical_outpost_departure = _route_mechanics.requires_physical_outpost_departure",
-                    source,
-                )
-                self.assertIn("register_botting_segment", source)
+                self.assertNotIn("importlib.reload", source)
+                for name in (
+                    "register_botting_segment",
+                    "register_outpost_departure",
+                    "requires_physical_outpost_departure",
+                ):
+                    self.assertIn(f"from Sources.aC_Scripts.OutpostRunner.route_mechanics import {name}", source)
 
+    def test_old_runner_skips_step_routes_instead_of_crashing(self) -> None:
+        source = OLD_RUNNER.read_text(encoding="utf-8")
+        skip = source.index('if any("path" not in seg for seg in segments):')
+        self.assertLess(skip, source.index('path = seg["path"]'))
 
 class CapturedRouteTests(unittest.TestCase):
     def test_interaction_routes_are_restored_with_captured_provenance(self) -> None:

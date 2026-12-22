@@ -42,9 +42,16 @@ class OutpostFighterWipeRecoveryTests(unittest.TestCase):
         auto_end = self.movement.index('    def _coro_follow_path_to_aggro(', auto_start)
         auto_path = self.movement[auto_start:auto_end]
         self.assertIn('resume_key: Optional[str] = None', auto_path)
-        self.assertIn('range(floor_index, len(path_points))', auto_path)
-        self.assertIn('"next_index": index + 1', auto_path)
-        self.assertIn('current_uptime + 1_000 >= saved_uptime', auto_path)
+        self.assertIn('self._resume_start_index(resume_key, path_points)', auto_path)
+        self.assertIn('self._record_resume_progress(resume_key, index + 1)', auto_path)
+        helper_start = self.movement.index('    def _resume_start_index(')
+        helper = self.movement[helper_start:self.movement.index('    def _coro_follow_path(', helper_start)]
+        self.assertIn('range(floor_index, len(path_points))', helper)
+        self.assertIn('current_uptime + 1_000 >= saved_uptime', helper)
+
+    def test_botting_layer_keeps_one_resume_progress_store(self) -> None:
+        self.assertEqual(self.movement.count('"_restart_safe_path_progress"'), 2)
+        self.assertNotIn('_restart_safe_auto_path_progress', self.movement)
 
 
 if __name__ == '__main__':

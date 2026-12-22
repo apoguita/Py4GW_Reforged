@@ -2,10 +2,17 @@ from __future__ import annotations
 
 import math
 from typing import Any
+from typing import Callable
 from typing import cast
 
 PORTAL_EXTENSION_DISTANCE = 450.0
 JUNUNDU_STRIKE_SKILL_ID = 1439
+
+# Time limits for route postconditions; a timeout stops the route instead of hanging it.
+BLESSING_EFFECT_TIMEOUT_MS = 10_000
+PARTY_REGROUP_TIMEOUT_MS = 60_000
+FORM_CHANGE_TIMEOUT_MS = 30_000
+MAP_TRANSFER_TIMEOUT_MS = 90_000
 
 
 def _xy(data: dict[str, Any], key: str) -> tuple[float, float]:
@@ -87,35 +94,25 @@ def requires_physical_outpost_departure(
 def _hero_slot_skill(hero_position: int, slot: int) -> int | None:
     from Py4GWCoreLib import GLOBAL_CACHE
 
-    try:
-        bar = list(GLOBAL_CACHE.SkillBar.GetHeroSkillbar(hero_position) or [])
-        if len(bar) < slot:
-            return None
-        skill = bar[slot - 1]
-        return int(getattr(getattr(skill, "id", None), "id", 0) or 0)
-    except Exception:
+    bar = list(GLOBAL_CACHE.SkillBar.GetHeroSkillbar(hero_position) or [])
+    if len(bar) < slot:
         return None
+    skill = bar[slot - 1]
+    return int(getattr(getattr(skill, "id", None), "id", 0) or 0)
 
 
 def _expected_hero_count() -> int:
     from Py4GWCoreLib import Party
 
     heroes = list(Party.GetHeroes() or [])
-    try:
-        declared_count = int(Party.GetHeroCount() or 0)
-    except Exception:
-        declared_count = 0
-    return max(declared_count, len(heroes))
+    return max(int(Party.GetHeroCount() or 0), len(heroes))
 
 
 def _party_slot_one() -> tuple[int | None, tuple[int | None, ...]]:
     from Py4GWCoreLib import GLOBAL_CACHE
     from Py4GWCoreLib import Party
 
-    try:
-        player_skill = int(GLOBAL_CACHE.SkillBar.GetSkillIDBySlot(1) or 0)
-    except Exception:
-        player_skill = None
+    player_skill = int(GLOBAL_CACHE.SkillBar.GetSkillIDBySlot(1) or 0)
     heroes = list(Party.GetHeroes() or [])
     expected_count = _expected_hero_count()
     if len(heroes) != expected_count:
@@ -165,35 +162,74 @@ def _blessing_active(effect_ids: tuple[int, ...]) -> bool:
     return player_id > 0 and any(Effects.HasEffect(player_id, effect_id) for effect_id in effect_ids)
 
 
-def _register_automatic_dialog(bot: Any, button_number: int, step_name: str) -> None:
-    """Register the existing public visible-dialog operation as a Botting step."""
+def _timed_condition(condition: Callable[[], bool], timeout_ms: int, label: str) -> Any:
+    """Build a library WaitUntilNode that waits for a route postcondition.
 
-    def _send_visible_choice():
+    A read error is logged (not swallowed) and the wait keeps polling until its
+    time limit; the timeout fails the step instead of hanging the route.
+    """
+    from Py4GWCoreLib import ConsoleLog
+    from Py4GWCoreLib import PySystem
+    from Py4GWCoreLib.py4gwcorelib_src.BehaviorTree import BehaviorTree
+
+    def _check() -> BehaviorTree.NodeState:
+        try:
+            met = condition()
+        except Exception as exc:
+            ConsoleLog("OutpostRunner", f"{label}: check failed: {exc}", PySystem.Console.MessageType.Error)
+            return BehaviorTree.NodeState.RUNNING
+        return BehaviorTree.NodeState.SUCCESS if met else BehaviorTree.NodeState.RUNNING
+
+    return BehaviorTree(
+        BehaviorTree.WaitUntilNode(
+            condition_fn=_check,
+            throttle_interval_ms=200,
+            timeout_ms=timeout_ms,
+            name=label,
+        )
+    )
+
+
+def _register_tree(bot: Any, build_tree: Callable[[], Any], label: str) -> None:
+    """Run a library behavior tree as one Botting step; a failure stops the route."""
+
+    def _run_tree():
+        from Py4GWCoreLib import ConsoleLog
+        from Py4GWCoreLib import PySystem
         from Py4GWCoreLib import Routines
 
-        yield from Routines.Yield.Player.SendAutomaticDialog(
-            button_number,
-            log=True,
-        )
+        succeeded = yield from Routines.Yield.RunBehaviorTree(build_tree())
+        if not succeeded:
+            ConsoleLog("OutpostRunner", f"{label}: step failed.", PySystem.Console.MessageType.Error)
+            bot.helpers.Events.on_unmanaged_fail()
 
-    bot.States.AddCustomState(_send_visible_choice, step_name)
+    bot.States.AddCustomState(_run_tree, label)
+
+
+def _sequence(label: str, children: list[Any]) -> Any:
+    from Py4GWCoreLib.py4gwcorelib_src.BehaviorTree import BehaviorTree
+
+    return BehaviorTree(BehaviorTree.SequenceNode(children=children, name=label))
 
 
 def _register_blessing(bot: Any, data: dict[str, Any], label: str) -> None:
     approach_xy = _xy(data, "player_approach_xy")
     target_xy = _xy(data, "target_xy")
     effect_ids = tuple(int(value) for value in data["effect_ids"])
-    bot.Move.FollowAutoPath([approach_xy], step_name=f"{label}: approach")
-    bot.Interact.WithNpcAtXY(*target_xy, step_name=f"{label}: interact")
-    _register_automatic_dialog(
-        bot,
-        max(0, int(data.get("visible_button", 1)) - 1),
-        f"{label}: choose blessing",
-    )
-    bot.Wait.UntilCondition(
-        lambda effects=effect_ids: _blessing_active(effects),
-        duration=200,
-    )
+    button = max(0, int(data.get("visible_button", 1)) - 1)
+
+    def _build() -> Any:
+        from Sources.ApoSource.ApoBottingLib import wrappers as BT
+
+        return _sequence(
+            label,
+            [
+                BT.TakeBlessing(pos=[approach_xy, target_xy], buttons=button, log=True),
+                _timed_condition(lambda: _blessing_active(effect_ids), BLESSING_EFFECT_TIMEOUT_MS, f"{label}: blessing active"),
+            ],
+        )
+
+    _register_tree(bot, _build, label)
 
 
 def _register_enter_junundu(bot: Any, data: dict[str, Any], label: str) -> None:
@@ -203,16 +239,30 @@ def _register_enter_junundu(bot: Any, data: dict[str, Any], label: str) -> None:
     regroup_radius = float(data.get("party_regroup_radius", 300.0))
     bot.Move.FollowAutoPath([approach_xy], step_name=f"{label}: approach")
     bot.Party.FlagAllHeroes(*regroup_xy)
-    bot.Wait.UntilCondition(
-        lambda center=regroup_xy, radius=regroup_radius: _required_heroes_close(
-            center,
-            radius,
+    _register_tree(
+        bot,
+        lambda: _timed_condition(
+            lambda: _required_heroes_close(regroup_xy, regroup_radius),
+            PARTY_REGROUP_TIMEOUT_MS,
+            f"{label}: party regrouped",
         ),
-        duration=200,
+        f"{label}: regroup",
     )
     bot.Interact.WithGadgetAtXY(*target_xy, step_name=f"{label}: interact")
-    bot.Wait.UntilCondition(full_hero_party_in_junundu, duration=200)
+    _register_tree(
+        bot,
+        lambda: _timed_condition(full_hero_party_in_junundu, FORM_CHANGE_TIMEOUT_MS, f"{label}: party in Junundu"),
+        f"{label}: transform",
+    )
     bot.Party.UnflagAllHeroes()
+
+
+def _register_verify_human_form(bot: Any, label: str) -> None:
+    _register_tree(
+        bot,
+        lambda: _timed_condition(full_hero_party_in_human_form, FORM_CHANGE_TIMEOUT_MS, f"{label}: party in human form"),
+        label,
+    )
 
 
 def _register_npc_dialog_sequence(
@@ -220,16 +270,28 @@ def _register_npc_dialog_sequence(
     data: dict[str, Any],
     label: str,
 ) -> None:
-    model_id_or_encoded_name = data["model_id_or_encoded_name"]
+    model_id_or_encoded_name: int | str = data["model_id_or_encoded_name"]
     button_numbers = [int(value) for value in data["button_numbers"]]
     target_map_id = int(data["target_map_id"])
-    bot.Dialogs.MoveAndAutoDialogByModelID(
-        model_id_or_encoded_name=model_id_or_encoded_name,
-        button_numbers=button_numbers,
-        target_map_id=target_map_id,
-        timeout_ms=90_000,
-        step_name=label,
-    )
+
+    def _build() -> Any:
+        from Sources.ApoSource.ApoBottingLib import wrappers as BT
+
+        # Same composition the library uses for a multi-page dialogue by model.
+        return _sequence(
+            label,
+            [
+                BT.MoveToModelID(modelID_or_encStr=model_id_or_encoded_name, log=True),
+                BT.TargetAgentByModelIDAndAutoDialog(
+                    modelID_or_encStr=model_id_or_encoded_name,
+                    buttons=button_numbers,
+                    log=True,
+                ),
+                BT.WaitForMapLoad(map_id=target_map_id, timeout_ms=MAP_TRANSFER_TIMEOUT_MS),
+            ],
+        )
+
+    _register_tree(bot, _build, label)
 
 
 def register_botting_segment(
@@ -284,7 +346,7 @@ def register_botting_segment(
             _register_enter_junundu(bot, step, label)
             continue
         if step_type == "verify_human_form":
-            bot.Wait.UntilCondition(full_hero_party_in_human_form, duration=200)
+            _register_verify_human_form(bot, label)
             continue
         if step_type == "npc_dialog_sequence":
             _register_npc_dialog_sequence(bot, step, label)

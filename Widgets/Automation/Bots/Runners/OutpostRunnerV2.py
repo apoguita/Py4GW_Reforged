@@ -18,18 +18,13 @@ import re
 import math
 import time
 import PyImGui
-import importlib
 import importlib.util
 projects_base_path = PySystem.Console.get_projects_path()
 ac_folder_path = os.path.join(projects_base_path, "Sources", "aC_Scripts")
 from Sources.aC_Scripts.aC_api import *
-from Sources.aC_Scripts.OutpostRunner import route_mechanics as _route_mechanics
-
-_route_mechanics = importlib.reload(_route_mechanics)
-extended_portal_path = _route_mechanics.extended_portal_path
-register_outpost_departure = _route_mechanics.register_outpost_departure
-register_botting_segment = _route_mechanics.register_botting_segment
-requires_physical_outpost_departure = _route_mechanics.requires_physical_outpost_departure
+from Sources.aC_Scripts.OutpostRunner.route_mechanics import register_botting_segment
+from Sources.aC_Scripts.OutpostRunner.route_mechanics import register_outpost_departure
+from Sources.aC_Scripts.OutpostRunner.route_mechanics import requires_physical_outpost_departure
 RUNS_DIR = os.path.join(ac_folder_path, "OutpostRunner", "maps")
 
 MODULE_NAME = "Outpost Runner v2"

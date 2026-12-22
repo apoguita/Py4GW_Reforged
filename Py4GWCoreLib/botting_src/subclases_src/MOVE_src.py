@@ -223,6 +223,54 @@ class _MOVE:
         yield from self.parent.Interact._coro_with_item_at_xy(x, y)
 
 
+    # Restart-safe path progress for the Botting (FSM) layer. This is the only
+    # progress store for FollowPath/FollowAutoPath resume_key callers here; the
+    # behavior-tree layer keeps its own records in BTMovement (bt_move_path_progress).
+    def _resume_progress_store(self) -> dict[str, dict[str, int]]:
+        store = getattr(self._config, "_restart_safe_path_progress", None)
+        if not isinstance(store, dict):
+            store = {}
+            setattr(self._config, "_restart_safe_path_progress", store)
+        return store
+
+    def _record_resume_progress(self, resume_key: str, next_index: int) -> None:
+        from ...Map import Map
+
+        self._resume_progress_store()[str(resume_key)] = {
+            "map_id": int(Map.GetMapID()),
+            "instance_uptime": int(Map.GetInstanceUptime() or 0),
+            "next_index": int(next_index),
+        }
+
+    def _resume_start_index(self, resume_key: str, path_points: List[Tuple[float, float]]) -> Optional[int]:
+        """Return the index to resume from, or None when the path is already complete."""
+        from ...Map import Map
+        from ...Player import Player
+        from ...Py4GWcorelib import Utils
+
+        current_map_id = int(Map.GetMapID())
+        current_uptime = int(Map.GetInstanceUptime() or 0)
+        record = self._resume_progress_store().get(str(resume_key))
+        floor_index = 0
+        if isinstance(record, dict) and int(record.get("map_id", -1)) == current_map_id:
+            saved_uptime = int(record.get("instance_uptime", 0) or 0)
+            if current_uptime + 1_000 >= saved_uptime:
+                floor_index = max(0, min(int(record.get("next_index", 0) or 0), len(path_points)))
+
+        current_xy = Player.GetXY()
+        if floor_index >= len(path_points):
+            tolerance = float(self._config.config_properties.movement_tolerance.get("value"))
+            if Utils.Distance(current_xy, path_points[-1]) <= tolerance:
+                return None
+            floor_index = 0
+
+        start_index = min(
+            range(floor_index, len(path_points)),
+            key=lambda index: Utils.Distance(current_xy, path_points[index]),
+        )
+        self._record_resume_progress(resume_key, start_index)
+        return start_index
+
     def _coro_follow_path(
         self,
         path: List[Tuple[float, float]],
@@ -235,55 +283,17 @@ class _MOVE:
 
         progress_callback = None
         if resume_key:
-            from ...Map import Map
-            from ...Player import Player
-            from ...Py4GWcorelib import Utils
-
-            store = getattr(self._config, "_restart_safe_path_progress", None)
-            if not isinstance(store, dict):
-                store = {}
-                setattr(self._config, "_restart_safe_path_progress", store)
-
-            current_map_id = int(Map.GetMapID())
-            current_uptime = int(Map.GetInstanceUptime() or 0)
-            record = store.get(str(resume_key))
-            floor_index = 0
-            if isinstance(record, dict) and int(record.get("map_id", -1)) == current_map_id:
-                saved_uptime = int(record.get("instance_uptime", 0) or 0)
-                if current_uptime + 1_000 >= saved_uptime:
-                    floor_index = max(
-                        0,
-                        min(int(record.get("next_index", 0) or 0), len(path_points)),
-                    )
-
-            current_xy = Player.GetXY()
-            tolerance = float(self._config.config_properties.movement_tolerance.get("value"))
-            if floor_index >= len(path_points):
-                if Utils.Distance(current_xy, path_points[-1]) <= tolerance:
-                    return True
-                floor_index = 0
-
-            nearest_index = min(
-                range(floor_index, len(path_points)),
-                key=lambda index: Utils.Distance(current_xy, path_points[index]),
-            )
+            nearest_index = self._resume_start_index(resume_key, path_points)
+            if nearest_index is None:
+                return True
             remaining = path_points[nearest_index:]
-            store[str(resume_key)] = {
-                "map_id": current_map_id,
-                "instance_uptime": current_uptime,
-                "next_index": nearest_index,
-            }
 
             def _record_progress(progress: float) -> None:
                 completed = nearest_index + min(
                     len(remaining),
                     max(0, int(round(float(progress) * len(remaining)))),
                 )
-                store[str(resume_key)] = {
-                    "map_id": int(Map.GetMapID()),
-                    "instance_uptime": int(Map.GetInstanceUptime() or 0),
-                    "next_index": completed,
-                }
+                self._record_resume_progress(resume_key, completed)
 
             progress_callback = _record_progress
             path_points = remaining
@@ -310,64 +320,25 @@ class _MOVE:
 
         path_points = list(points or [])
         start_index = 0
-        progress_store = None
         if resume_key and path_points:
-            from ...Map import Map
-            from ...Player import Player
-            from ...Py4GWcorelib import Utils
-
-            progress_store = getattr(self._config, "_restart_safe_auto_path_progress", None)
-            if not isinstance(progress_store, dict):
-                progress_store = {}
-                setattr(self._config, "_restart_safe_auto_path_progress", progress_store)
-
-            current_map_id = int(Map.GetMapID())
-            current_uptime = int(Map.GetInstanceUptime() or 0)
-            record = progress_store.get(str(resume_key))
-            floor_index = 0
-            if isinstance(record, dict) and int(record.get("map_id", -1)) == current_map_id:
-                saved_uptime = int(record.get("instance_uptime", 0) or 0)
-                if current_uptime + 1_000 >= saved_uptime:
-                    floor_index = max(
-                        0,
-                        min(int(record.get("next_index", 0) or 0), len(path_points)),
-                    )
-
-            if floor_index >= len(path_points):
-                tolerance = float(self._config.config_properties.movement_tolerance.get("value"))
-                if Utils.Distance(Player.GetXY(), path_points[-1]) <= tolerance:
-                    return
-                floor_index = 0
-
-            current_xy = Player.GetXY()
-            start_index = min(
-                range(floor_index, len(path_points)),
-                key=lambda index: Utils.Distance(current_xy, path_points[index]),
-            )
-            progress_store[str(resume_key)] = {
-                "map_id": current_map_id,
-                "instance_uptime": current_uptime,
-                "next_index": start_index,
-            }
+            resume_index = self._resume_start_index(resume_key, path_points)
+            if resume_index is None:
+                return
+            start_index = resume_index
 
         for index in range(start_index, len(path_points)):
             x, y = path_points[index]
             yield from self._coro_get_path_to(x, y)   # autopath to this target
             yield from self._coro_follow_path_to()       # then execute the path
-            if progress_store is not None:
+            if resume_key:
                 from ...GlobalCache import GLOBAL_CACHE
-                from ...Map import Map
                 from ...Routines import Routines
 
                 if not (
                     Routines.Checks.Party.IsPartyWiped()
                     or GLOBAL_CACHE.Party.IsPartyDefeated()
                 ):
-                    progress_store[str(resume_key)] = {
-                        "map_id": int(Map.GetMapID()),
-                        "instance_uptime": int(Map.GetInstanceUptime() or 0),
-                        "next_index": index + 1,
-                    }
+                    self._record_resume_progress(resume_key, index + 1)
 
     def _coro_follow_path_to_aggro(
         self,

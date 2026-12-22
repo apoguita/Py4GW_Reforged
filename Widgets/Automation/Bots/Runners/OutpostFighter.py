@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import importlib
 from dataclasses import dataclass
 from typing import Any
 
@@ -16,13 +15,9 @@ from Py4GWCoreLib import Routines
 from Sources.aC_Scripts.OutpostRunner.map_loader import get_regions
 from Sources.aC_Scripts.OutpostRunner.map_loader import get_runs
 from Sources.aC_Scripts.OutpostRunner.map_loader import load_map_data
-from Sources.aC_Scripts.OutpostRunner import route_mechanics as _route_mechanics
-
-_route_mechanics = importlib.reload(_route_mechanics)
-extended_portal_path = _route_mechanics.extended_portal_path
-register_outpost_departure = _route_mechanics.register_outpost_departure
-register_botting_segment = _route_mechanics.register_botting_segment
-requires_physical_outpost_departure = _route_mechanics.requires_physical_outpost_departure
+from Sources.aC_Scripts.OutpostRunner.route_mechanics import register_botting_segment
+from Sources.aC_Scripts.OutpostRunner.route_mechanics import register_outpost_departure
+from Sources.aC_Scripts.OutpostRunner.route_mechanics import requires_physical_outpost_departure
 
 BOT_NAME = 'Outpost Fighter'
 MODULE_NAME = BOT_NAME
