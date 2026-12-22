@@ -179,6 +179,7 @@ class VanquishDefinition:
         'transit_paths',
         'reverse_cleanup_passes',
         'outpost_exit_timeout_ms',
+        'departure_setup',
     )
 
     def __init__(
@@ -193,6 +194,7 @@ class VanquishDefinition:
         transit_paths: Sequence[Sequence[object]],
         reverse_cleanup_passes: int = 2,
         outpost_exit_timeout_ms: int | None = None,
+        departure_setup: Mapping[str, object] | None = None,
     ) -> None:
         self.region = region
         self.map_name = map_name
@@ -206,6 +208,7 @@ class VanquishDefinition:
         if outpost_exit_timeout_ms is not None and outpost_exit_timeout_ms <= 0:
             raise ValueError("outpost_exit_timeout_ms must be positive")
         self.outpost_exit_timeout_ms = outpost_exit_timeout_ms
+        self.departure_setup = departure_setup
 
     @property
     def display_name(self) -> str:
@@ -695,6 +698,9 @@ def load_definition(region: str, map_name: str) -> VanquishDefinition:
     outpost_path = list(getattr(module, f'{map_name}_outpost_path', ()) or ())
     vanquish_path = list(getattr(module, map_name, ()) or ())
     transit_ids, transit_paths = _load_transit_data(module, map_name)
+    departure_setup = getattr(module, f'{map_name}_departure_setup', None)
+    if departure_setup is not None and not isinstance(departure_setup, Mapping):
+        raise ValueError(f'{map_name}_departure_setup must be a mapping.')
 
     if outpost_id <= 0:
         raise ValueError(f'Invalid outpost ID for {region}/{map_name}.')
@@ -712,6 +718,7 @@ def load_definition(region: str, map_name: str) -> VanquishDefinition:
         transit_paths=transit_paths,
         reverse_cleanup_passes=_integer(cast(Mapping[str, object], ids).get('reverse_cleanup_passes', 2), 'reverse_cleanup_passes'),
         outpost_exit_timeout_ms=_integer(cast(Mapping[str, object], ids)['outpost_exit_timeout_ms'], 'outpost_exit_timeout_ms') if 'outpost_exit_timeout_ms' in ids else None,
+        departure_setup=cast(Mapping[str, object] | None, departure_setup),
     )
 
 
@@ -1133,6 +1140,133 @@ def _build_completion_fallback() -> BehaviorTree:
     )
 
 
+def _departure_error(message: str) -> BehaviorTree:
+    PySystem.Console.Log(MODULE_NAME, message, PySystem.Console.MessageType.Error)
+    return BT.Failer(name='DepartureFailed')
+
+
+def _party_henchman_names() -> set[str]:
+    from Py4GWCoreLib import Agent, Party
+
+    return {
+        Agent.GetEncNameStrByID(member.agent_id, literal=True)
+        for member in Party.GetHenchmen()
+    }
+
+
+def _build_departure_tree(setup: Mapping[str, object]) -> BehaviorTree:
+    """Prepare a route-supplied departure party before the normal transit.
+
+    Some maps need a party that can only be built elsewhere (Plains of Jarin:
+    eight members prepared in Dajkah Inlet). The route's ``<map>_departure_setup``
+    names the preparation outpost, the expected players/heroes, the captured
+    henchmen, a walk path and the NPC whose dialog takes the party onward. This
+    travels there, hires the missing henchmen, walks to the NPC, takes its
+    dialog and checks the party arrived intact.
+    """
+    from Py4GWCoreLib import Agent, AgentArray, Party
+
+    name = str(setup.get('name') or 'Departure')
+    prepare_map_id = _integer(setup.get('prepare_map_id'), 'departure_setup.prepare_map_id')
+    player_count = _integer(setup.get('player_count'), 'departure_setup.player_count')
+    hero_count = _integer(setup.get('hero_count'), 'departure_setup.hero_count')
+    path = _coordinate_path(setup.get('path'), 'departure_setup.path')
+    raw_henchmen = setup.get('henchmen')
+    if not isinstance(raw_henchmen, Sequence) or isinstance(raw_henchmen, (str, bytes)):
+        raise ValueError('departure_setup.henchmen must be a sequence of encoded names.')
+    henchmen = tuple(str(identity) for identity in raw_henchmen)
+    if not henchmen or len(set(henchmen)) != len(henchmen):
+        raise ValueError('departure_setup.henchmen must be non-empty and unique.')
+    entry = setup.get('map_entry')
+    if not isinstance(entry, Mapping):
+        raise ValueError('departure_setup.map_entry must be a mapping.')
+    entry = cast(Mapping[str, object], entry)
+    npc_name = str(entry.get('encoded_name') or '')
+    if not npc_name:
+        raise ValueError('departure_setup.map_entry.encoded_name is required.')
+    positions = entry.get('button_positions', (0,))
+    if not isinstance(positions, Sequence) or len(positions) != 1:
+        raise ValueError('departure_setup.map_entry.button_positions must hold one button.')
+    button = _integer(positions[0], 'departure_setup.map_entry.button_positions[0]')
+    expected_map_id = _integer(entry.get('expected_map_id'), 'departure_setup.map_entry.expected_map_id')
+    timeout_ms = _integer(entry.get('timeout_ms', 120_000), 'departure_setup.map_entry.timeout_ms')
+    if prepare_map_id <= 0 or expected_map_id <= 0 or player_count <= 0 or hero_count < 0 or button < 0:
+        raise ValueError('departure_setup has invalid map ids, party counts or button.')
+
+    def party_matches() -> bool:
+        return bool(
+            Party.IsPartyLoaded()
+            and Party.GetPlayerCount() == player_count
+            and Party.GetHeroCount() == hero_count
+            and Party.GetHenchmanCount() == len(henchmen)
+            and _party_henchman_names() == set(henchmen)
+        )
+
+    def require_party(map_id: int, label: str) -> BehaviorTree.NodeState:
+        if Map.GetMapID() == map_id and party_matches():
+            return BehaviorTree.NodeState.SUCCESS
+        PySystem.Console.Log(
+            MODULE_NAME,
+            f'{name}: {label}: party is not the expected {player_count} player(s), '
+            f'{hero_count} hero(es) and {len(henchmen)} captured henchmen in map {map_id}.',
+            PySystem.Console.MessageType.Error,
+        )
+        return BehaviorTree.NodeState.FAILURE
+
+    def hire_tree(_node: BehaviorTree.Node) -> BehaviorTree:
+        if (
+            Map.GetMapID() != prepare_map_id
+            or Party.GetPlayerCount() != player_count
+            or Party.GetHeroCount() != hero_count
+        ):
+            return _departure_error(f'{name}: preparation map or starting party is incorrect.')
+        existing = _party_henchman_names()
+        if not existing <= set(henchmen):
+            return _departure_error(f'{name}: remove unrelated henchmen before departure.')
+        children: list[BehaviorTree] = []
+        for identity in henchmen:
+            if identity in existing:
+                continue
+            matches = [
+                agent_id
+                for agent_id in AgentArray.GetAgentArray()
+                if Agent.GetEncNameStrByID(agent_id, literal=True) == identity
+            ]
+            if len(matches) != 1:
+                return _departure_error(f'{name}: a required henchman was not found exactly once.')
+
+            def hire(agent_id: int = matches[0]) -> BehaviorTree.NodeState:
+                Party.Henchmen.AddHenchman(agent_id)
+                return BehaviorTree.NodeState.SUCCESS
+
+            children.extend([_action('HireHenchman', hire), BT.Wait(duration_ms=250)])
+        children.append(
+            BehaviorTree(
+                BehaviorTree.WaitUntilNode(
+                    condition_fn=party_matches,
+                    throttle_interval_ms=100,
+                    timeout_ms=10_000,
+                    name='WaitForDepartureParty',
+                )
+            )
+        )
+        return BT.Sequence(name=f'{name}: hire', children=children)
+
+    return BT.Sequence(
+        name=name,
+        children=[
+            BT.Travel(target_map_id=prepare_map_id),
+            BT.WaitForMapLoad(map_id=prepare_map_id),
+            BT.Subtree(name=f'{name}: hire party', subtree_fn=hire_tree),
+            BT.MoveDirect(path, pause_on_combat=False),
+            _action('VerifyPartyBeforeDeparture', lambda: require_party(prepare_map_id, 'before departure')),
+            BT.MoveAndAutoDialogByModelID(modelID_or_encStr=npc_name, button_number=button, log=True),
+            BT.WaitForMapLoad(map_id=expected_map_id, timeout_ms=timeout_ms),
+            _action('VerifyPartyAfterDeparture', lambda: require_party(expected_map_id, 'after departure')),
+        ],
+    )
+
+
 def _build_run_preparation(definition: VanquishDefinition) -> BehaviorTree:
     children: list[BehaviorTree] = [
         ensure_botting_tree().Config.Aggressive(
@@ -1150,12 +1284,10 @@ def _build_run_preparation(definition: VanquishDefinition) -> BehaviorTree:
     if _restock_conset or _restock_pcons:
         children.append(_runtime_restock_node())
 
-    children.extend(
-        [
-            _action('RecordRunStart', _mark_run_started),
-            _build_transit_tree(definition),
-        ]
-    )
+    children.append(_action('RecordRunStart', _mark_run_started))
+    if definition.departure_setup is not None:
+        children.append(_build_departure_tree(definition.departure_setup))
+    children.append(_build_transit_tree(definition))
 
     return BT.Sequence(
         name=f'Prepare:{definition.map_name}',
