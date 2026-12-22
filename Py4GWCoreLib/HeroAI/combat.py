@@ -11,7 +11,7 @@ from Py4GWCoreLib.enums import SPIRIT_BUFF_MAP, ModelID
 from Py4GWCoreLib.GlobalCache.HexRemovalPriority import get_hexed_ally_for_removal
 from Py4GWCoreLib.EnemyBlacklist import EnemyBlacklist
 from .custom_skill import CustomSkillClass
-from .targeting import TargetLowestAlly, TargetLowestAllyEnergy, TargetClusteredEnemy, TargetLowestAllyCaster, TargetLowestAllyMartial, TargetLowestAllyMelee, TargetLowestAllyRanged, TargetSplinterWeapon, TargetAllyWithMostAdjacentEnemies, GetAllAlliesArray, TargetAllyWeaponSpell, TargetMinionOrAllyNonEnchanted, TargetMinionNonEnchanted, TargetAllyNonEnchanted, TargetAllyNonWeaponSpelled, TargetDeadPartyMember, IsResurrectablePartyMember
+from .targeting import TargetLowestAlly, TargetLowestAllyEnergy, TargetClusteredEnemy, TargetLowestAllyCaster, TargetLowestAllyMartial, TargetLowestAllyMelee, TargetLowestAllyRanged, TargetSplinterWeapon, TargetAllyWithMostAdjacentEnemies, GetAllAlliesArray, TargetAllyWeaponSpell, TargetMinionOrAllyNonEnchanted, TargetMinionNonEnchanted, TargetAllyNonEnchanted, TargetAllyNonWeaponSpelled, TargetDeadPartyMember, IsResurrectablePartyMember, GetEnemiesNearHeroes
 from .targeting import GetEnemyAttacking, GetEnemyCasting, GetEnemyCastingSpell, GetEnemyCastingSpellOrChant, GetEnemyInjured, GetEnemyConditioned, GetEnemyHealthy
 from .targeting import GetEnemyHexed, GetEnemyDegenHexed, GetEnemyEnchanted, GetEnemyMoving, GetEnemyKnockedDown
 from .targeting import GetEnemyBleeding, GetEnemyPoisoned, GetEnemyCrippled
@@ -2221,6 +2221,43 @@ class CombatClass:
         except Exception:
             pass
 
+    def _nearest_enemy_engaging_heroes(self) -> int:
+        """Return the nearest enemy fighting this leader's heroes, or 0.
+
+        Lets the leader join a fight its heroes detected when the heroes are
+        outside the player's normal targeting radius.
+        """
+        cached_data = self.cached_data
+        if cached_data is None or not cached_data.data.hero_in_aggro:
+            return 0
+
+        player_xy = Player.GetXY()
+        candidates = [
+            enemy_id
+            for enemy_id in GetEnemiesNearHeroes(AgentArray.GetEnemyArray(), Range.Spellcast.value)
+            if Agent.IsValid(enemy_id)
+            and self._is_target_within_guard_anchor_range(enemy_id)
+            and Utils.Distance(player_xy, Agent.GetXY(enemy_id)) <= Range.SafeCompass.value
+        ]
+        if not candidates:
+            return 0
+        return min(candidates, key=lambda enemy_id: Utils.Distance(player_xy, Agent.GetXY(enemy_id)))
+
+
+    def _acquire_hero_engagement_target(self) -> bool:
+        """Join a fight already detected around heroes instead of standing idle."""
+        current_target = int(Player.GetTargetID() or 0)
+        if current_target and Agent.IsValid(current_target) and Agent.IsAlive(current_target):
+            _, allegiance = Agent.GetAllegiance(current_target)
+            if allegiance == 'Enemy' and not self._is_blacklisted_enemy_target(current_target) and self._is_target_within_guard_anchor_range(current_target):
+                return False
+
+        target_id = self._nearest_enemy_engaging_heroes()
+        if target_id == 0:
+            return False
+        self.SafeInteract(target_id)
+        self.MaybeCallCombatTarget(target_id, self.cached_data, source='hero_aggro_join')
+        return True
     def _is_valid_current_enemy_target(self, target_id: int) -> bool:
         if not self._is_valid_call_target(target_id):
             return False
@@ -2272,6 +2309,7 @@ class CombatClass:
 
         if not ooc:
             self._maybe_call_leader_selected_target(cached_data)
+            self._acquire_hero_engagement_target()
 
         slot, target_agent_id = self.FindCastableSkill(ooc=ooc)
         if slot < 0:

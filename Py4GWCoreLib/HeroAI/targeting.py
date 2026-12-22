@@ -699,3 +699,17 @@ def TargetStrengthOfHonor(distance=Range.Spellcast.value):
         )
 
     return 0
+
+
+def GetEnemiesNearHeroes(enemy_array: list[int], distance: float = Range.Spellcast.value) -> list[int]:
+    """Return living, non-blacklisted enemies within distance of any living hero in the local party."""
+    blacklist = EnemyBlacklist()
+    found: set[int] = set()
+    for hero in GLOBAL_CACHE.Party.GetHeroes():
+        hero_id = int(hero.agent_id)
+        if hero_id == 0 or not Agent.IsAlive(hero_id):
+            continue
+        for enemy_id in AgentArray.Filter.ByDistance(enemy_array, Agent.GetXY(hero_id), distance):
+            if Agent.IsAlive(enemy_id) and not blacklist.is_blacklisted(enemy_id):
+                found.add(int(enemy_id))
+    return sorted(found)
