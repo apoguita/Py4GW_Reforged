@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 import time
-from typing import Callable, Sequence
+from typing import Callable, Iterator, Sequence, cast
 
 import PySystem
 
@@ -14,6 +14,7 @@ from Py4GWCoreLib import (
     Routines,
     Utils,
 )
+from Py4GWCoreLib.enums_src.UI_enums import ControlAction
 from Py4GWCoreLib.BottingTree import BottingTree
 from Py4GWCoreLib.enums import Range
 from Py4GWCoreLib.py4gwcorelib_src.BehaviorTree import BehaviorTree
@@ -60,7 +61,7 @@ botting_tree: BottingTree | None = None
 PART_1_MOVES: list[tuple[float, float]] = [
     (3360.00, 16512.00),
     (4983.42, 16128.00),
-    (5840.02, 18675.45),
+    (8536.95, 13993.43),
 ]
 
 # The ball spot: the proximity trigger that spawns the large extra group once the
@@ -71,7 +72,7 @@ PART_2_VANQUISH: list[tuple[float, float]] = [
 
 # Arrival radius for the transit moves. Tight on purpose: these are points to
 # pass through, so the monk must actually reach them rather than turning short.
-TRANSIT_TOLERANCE = 200.0
+TRANSIT_TOLERANCE = 150.0
 
 # Ball spot arrival radius, and how far the monk may stray once there. 150 (the
 # library default) is "stand on this exact pixel", which fights the pack in a choke.
@@ -120,6 +121,17 @@ RESIGN_TIMEOUT_MS = 30_000
 # reads as out of combat.
 OUT_OF_COMBAT_TIMEOUT_MS = 7_500
 POST_OUTPOST_SETTLE_MS = 5000
+# Extra time to loot after combat before resigning
+LOOT_SETTLE_MS = 5_000
+# Minimum live-foe count (in range) that marks "the main swarm happened".
+# Below this it's the opener or the 2-4 pop-up group that can spawn down
+# the path - monk stays on Set 1 (axe + shields) for those. The real swarm
+# reaches 9+ once the casters and rangers close in. Sole gate for Set 4.
+SWARM_PEAK_FOES = 9
+# How long the foe count must stay at/below 2 after a swarm before the
+# strays swap fires. Guards against a momentary dip mid-fight stripping
+# the shields while the swarm is still pressing.
+STRAY_CONFIRM_MS = 2_000
 # Matches the mission record (gates_of_kryta.json: enter_challenge delay_ms).
 ENTER_CHALLENGE_DELAY_MS = 5000
 # Settle time after the map reports ready, before the first autopath request.
@@ -185,6 +197,15 @@ def _enter_farm_map() -> BehaviorTree:
             #
             # If hard mode is ever wanted back, the survivability work has to be
             # re-tuned for it first. Do not just flip this back on.
+            # Swap to Weapon Set 1 (axe) BEFORE entering, while still in the
+            # outpost. Placement is load-bearing: _t short-circuits on
+            # Map.IsExplorable() at the top of every tick, and
+            # WaitUntilOnExplorable only completes on that same condition - so a
+            # press placed after it starts exactly when the short-circuit starts
+            # eating ticks, and the swap never runs (or never sends its key-up).
+            # Outpost ticks keep IsExplorable() false, so the full press
+            # (down -> hold -> up) completes before EnterChallenge begins.
+            children.append(BT.PressKeybind(ControlAction.ControlAction_ActivateWeaponSet1.value, 75, log=True))
             children.append(
                 BT.EnterChallenge(
                     target_map_id=GATES_OF_KRYTA_MAP_ID,
@@ -361,6 +382,78 @@ def _resign_guard() -> BehaviorTree:
     return BehaviorTree(BehaviorTree.ActionNode(name="Resign Guard", action_fn=_t))
 
 
+def _weapon_swap_guard() -> BehaviorTree:
+    """Swap to Set 4 (staff) only for the end-of-swarm strays.
+
+    The run's rules, as it actually goes:
+    - Start, first lone foe, and the whole main swarm stay on Set 1 - the
+      axe + shield set is what keeps the monk alive at very low health.
+    - Once a swarm-sized fight (peak >= SWARM_PEAK_FOES) has settled down
+      to two foes or fewer for a couple of seconds, what is left is the
+      unreachable leftovers: stuck behind the barrier, far side of the
+      choke. Axes can't reach them, the staff can, and they can't hit back.
+      Swap and finish at range.
+
+    The peak foe count is what separates "opener" from "cleanup" - the lone
+    first foe never gets near SWARM_PEAK_FOES, so it can never trigger the
+    swap no matter how long that fight takes.
+    """
+    peak_foes: int = 0
+    swapped = False
+    few_since_ms = 0.0
+    # ActivateWeaponSet is a multi-tick generator (key down, hold, key up -
+    # see Routines.Yield.Keybinds.PressKeybind -> _run_bt_tree). It must be
+    # advanced once per tick until StopIteration; a single next() only sends
+    # the key-down half and abandons the generator, so the set never changes.
+    swap_coroutine: Iterator[None] | None = None
+
+    def _t(_node: BehaviorTree.Node) -> BehaviorTree.NodeState:
+        nonlocal peak_foes, swapped, few_since_ms, swap_coroutine
+
+        # Finish any in-flight swap before re-arming, so a press is never
+        # abandoned halfway (key down without the matching key up).
+        if swap_coroutine is not None:
+            try:
+                next(swap_coroutine)
+            except StopIteration:
+                swap_coroutine = None
+            except Exception:
+                swap_coroutine = None
+            return BehaviorTree.NodeState.RUNNING
+
+        foes = _foe_count(AREA_CLEAR_RADIUS)
+        now_ms = time.monotonic() * 1000.0
+
+        # Encounter over: forget the last fight's shape and re-arm.
+        if foes == 0:
+            peak_foes = 0
+            swapped = False
+            few_since_ms = 0.0
+            return BehaviorTree.NodeState.RUNNING
+
+        # Remember the biggest this fight got - the "a swarm happened" signal.
+        if foes > peak_foes:
+            peak_foes = foes
+
+        # End-of-swarm strays only: swarm already happened, few left, and
+        # they have STAYED few briefly - a momentary dip to 2 while the
+        # swarm is still pressing would strip the shields mid-fight.
+        if not swapped and peak_foes >= SWARM_PEAK_FOES and foes <= 2:
+            if few_since_ms == 0.0:
+                few_since_ms = now_ms
+            elif now_ms - few_since_ms >= STRAY_CONFIRM_MS:
+                ConsoleLog(MODULE_NAME, f"Swarm cleared, {foes} stray(s) left - swapping to Weapon Set 4 (staff).", 1)
+                swapped = True
+                swap_coroutine = cast(Iterator[None], Routines.Yield.Keybinds.ActivateWeaponSet(4, log=True))
+                return BehaviorTree.NodeState.RUNNING
+        else:
+            few_since_ms = 0.0
+
+        return BehaviorTree.NodeState.RUNNING
+
+    return BehaviorTree(BehaviorTree.ActionNode(name="Weapon Swap Guard", action_fn=_t))
+
+
 def _resign_run() -> BehaviorTree:
     # Direct chat-command resign (RoutinesBT.Party.Resign) rather than the
     # shared-memory BT.Resign path: this is a solo bot and must not depend on
@@ -373,6 +466,8 @@ def _resign_run() -> BehaviorTree:
             # guard above is what makes a timeout here harmless: it cannot hand
             # off to the resign while anything is still attacking us.
             BT.WaitUntilOutOfCombat(timeout_ms=OUT_OF_COMBAT_TIMEOUT_MS),
+            # Extra time to loot before resigning
+            BT.Wait(LOOT_SETTLE_MS),
             RoutinesBT.Party.Resign(log=True),
             BT.WaitUntilOnOutpost(timeout_ms=RESIGN_TIMEOUT_MS),
             BT.Wait(POST_OUTPOST_SETTLE_MS),
@@ -392,7 +487,10 @@ def ensure_botting_tree() -> BottingTree:
             repeat=True,
             reset=False,
             multi_account=False,
-            configure_fn=lambda tree: tree.Config.ConfigureUpkeep(),
+            configure_fn=lambda tree: (
+                tree.Config.ConfigureUpkeep(),
+                tree.AddServiceTree("Weapon Swap Guard", _weapon_swap_guard()),
+            ),
         )
 
     return botting_tree
@@ -425,29 +523,58 @@ def get_execution_steps() -> list[tuple[str, Callable[[], BehaviorTree]]]:
     ]
 
 
+def _draw_skill_template_tab() -> None:
+    """Draw the recommended skill template in a dedicated tab."""
+    import PyImGui
+
+    title_color = (1.0, 200 / 255, 100 / 255, 1.0)
+    PyImGui.text_colored("Recommended Skill Template", title_color)
+    PyImGui.spacing()
+    PyImGui.separator()
+    PyImGui.spacing()
+    PyImGui.text("Copy this template code and load it in-game:")
+    PyImGui.spacing()
+
+    # Use input_text for easy selection/copying (Py4GW wrapper doesn't support flags)
+    template_code = "Owok4wPI0tiT9g9eXXJUfDCAReA"
+    PyImGui.input_text("##skill_template", template_code)
+    PyImGui.spacing()
+    PyImGui.text_colored("Skills", title_color)
+    PyImGui.bullet_text("HeroAI manages every cast - bring your own bar.")
+    PyImGui.bullet_text("This bot does not load a skillbar, so whatever")
+    PyImGui.bullet_text("you have equipped is what gets used in the run.")
+    PyImGui.spacing()
+    PyImGui.text_colored("What this bot handles", title_color)
+    PyImGui.bullet_text("Travels to the Gates of Kryta and farms the route.")
+    PyImGui.bullet_text("Waits for aggro, then holds until the area is clear.")
+    PyImGui.bullet_text("Loots between fights and resigns when the run ends.")
+
+
 def tooltip() -> None:
     import PyImGui
-    from Py4GWCoreLib import Color, ImGui
+    from Py4GWCoreLib import ImGui
 
-    title_color = Color(255, 200, 100, 255)
+    title_color = (1.0, 200 / 255, 100 / 255, 1.0)
     ImGui.push_font("Regular", 20)
-    PyImGui.text_colored(MODULE_NAME, title_color.to_tuple_normalized())
+    PyImGui.text_colored(MODULE_NAME, title_color)
     ImGui.pop_font()
     PyImGui.spacing()
     PyImGui.separator()
     PyImGui.spacing()
     PyImGui.text("Solo event-item tank farmer (Gates of Kryta).")
     PyImGui.spacing()
-    PyImGui.text_colored("Skills", title_color.to_tuple_normalized())
+    PyImGui.text_colored("Skills", title_color)
     PyImGui.bullet_text("HeroAI manages every cast - bring your own bar.")
     PyImGui.bullet_text("This bot does not load a skillbar, so whatever")
     PyImGui.bullet_text("you have equipped is what gets used in the run.")
     PyImGui.spacing()
-    PyImGui.text_colored("What this bot handles", title_color.to_tuple_normalized())
+    PyImGui.text_colored("Recommended Skill Template:", title_color)
+    PyImGui.bullet_text("Owok4wPI0tiT9g9eXXJUfDCAReA")
+    PyImGui.spacing()
+    PyImGui.text_colored("What this bot handles", title_color)
     PyImGui.bullet_text("Travels to the Gates of Kryta and farms the route.")
     PyImGui.bullet_text("Waits for aggro, then holds until the area is clear.")
     PyImGui.bullet_text("Loots between fights and resigns when the run ends.")
-
 
 
 def main() -> None:
@@ -476,7 +603,7 @@ def main() -> None:
     # is on by default (BottingTree.draw_move_path_enabled = True) and is meant
     # to be driven from the built-in settings, so this bot now neither hardcodes
     # it nor re-asserts it.
-    tree.UI.draw_window(icon_path=BOT_TEXTURE)
+    tree.UI.draw_window(icon_path=BOT_TEXTURE, extra_tabs=[("Skill Template", _draw_skill_template_tab)])
 
 
 if __name__ == "__main__":
