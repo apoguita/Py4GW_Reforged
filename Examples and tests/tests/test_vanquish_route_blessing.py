@@ -1,118 +1,170 @@
 from __future__ import annotations
+
 import ast
 import builtins
-from enum import IntEnum
+import importlib.util
 from pathlib import Path
 from types import SimpleNamespace as NS
 from typing import Any
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-BOTS = ('Ferndale.py',)
+BOTS = ("Drazach Thicket.py", "Ferndale.py")
 FOLDER = ROOT / "Widgets/Automation/Bots/Vanquish/Factions/Echovald Forest"
+TEMPLATES = ROOT / "Py4GWCoreLib/botting_src/subclases_src/TEMPLATES_src.py"
 
-class State(IntEnum):
-    RUNNING = 1
-    SUCCESS = 2
-    FAILURE = 3
-
-class Props:
-    def __init__(self): self.paused = False
-    def Get(self, *_): return self.paused
-    def ApplyNow(self, *args): self.paused = args[-1]
-
-class Tree:
-    def __init__(self, result=State.SUCCESS): self.result = result; self.resets = 0
-    def tick(self): return self.result
-    def reset(self): self.resets += 1
 
 class Recorder:
-    def __init__(self, events, name="bot"): self.events = events; self.name = name
-    def __getattr__(self, name): return Recorder(self.events, self.name + "." + name)
-    def __call__(self, *args, **kwargs): self.events.append((self.name, args, kwargs))
+    """Record every attribute call made through a fake bot."""
 
-def wait(_): yield
+    def __init__(self, events: list[tuple[str, tuple[Any, ...], dict[str, Any]]], name: str = "bot") -> None:
+        self.events = events
+        self.name = name
 
-def finish(generator):
+    def __getattr__(self, name: str) -> "Recorder":
+        return Recorder(self.events, self.name + "." + name)
+
+    def __call__(self, *args: Any, **kwargs: Any) -> None:
+        self.events.append((self.name, args, kwargs))
+
+
+def _finish(generator: Any) -> Any:
     while True:
-        try: next(generator)
-        except StopIteration as result: return result.value
+        try:
+            next(generator)
+        except StopIteration as result:
+            return result.value
 
-def fixture(filename, result=State.SUCCESS):
-    path = FOLDER / filename; source = path.read_text(encoding="utf-8-sig"); module = ast.parse(source)
-    calls=[]; tree=Tree(result); bot=NS(Properties=Props(), Stop=lambda: calls.append("stop"))
-    owner=NS(TakeBlessing=lambda **kw: calls.append(kw) or tree)
-    original_import=builtins.__import__
-    def importer(name, *args, **kwargs):
-        if name == "Py4GWCoreLib.py4gwcorelib_src.BehaviorTree": return NS(BehaviorTree=NS(NodeState=State))
-        if name == "Sources.ApoSource.ApoBottingLib": return NS(wrappers=owner)
+
+def _widget(filename: str, tree_succeeds: bool = True) -> tuple[dict[str, Any], list[Any]]:
+    """Load the widget's route functions with the library owners replaced by recorders."""
+    path = FOLDER / filename
+    module = ast.parse(path.read_text(encoding="utf-8-sig"))
+    calls: list[Any] = []
+
+    def _run_behavior_tree(tree: Any):
+        calls.append(("RunBehaviorTree", tree))
+        yield
+        return tree_succeeds
+
+    wrappers = NS(TakeBlessing=lambda **kwargs: ("TakeBlessing", kwargs))
+    original_import = builtins.__import__
+
+    def _importer(name: str, *args: Any, **kwargs: Any) -> Any:
+        if name == "Sources.ApoSource.ApoBottingLib":
+            return NS(wrappers=wrappers)
         return original_import(name, *args, **kwargs)
-    ns: dict[str, Any] = {"Botting": object, "Routines": NS(**{"Yield": NS(wait=wait)}), "__builtins__": dict(vars(builtins), __import__=importer)}
-    for n in module.body:
-        if isinstance(n, ast.Assign) and len(n.targets)==1 and isinstance(n.targets[0], ast.Name):
-            try: ns[n.targets[0].id] = ast.literal_eval(n.value)
-            except (ValueError, TypeError): pass
-        elif isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name) and n.value is not None:
-            try: ns[n.target.id] = ast.literal_eval(n.value)
-            except (ValueError, TypeError): pass
-    functions: list[ast.stmt] = [n for n in module.body if isinstance(n, ast.FunctionDef) and n.name in {"_take_kurzick_blessing", "_prepare_for_farm", "bot_routine"}]
+
+    ns: dict[str, Any] = {
+        "Botting": object,
+        "Routines": NS(Yield=NS(RunBehaviorTree=_run_behavior_tree)),
+        "ConsoleLog": lambda _name, message, _kind=None: calls.append(("log", message)),
+        "PySystem": NS(Console=NS(MessageType=NS(Error="Error"))),
+        "__builtins__": dict(vars(builtins), __import__=_importer),
+    }
+    for node in module.body:
+        target = None
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            target = node.targets[0].id
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value is not None:
+            target = node.target.id
+        if target is None:
+            continue
+        try:
+            ns[target] = ast.literal_eval(node.value)  # type: ignore[arg-type]
+        except (ValueError, TypeError):
+            pass
+    functions: list[ast.stmt] = [
+        node for node in module.body if isinstance(node, ast.FunctionDef) and node.name in {"_take_kurzick_blessing", "bot_routine"}
+    ]
     exec(compile(ast.Module(body=functions, type_ignores=[]), str(path), "exec"), ns)
-    return ns, bot, tree, calls
+    return ns, calls
+
+
+def _templates_module() -> Any:
+    spec = importlib.util.spec_from_file_location("templates_src_under_test", TEMPLATES)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class PrepareForFarmModeTests(unittest.TestCase):
+    def test_keep_mode_wires_callbacks_and_travels_without_reforming_the_party(self) -> None:
+        events: list[tuple[str, tuple[Any, ...], dict[str, Any]]] = []
+        routines = _templates_module()._TEMPLATES._Routines(Recorder(events))
+        routines.PrepareForFarm(map_id_to_travel=77, party_reset_mode="keep")
+        self.assertEqual(
+            [event[0] for event in events],
+            [
+                "bot.States.AddHeader",
+                "bot.Events.OnPartyMemberBehindCallback",
+                "bot.Events.OnPartyMemberInDangerCallback",
+                "bot.Events.OnPartyMemberDeadBehindCallback",
+                "bot.Travel_To_Random_District",
+            ],
+        )
+        self.assertEqual(events[-1][2], {"target_map_id": 77})
+
+    def test_default_mode_still_resets_summons_and_invites(self) -> None:
+        events: list[tuple[str, tuple[Any, ...], dict[str, Any]]] = []
+        routines = _templates_module()._TEMPLATES._Routines(Recorder(events))
+        routines.PrepareForFarm(map_id_to_travel=77)
+        names = [event[0] for event in events]
+        for step in ("bot.Multibox.KickAllAccounts", "bot.Multibox.SummonAllAccounts", "bot.Multibox.InviteAllAccounts"):
+            self.assertIn(step, names)
+
 
 class RouteBlessingTests(unittest.TestCase):
-    def test_single_account_preparation_preserves_party_and_callbacks(self):
-        for filename in BOTS:
-            ns, _, _, _ = fixture(filename)
-            events = []
-            ns["_prepare_for_farm"](Recorder(events), 77)
-            self.assertEqual([e[0] for e in events], ["bot.States.AddHeader", "bot.Events.OnPartyMemberBehindCallback", "bot.Events.OnPartyMemberInDangerCallback", "bot.Events.OnPartyMemberDeadBehindCallback", "bot.Travel_To_Random_District"])
-            self.assertEqual(events[-1][2], {"target_map_id": 77})
-            for event in events[1:4]:
-                event[1][0]()
-            self.assertEqual([e[0] for e in events[-3:]], ["bot.Templates.Routines.OnPartyMemberBehind", "bot.Templates.Routines.OnPartyMemberInDanger", "bot.Templates.Routines.OnPartyMemberDeathBehind"])
-
-    def test_multibox_preparation_delegates_to_upstream(self):
-        for filename in BOTS:
-            ns, _, _, _ = fixture(filename)
-            events = []
-            ns["_prepare_for_farm"](Recorder(events), 77, single_account=False)
-            self.assertEqual(events, [("bot.Templates.Routines.PrepareForFarm", (), {"map_id_to_travel": 77})])
-
-    def test_route_registers_blessing_before_existing_path_owner(self):
+    def test_route_keeps_the_party_and_blesses_before_the_kill_route(self) -> None:
         for filename in BOTS:
             with self.subTest(bot=filename):
-                ns, _, _, _ = fixture(filename); events=[]; ns["bot_routine"](Recorder(events))
-                blessing = next(i for i,e in enumerate(events) if e[0]=="bot.States.AddCustomState" and e[1][1]=="Take the Kurzick blessing")
-                path = next(i for i,e in enumerate(events) if e[0]=="bot.Move.FollowPath")
+                ns, _ = _widget(filename)
+                events: list[tuple[str, tuple[Any, ...], dict[str, Any]]] = []
+                ns["bot_routine"](Recorder(events))
+                names = [event[0] for event in events]
+                prepare = names.index("bot.Templates.Routines.PrepareForFarm")
+                self.assertEqual(events[prepare][2]["party_reset_mode"], "keep")
+                blessing = next(
+                    index
+                    for index, event in enumerate(events)
+                    if event[0] == "bot.States.AddCustomState" and event[1][1] == "Take the Kurzick blessing"
+                )
+                self.assertEqual(names[blessing - 1], "bot.Interact.ys_pause_hero_ai")
+                self.assertEqual(names[blessing + 1], "bot.Interact.ys_restore_hero_ai")
+                path = names.index("bot.Move.FollowPath")
                 self.assertLess(blessing, path)
                 self.assertEqual(events[path][1][0], ns["Vanquish_Path"])
 
-    def test_blessing_delegates_to_upstream_faction_owner_and_preserves_multibox(self):
+    def test_blessing_runs_the_library_faction_owner(self) -> None:
         for filename in BOTS:
             with self.subTest(bot=filename):
-                ns, bot, tree, calls = fixture(filename)
-                self.assertTrue(finish(ns["_take_kurzick_blessing"](bot)))
-                self.assertEqual(calls, [{"pos":ns["COORDS_FOR_PRIEST"], "faction":"kurzick", "multi_account":True, "log":True, "verify_effect":True}])
-                self.assertFalse(bot.Properties.paused); self.assertEqual(tree.resets, 1)
+                ns, calls = _widget(filename)
+                events: list[tuple[str, tuple[Any, ...], dict[str, Any]]] = []
+                _finish(ns["_take_kurzick_blessing"](Recorder(events)))
+                self.assertEqual(
+                    calls,
+                    [
+                        (
+                            "RunBehaviorTree",
+                            (
+                                "TakeBlessing",
+                                {"pos": ns["COORDS_FOR_PRIEST"], "faction": "kurzick", "multi_account": True, "log": True},
+                            ),
+                        )
+                    ],
+                )
+                self.assertEqual(events, [])
 
-    def test_failure_stops_route_and_restores_blessing_upkeep(self):
+    def test_failed_blessing_stops_the_bot(self) -> None:
         for filename in BOTS:
             with self.subTest(bot=filename):
-                ns, bot, tree, calls = fixture(filename, State.FAILURE)
-                with self.assertRaisesRegex(RuntimeError, "blessing owner failed"): finish(ns["_take_kurzick_blessing"](bot))
-                self.assertIn("stop", calls); self.assertFalse(bot.Properties.paused); self.assertEqual(tree.resets, 1)
+                ns, calls = _widget(filename, tree_succeeds=False)
+                events: list[tuple[str, tuple[Any, ...], dict[str, Any]]] = []
+                _finish(ns["_take_kurzick_blessing"](Recorder(events)))
+                self.assertIn(("log", "Kurzick blessing failed."), calls)
+                self.assertEqual([event[0] for event in events], ["bot.helpers.Events.on_unmanaged_fail"])
 
-    def test_cancellation_resets_owner_and_restores_upkeep(self):
-        for filename in BOTS:
-            with self.subTest(bot=filename):
-                ns, bot, tree, _ = fixture(filename, State.RUNNING); gen=ns["_take_kurzick_blessing"](bot); next(gen)
-                self.assertTrue(bot.Properties.paused); gen.close()
-                self.assertFalse(bot.Properties.paused); self.assertEqual(tree.resets, 1)
 
-    def test_preexisting_pause_is_preserved(self):
-        for filename in BOTS:
-            with self.subTest(bot=filename):
-                ns, bot, _, _ = fixture(filename); bot.Properties.paused=True
-                self.assertTrue(finish(ns["_take_kurzick_blessing"](bot))); self.assertTrue(bot.Properties.paused)
-
-if __name__ == "__main__": unittest.main()
+if __name__ == "__main__":
+    unittest.main()

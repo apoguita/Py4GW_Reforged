@@ -354,14 +354,21 @@ def UnlockEyeOfTheNorthPool() -> BehaviorTree:
             BT.VanquishNode(path_to_eotn),
 
             BT.MoveAndExitMap(Vec2f(-5198.0, 5595.0), target_map_id=646),
-            BT.MoveAndDialog(Vec2f(-6572.70, 6588.83),0x800001),
-            BT.Wait(2_000),
-            BT.MoveAndDialog(Vec2f(-6662.00, 6584.00),0x63F),
-            BT.Wait(6_000),
-            BT.MoveAndDialog(Vec2f(-6572.70, 6588.83),0x89),
+            # Scrying Pool dialog chain, recorded from a manual run: every page must be sent.
+            BT.MoveAndDialog(Vec2f(-6662.00, 6584.00), 0x839104),
             BT.Wait(1_000),
+            BT.SendDialog(0x839104),
+            BT.Wait(1_000),
+            BT.SendDialog(0x839104),
+            BT.Wait(1_000),
+            BT.SendDialog(0x64C),
+            BT.Wait(1_000),
+            BT.SendDialog(0x64E),
+            BT.Wait(6_000),
             BT.WaitForMapLoad(map_id=646),
-            BT.SendDialog(0x89),
+            # Target Gwen at her own spot; the old point was nearly equidistant from Gwen and the pool.
+            BT.MoveAndDialog(Vec2f(-6583.00, 6672.00), 0x89),
+            BT.Wait(1_000),
             BT.SendDialog(0x831904),
             BT.MoveAndDialog(Vec2f(-6133.41, 5717.30), 0x838904),
             BT.MoveAndDialog(Vec2f(-5626.80, 6259.57), 0x839304),
@@ -2471,14 +2478,25 @@ def CompleteOliasUnlock(log: bool = True) -> BehaviorTree:
             BT.Wait(3_000),
             BT.MoveAndDialog(Vec2f(5117.00, 10515.00), 0x830E04, log=log),
             _aggressive(),
-            BT.VanquishNode([
-                (8518.10, 9309.66),
-                (8067.40, 5703.23),
-                (5657.20, 4485.55),
-                (4461.65, -710.88),
-                (10750.0, 2100.0),
-            ], pause_on_combat=True, log=log),
-            BT.WaitForMapLoad(map_id=55, timeout_ms=120000),
+            # Completing the quest teleports the party to Lion's Arch, often
+            # before this route is done. Stop the route there: its remaining
+            # moves would fail inside Lion's Arch and restart the whole step.
+            BT.RunUntilMapLoad(
+                BT.VanquishNode(
+                    [
+                        (8518.10, 9309.66),
+                        (8067.40, 5703.23),
+                        (5657.20, 4485.55),
+                        (4461.65, -710.88),
+                        (10750.0, 2100.0),
+                    ],
+                    pause_on_combat=True,
+                    log=log,
+                ),
+                map_id=55,
+                timeout_ms=120000,
+            ),
+            BT.WaitForMapLoad(map_id=55, timeout_ms=30000),
             BT.LeaveParty(),
             BT.Travel(target_map_id=449, log=log),
             BT.Move(Vec2f(-8149.02, 14900.65), log=log),
