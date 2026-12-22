@@ -109,14 +109,13 @@ class PauseTests(unittest.TestCase):
             'Py4GWCoreLib/routines_src/yield_src/movement.py', 'Movement.StopMovement', stop_scope)
         self.messaging: dict[str, Any] = {
             'GLOBAL_CACHE': self.cache, 'HeroAIoptions': Options, 'SHMEM_MAX_NUMBER_OF_SKILLS': 8,
-            'hero_ai_snapshots': {}, '_blessing_heroai_holds': {}, 'trace_movement_event': noop,
+            'hero_ai_snapshots': {}, '_heroai_holds': {}, 'trace_movement_event': noop,
             '_HERO_AI_SUSPENDING_COMMANDS': set(), 'ConsoleLog': noop, 'Console': console,
             'MODULE_NAME': 'Messaging', 'Routines': self.routines}
         names = ['SnapshotHeroAIOptions', 'RestoreHeroAISnapshot', 'DisableHeroAIOptions',
                  'EnableHeroAIOptions', '_hero_ai_options_all_disabled',
                  '_has_active_hero_ai_suspending_message', 'HealStaleHeroAISnapshot',
-                 'AcquireHeroAIHold', 'ReleaseHeroAIHold', 'AcquireBlessingHeroAIHold',
-                 'ReleaseBlessingHeroAIHold', 'MessageDisableHeroAI', 'MessageEnableHeroAI']
+                 'AcquireHeroAIHold', 'ReleaseHeroAIHold', 'MessageDisableHeroAI', 'MessageEnableHeroAI']
         for name in names:
             load('Widgets/System/Messaging.py', name, self.messaging)
         self.owner = NS(**{name: self.messaging[name] for name in names})
@@ -224,7 +223,7 @@ class PauseTests(unittest.TestCase):
     def test_overlap_releases_only_its_own_reason_in_both_orders(self) -> None:
         self.up.apply_hero_ai_pause()
         self.bot.Pause()
-        self.assertEqual(self.messaging['_blessing_heroai_holds']['account-a'], 2)
+        self.assertEqual(self.messaging['_heroai_holds']['account-a'], 2)
         self.up.release_hero_ai_pause()
         self.assert_disabled()
         self.assertTrue(self.fsm.is_operator_paused())
@@ -246,7 +245,7 @@ class PauseTests(unittest.TestCase):
         next(upkeep)
         self.owner.HealStaleHeroAISnapshot('account-a')
         self.assert_disabled()
-        self.assertEqual(self.messaging['_blessing_heroai_holds']['account-a'], 1)
+        self.assertEqual(self.messaging['_heroai_holds']['account-a'], 1)
         self.bot.Resume()
         next(upkeep)
         upkeep.close()
@@ -300,17 +299,17 @@ class PauseTests(unittest.TestCase):
         self.bot.Start()
         self.assertTrue(self.config.fsm_running)
 
-    def test_existing_message_and_blessing_paths_share_the_stack(self) -> None:
+    def test_existing_message_and_second_hold_share_the_stack(self) -> None:
         message = NS(ReceiverEmail='account-a', Params=[0])
         next(self.owner.MessageDisableHeroAI(1, message))
         self.bot.Pause()
         self.assertEqual(len(self.messaging['hero_ai_snapshots']['account-a']), 2)
         next(self.owner.MessageEnableHeroAI(1, message))
         self.assert_disabled()
-        self.owner.AcquireBlessingHeroAIHold('account-a')
+        self.owner.AcquireHeroAIHold('account-a')
         self.bot.Resume()
         self.assert_disabled()
-        self.owner.ReleaseBlessingHeroAIHold('account-a')
+        self.owner.ReleaseHeroAIHold('account-a')
         self.assertEqual(self.options['account-a'].values(), self.original['account-a'])
         self.assertFalse(self.messaging['hero_ai_snapshots'])
 
@@ -320,7 +319,7 @@ class PauseTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             self.bot.Resume()
         self.assertTrue(self.fsm.is_operator_paused())
-        self.assertEqual(self.messaging['_blessing_heroai_holds']['account-a'], 1)
+        self.assertEqual(self.messaging['_heroai_holds']['account-a'], 1)
         self.assertTrue(self.up._hero_ai_pause_holds)
         self.bot.Resume()
         self.assertEqual(self.options['account-a'].values(), self.original['account-a'])
@@ -335,9 +334,9 @@ class PauseTests(unittest.TestCase):
         self.fsm.update()
         self.assertIn('keyup', self.commands)
         self.up.apply_hero_ai_pause('operator')
-        self.assertEqual(self.messaging['_blessing_heroai_holds']['account-a'], 1)
+        self.assertEqual(self.messaging['_heroai_holds']['account-a'], 1)
         self.bot.Resume()
-        self.assertFalse(self.messaging['_blessing_heroai_holds'])
+        self.assertFalse(self.messaging['_heroai_holds'])
         self.assertFalse(self.messaging['hero_ai_snapshots'])
         self.assertFalse(self.up._hero_ai_pause_holds)
 
