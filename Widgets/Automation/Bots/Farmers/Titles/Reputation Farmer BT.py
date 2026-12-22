@@ -18,6 +18,7 @@ import PySystem
 
 from Py4GWCoreLib import GLOBAL_CACHE, HeroType, Map, Player, PyImGui
 from Py4GWCoreLib.BottingTree import BottingTree
+from Py4GWCoreLib.Listeners import Listeners
 from Py4GWCoreLib.py4gwcorelib_src.BehaviorTree import BehaviorTree
 from Py4GWCoreLib.enums_src.Title_enums import TitleID, TITLE_TIERS
 from Py4GWCoreLib.routines_src.BehaviourTrees import BT as CoreBT
@@ -586,6 +587,7 @@ _farm_to_max: bool = False
 _active_farm_key: str = ""
 _activate_conset: bool = True
 _activate_pcons: bool = True
+_use_hard_mode: bool = True
 
 
 def _enabled_consumable_upkeeps() -> Tuple[int, ...]:
@@ -1564,10 +1566,8 @@ def _build_farm_sequence(route: Route) -> BehaviorTree:
         return BT.Selector(
             name=f"{route.name} Startup Goal Gate",
             children=[
-                BehaviorTree(
-                    BehaviorTree.ActionNode(name="Goal Reached?", action_fn=_goal_reached)
-                ),
-                BT.Travel(target_map_id=route.outpost_id, random_travel=True, hard_mode=True),
+                BehaviorTree(BehaviorTree.ActionNode(name="Goal Reached?", action_fn=_goal_reached)),
+                BT.Travel(target_map_id=route.outpost_id, random_travel=True, hard_mode=_use_hard_mode),
             ],
         )
 
@@ -1670,6 +1670,13 @@ def _configure_upkeep(tree: BottingTree) -> None:
 def ensure_botting_tree() -> BottingTree:
     global botting_tree
     if botting_tree is None:
+        # Native listener: return the party to the outpost on a defeat. Every
+        # BT.Resign (end of run, and the _ensure_at_outpost rescue) suppresses
+        # the stock PartyWipeRecoveryService while the planner is paused on the
+        # defeat screen, so without this nothing calls ReturnToOutpost there and
+        # the bot sits on the defeat screen forever.
+        Listeners.AutoReturnOnDefeat.Enable()
+
         botting_tree = BottingTree.Create(
             MODULE_NAME,
             main_routine=get_execution_steps(),
@@ -2071,10 +2078,14 @@ def _draw_farm_controls(id_suffix: str = "") -> None:
     one place at once (Main body + Settings tab), or ImGui raises conflicting
     ID errors.
     """
-    global _farm_all, _farm_to_max
+    global _farm_all, _farm_to_max, _use_hard_mode
     new_all = PyImGui.checkbox(f"Auto-rotate all reputation factions##{id_suffix}", _farm_all)
     if new_all != _farm_all:
         _apply_rotation_mode(new_all)
+    PyImGui.same_line(0, 8)
+    new_hm = PyImGui.checkbox(f"Enable Hard Mode (HM)##{id_suffix}", _use_hard_mode)
+    if new_hm != _use_hard_mode:
+        _use_hard_mode = new_hm
     only_max = _all_farmed_routes_at_target()
     if only_max and not _farm_to_max:
         _farm_to_max = True
