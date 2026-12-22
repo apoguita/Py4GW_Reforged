@@ -100,7 +100,7 @@ class Policies(unittest.TestCase):
         load('HeroAI/custom_skill_src/skill_types.py', 'CastConditions', ns)
         self.decision = load('HeroAI/custom_skill_src/skill_types.py', 'SkillDecision', ns)
         self.custom = load('HeroAI/custom_skill_src/skill_types.py', 'CustomSkill', ns)
-        target_ns: dict[str, Any] = {'__name__': 'Py4GWCoreLib.routines_src.Targeting', '__package__': 'Py4GWCoreLib.routines_src', 'Range': self.range, 'Player': self.player}
+        target_ns: dict[str, Any] = {'__name__': 'Py4GWCoreLib.routines_src.Targeting', '__package__': 'Py4GWCoreLib.routines_src', 'Range': self.range, 'Player': self.player, 'cast': cast}
         targeting: Any = type('Targeting', (), {})
         target_ns['Targeting'] = targeting
         for name in ['CountNearbyEnemies', 'PickClusteredTarget', 'PickWaterHexedClusteredTarget']:
