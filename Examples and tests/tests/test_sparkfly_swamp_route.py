@@ -1,26 +1,13 @@
 from __future__ import annotations
 
-import ast
 import hashlib
 import importlib.util
 import json
 from pathlib import Path
-from typing import Any
 
 
 ROOT = Path(__file__).resolve().parents[2]
 ROUTE = ROOT / "Sources/aC_Scripts/PyQuishAI_maps/EOTN_Tarnished_Coast/SparkflySwamp.py"
-
-
-EXPECTED_OCCURRENCES = {
-    "user-sparkfly-1": ((-8950, -19843), (-8977.91, -19842.77), 6806, "\\x8102\\x2423\\x8B55\\x9EC9\\x215C"),
-    "user-sparkfly-2": ((-4550, 15959), (-4567.65, 16033.37), 6806, "\\x8102\\x2423\\x8B55\\x9EC9\\x215C"),
-    "user-sparkfly-3": ((10582, 24346), (10565.08, 24313.17), 6806, "\\x8102\\x2423\\x8B55\\x9EC9\\x215C"),
-    "user-sparkfly-4": ((8634, -11189), (8653.54, -11127.11), 6806, "\\x8102\\x2423\\x8B55\\x9EC9\\x215C"),
-    "user-sparkfly-5": ((12542, -22714), (12507.74, -22684.0), 6807, "\\x8102\\x2418\\x85E2\\xE9EE\\x2988"),
-    "user-sparkfly-6": ((-5244, -3222), (-5282.61, -3235.08), 6807, "\\x8102\\x2418\\x85E2\\xE9EE\\x2988"),
-    "user-sparkfly-7": ((4770, 6679), (4802.82, 6726.96), 6807, "\\x8102\\x2418\\x85E2\\xE9EE\\x2988"),
-}
 
 
 def _load():
@@ -29,41 +16,6 @@ def _load():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
-
-
-def test_sparkfly_occurrences_are_localized_and_match_all_seven_captures():
-    module = _load()
-    blessings: list[dict[str, Any]] = []
-    for entry in module.SparkflySwamp:
-        assert "asuran_blessing_v2" not in entry
-        blessing = entry.get("asuran_blessing")
-        if blessing is None:
-            continue
-        assert "catalog_occurrence" not in blessing
-        assert blessing["buttons"] == 0
-        assert blessing["target_name"] == "Weapon Krewe Member"
-        assert "effect_ids" not in blessing
-        assert blessing["blessing_profile"] == "Asuran_Bodyguard"
-        blessings.append(blessing)
-
-    # Resolve the route's semantic profile against the existing catalog without
-    # importing native game modules or duplicating its effect IDs in this test.
-    catalog = ast.parse((ROOT / "Sources/aC_Scripts/aC_api/Verify_Blessing.py").read_text(encoding="utf-8-sig"))
-    owner = next(node for node in catalog.body if isinstance(node, ast.ClassDef) and node.name == "Blessings")
-    profile_names = {target.id for node in owner.body if isinstance(node, ast.Assign) for target in node.targets if isinstance(target, ast.Name)}
-    assert all(item["blessing_profile"] in profile_names for item in blessings)
-    assert len(blessings) == 7
-    assert blessings[0]["interaction_mode"] == "first"
-    assert all(item["interaction_mode"] == "refresh" for item in blessings[1:])
-    assert {
-        item["capture_id"]: (
-            item["target_xy"],
-            item["player_approach_xy"],
-            item["model_id"],
-            item["encoded_name"],
-        )
-        for item in blessings
-    } == EXPECTED_OCCURRENCES
 
 
 def test_sparkfly_geometry_and_map_metadata_are_frozen():
@@ -93,3 +45,26 @@ def test_sparkfly_geometry_and_map_metadata_are_frozen():
         (-9690.0, -18500.0),
     ]
     assert module.SparkflySwamp_ids == {"outpost_id": 638, "map_id": 558}
+
+
+EXPECTED_BLESSING_STEPS = [
+    ('bless', (-8950.0, -19843.0)),
+    ('npc', (-4550.0, 15959.0)),
+    ('npc', (10582.0, 24346.0)),
+    ('npc', (8634.0, -11189.0)),
+    ('npc', (12542.0, -22714.0)),
+    ('npc', (-5244.0, -3222.0)),
+    ('npc', (4770.0, 6679.0)),
+]
+
+
+def test_sparkflyswamp_blessings_use_the_steps_main_reads():
+    spec = importlib.util.spec_from_file_location("sparkflyswamp_blessing_steps", ROUTE)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    steps = []
+    for entry in module.SparkflySwamp:
+        items = entry.items() if isinstance(entry, dict) else entry
+        steps.extend((key, value) for key, value in items if key in {"bless", "npc"})
+    assert steps == EXPECTED_BLESSING_STEPS
