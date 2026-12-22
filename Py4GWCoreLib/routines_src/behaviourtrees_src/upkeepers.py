@@ -45,6 +45,8 @@ Docstring parsing rules
 
 from __future__ import annotations
 
+from typing import Sequence, cast
+
 from ...Agent import Agent
 from ...GlobalCache import GLOBAL_CACHE
 from ...Map import Map
@@ -175,6 +177,33 @@ class BTUpkeepers:
             "rule": "effect_upkeep",
             "model_id": ModelID.War_Supplies.value,
             "effect_name": "Well_Supplied",
+        },
+        # Heroes' Trifecta gives the whole conset; held back while any of its effects is on.
+        # Effect ids from GwAu3's conset constants (Armor 2520, Grail 2521, Essence 2522).
+        "heroes_trifecta": {
+            "rule": "effect_upkeep",
+            "model_id": ModelID.Heroes_Trifecta.value,
+            "effect_ids": [2520, 2521, 2522],
+        },
+        # Empowering Feast gives the summoning-free pcons; held back while any of the ones that
+        # show an effect is on (GwAu3: Candy Corn 2604, Birthday Cupcake 1945, Candy Apple 2605,
+        # Golden Egg 1934).
+        "empowering_feast": {
+            "rule": "effect_upkeep",
+            "model_id": ModelID.Empowering_Feast.value,
+            "effect_ids": [2604, 1945, 2605, 1934],
+        },
+        # Bird's Eye Compass leaves no effect: once per map, the infinite one first.
+        "infinite_birds_eye_compass": {
+            "rule": "once_per_map",
+            "model_id": ModelID.Infinite_Birds_Eye_Compass.value,
+            "once_per_map": True,
+        },
+        "birds_eye_compass": {
+            "rule": "once_per_map",
+            "model_id": ModelID.Birds_Eye_Compass.value,
+            "once_per_map": True,
+            "defer_to_model_ids": [ModelID.Infinite_Birds_Eye_Compass.value],
         },
         "honeycomb": {
             "rule": "party_morale",
@@ -561,6 +590,8 @@ class BTUpkeepers:
             "fallback_duration_ms": PARTY_ITEM_DEFAULT_COOLDOWN_MS,
         },
     }
+
+    @staticmethod
     def _service_tick_due(node: BehaviorTree.Node, state_key: str, check_interval_ms: int) -> bool:
         from ...Py4GWcorelib import Utils
 
@@ -1181,10 +1212,18 @@ class BTUpkeepers:
         fallback_duration_ms: int = 0,
         check_interval_ms: int = 5000,
         aftercast_ms: int = 500,
+        defer_to_model_ids: Sequence[int] | None = None,
+        once_per_map: bool = False,
         debug: bool = False,
     ) -> BehaviorTree:
         """
         Build a background service tree that keeps one consumable effect active in explorable maps.
+
+        `defer_to_model_ids` holds this one back while any of those models is in the local
+        inventory, for "use A, else B" pairs such as Heroes' Trifecta before a separate conset.
+        `once_per_map` uses the consumable once per map instead of keeping an effect up, for
+        items such as a Bird's Eye Compass that leave no effect to track; it counts only a
+        use sent while the local inventory holds the model.
 
         Meta:
           Expose: true
@@ -1220,13 +1259,19 @@ class BTUpkeepers:
             fallback_duration_ms = int(fallback_duration_ms or preset.get("fallback_duration_ms", 0) or 0)
             check_interval_ms = int(preset.get("check_interval_ms", check_interval_ms) or check_interval_ms)
             aftercast_ms = int(preset.get("aftercast_ms", aftercast_ms) or aftercast_ms)
+            if defer_to_model_ids is None:
+                raw_defer = preset.get("defer_to_model_ids", [])
+                defer_to_model_ids = raw_defer if isinstance(raw_defer, list) else []
+            once_per_map = bool(once_per_map or preset.get("once_per_map", False))
 
         resolved_model_id = BTItems._resolve_model_id_value(modelID_or_encStr)
         resolved_effect_name = effect_name or CONSUMABLE_MODELID_TO_EFFECT_NAME.get(int(resolved_model_id), "")
         configured_effect_ids = tuple(int(value) for value in (effect_ids or []) if int(value or 0) > 0)
+        deferred_model_ids = tuple(int(value) for value in (defer_to_model_ids or []) if int(value or 0) > 0)
         service_key = (
             f"upkeep_service:consumable:{resolved_model_id}:{resolved_effect_name}:{effect_id}:{configured_effect_ids}:"
-            f"{use_where}:{target_morale}:{target_alcohol_level}:{blocked_effect_id}:{fallback_duration_ms}"
+            f"{use_where}:{target_morale}:{target_alcohol_level}:{blocked_effect_id}:{fallback_duration_ms}:"
+            f"{deferred_model_ids}:{once_per_map}"
         )
 
         def _effect_upkeep_ids() -> list[int]:
@@ -1309,6 +1354,31 @@ class BTUpkeepers:
 
             state = node.blackboard.setdefault(service_key, {})
             state["last_used_ms"] = int(Utils.GetBaseTimestamp())
+
+        def _deferred_model_blocks_use() -> bool:
+            return any(
+                BTUpkeepers._find_inventory_item_by_model_id(model_id) != 0 for model_id in deferred_model_ids
+            )
+
+        def _once_per_map_state(node: BehaviorTree.Node) -> dict[str, int]:
+            return cast("dict[str, int]", node.blackboard.setdefault(service_key, {}))
+
+        def _once_per_map_blocks_use(node: BehaviorTree.Node) -> bool:
+            if not once_per_map:
+                return False
+            state = _once_per_map_state(node)
+            return int(state.get("used_map_id", 0) or 0) == int(Map.GetMapID() or 0) and int(
+                state.get("used_instance_uptime_ms", 0) or 0
+            ) <= int(Map.GetInstanceUptime() or 0)
+
+        def _record_once_per_map_use(node: BehaviorTree.Node) -> None:
+            if not once_per_map:
+                return
+            if BTUpkeepers._find_inventory_item_by_model_id(int(resolved_model_id)) == 0:
+                return
+            state = _once_per_map_state(node)
+            state["used_map_id"] = int(Map.GetMapID() or 0)
+            state["used_instance_uptime_ms"] = int(Map.GetInstanceUptime() or 0)
 
         def _broadcast_consumable_message(node: BehaviorTree.Node) -> bool:
             sender_email = str(Player.GetAccountEmail() or "")
@@ -1397,6 +1467,14 @@ class BTUpkeepers:
             if _use_attempt_throttle_blocks_use(node):
                 return BehaviorTree.NodeState.RUNNING
 
+            # "Use A, else B": wait while a preferred consumable is still in the inventory.
+            if _deferred_model_blocks_use():
+                return BehaviorTree.NodeState.RUNNING
+
+            # Once-per-map consumables: nothing to track, so one use per map instance.
+            if _once_per_map_blocks_use(node):
+                return BehaviorTree.NodeState.RUNNING
+
             # Morale / death-penalty consumables: Honeycomb-style party morale and self-only morale.
             if _morale_blocks_use():
                 return BehaviorTree.NodeState.RUNNING
@@ -1436,6 +1514,7 @@ class BTUpkeepers:
 
             if _broadcast_consumable_message(node):
                 _record_fallback_duration_start(node)
+                _record_once_per_map_use(node)
                 return BehaviorTree.NodeState.RUNNING
 
             return BehaviorTree.NodeState.RUNNING
