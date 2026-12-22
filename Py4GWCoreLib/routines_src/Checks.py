@@ -1053,6 +1053,21 @@ class Checks:
                 bool(policy.allow_ooc_when_newest and is_newest),
             )
 
+        @staticmethod
+        def IsProjectedOvercastAllowed(agent_id: int, skill_id: int, max_fraction: float) -> bool:
+            """Return whether casting the skill keeps overcast within max_fraction of the full energy bar."""
+            from ..Agent import Agent
+            from ..GlobalCache import GLOBAL_CACHE
+
+            if max_fraction <= 0.0:
+                return True
+            full_energy = float(Agent.GetMaxEnergy(agent_id))
+            if full_energy <= 0.0:
+                return False
+            current = float(Agent.GetOvercast(agent_id))
+            added = float(GLOBAL_CACHE.Skill.Data.GetOvercast(skill_id) or 0.0)
+            return (current + added) / full_energy <= max_fraction
+
 
         @staticmethod
         def HasEnoughEnergy(agent_id, skill_id):

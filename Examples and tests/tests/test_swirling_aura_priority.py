@@ -33,7 +33,9 @@ class SwirlingAuraTests(unittest.TestCase):
         scope: dict[str, Any] = dict(GLOBAL_CACHE=SimpleNamespace(Skill=SimpleNamespace(GetID=get_id)),
             Range=Values(), SkillNature=Values(), Skilltarget=Values(), SkillType=Values(),
             CustomSkill=Skill, SkillDecision=decision, _icy_prism_decision=unused_selector,
-            SOUL_IGNITION=9000, _soul_ignition_decision=unused_selector)
+            SOUL_IGNITION=9000, _soul_ignition_decision=unused_selector,
+            _invoke_lightning_decision=unused_selector, _arc_lightning_decision=unused_selector,
+            _lightning_javelin_decision=unused_selector, _shell_shock_decision=unused_selector)
         exec(compile(ast.Module(body=[selector, register], type_ignores=[]), str(ROOT), 'exec'), scope)
         skills: dict[int, Any] = {}
         scope['__init__'](SimpleNamespace(), skills)

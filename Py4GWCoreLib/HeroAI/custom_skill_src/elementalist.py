@@ -75,6 +75,50 @@ def _soul_ignition_decision(combat_distance: float) -> SkillDecision:
     return SkillDecision(SkillNature.CustomA.value, None if castable else 0)
 
 
+def _party_fight_target() -> int:
+    """Return the party's live enemy target, or 0 when there is none."""
+    from Py4GWCoreLib import Agent, Party
+
+    target_id = int(Party.GetPartyTarget() or 0)
+    if target_id and Agent.IsValid(target_id) and Agent.IsLiving(target_id) and not Agent.IsDead(target_id):
+        return target_id
+    return 0
+
+
+def _lightning_javelin_decision(combat_distance: float) -> SkillDecision:
+    return SkillDecision(SkillNature.Interrupt.value, _party_fight_target())
+
+
+def _arc_lightning_decision(combat_distance: float) -> SkillDecision:
+    from Py4GWCoreLib import Agent, Player
+
+    if Agent.GetOvercast(Player.GetAgentID()) <= 0:
+        return SkillDecision(SkillNature.Offensive.value, 0)
+    return SkillDecision(SkillNature.Offensive.value, _party_fight_target())
+
+
+def _shell_shock_decision(combat_distance: float) -> SkillDecision:
+    from Py4GWCoreLib import Routines
+
+    target_id = _party_fight_target()
+    if target_id and Routines.Checks.Agents.HasEffect(target_id, GLOBAL_CACHE.Skill.GetID("Cracked_Armor")):
+        target_id = 0
+    return SkillDecision(SkillNature.Offensive.value, target_id)
+
+
+def _invoke_lightning_decision(combat_distance: float) -> SkillDecision:
+    """Hold Invoke Lightning past half overcast unless Soul Ignition is on the bar."""
+    from Py4GWCoreLib import Player, Routines
+
+    soul_ignition_equipped = any(
+        GLOBAL_CACHE.SkillBar.GetSkillIDBySlot(slot) == SOUL_IGNITION for slot in range(1, 9)
+    )
+    allowed = soul_ignition_equipped or Routines.Checks.Skills.IsProjectedOvercastAllowed(
+        Player.GetAgentID(), GLOBAL_CACHE.Skill.GetID("Invoke_Lightning"), 0.50,
+    )
+    return SkillDecision(SkillNature.Offensive.value, None if allowed else 0)
+
+
 class ElementalistSkills:
     def __init__(self, skill_data):
         #region ENERGY_STORAGE
@@ -185,6 +229,7 @@ class ElementalistSkills:
         skill.SkillType = SkillType.Spell.value
         skill.TargetAllegiance = Skilltarget.Enemy.value
         skill.Nature = SkillNature.Offensive.value
+        skill.DecisionSelector = _arc_lightning_decision
         skill_data[skill.SkillID] = skill
 
         skill = CustomSkill()
@@ -264,6 +309,7 @@ class ElementalistSkills:
         skill.SkillType = SkillType.Spell.value
         skill.TargetAllegiance = Skilltarget.Enemy.value
         skill.Nature = SkillNature.Offensive.value
+        skill.DecisionSelector = _invoke_lightning_decision
         skill_data[skill.SkillID] = skill
 
         skill = CustomSkill()
@@ -287,6 +333,7 @@ class ElementalistSkills:
         skill.TargetAllegiance = Skilltarget.EnemyAttacking.value
         skill.Nature = SkillNature.Interrupt.value
         skill.Conditions.IsAttacking = True
+        skill.DecisionSelector = _lightning_javelin_decision
         skill_data[skill.SkillID] = skill
 
         skill = CustomSkill()
@@ -336,6 +383,7 @@ class ElementalistSkills:
         skill.SkillType = SkillType.Spell.value
         skill.TargetAllegiance = Skilltarget.Enemy.value
         skill.Nature = SkillNature.Offensive.value
+        skill.DecisionSelector = _shell_shock_decision
         skill_data[skill.SkillID] = skill
 
         skill = CustomSkill()

@@ -199,7 +199,7 @@ class OrderPolicyTests(unittest.TestCase):
         def selected(ooc: bool=False) -> tuple[int, int]:
             self.active((1499, 100), (1500, 200))
             return (0, 42)
-        owner: Any = NS(_has_soul_taker=_observation_2, _has_supported_scythe_teardown_bar=_observation_3, _maintained_effect_drop_deadlines={}, skill_order=[0], is_skill_enabled=[True], _acquire_hero_engagement_target=_observation_4, _note_dagger_decision=_observation_5, pending_melee_engagement_target_id=0, _maybe_call_leader_selected_target=_observation_6, FindCastableSkill=selected, skills=[NS(skill_id=1490, custom_skill_data=NS(EnchantmentOrder=self.teardown))], SetSkillPointer=_observation_7, ResetSkillPointer=_observation_8)
+        owner: Any = NS(_has_soul_taker=_observation_2, _has_supported_scythe_teardown_bar=_observation_3, _maintained_effect_drop_deadlines={}, skill_order=[0], is_skill_enabled=[True], _acquire_hero_engagement_target=_observation_4, _note_dagger_decision=_observation_5, pending_melee_engagement_target_id=0, _manage_soul_ignition_upkeep=lambda: False, _maybe_call_leader_selected_target=_observation_6, FindCastableSkill=selected, skills=[NS(skill_id=1490, custom_skill_data=NS(EnchantmentOrder=self.teardown))], SetSkillPointer=_observation_7, ResetSkillPointer=_observation_8)
         self.active((1499, 100))
         self.assertFalse(handle(owner))
 

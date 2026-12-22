@@ -212,14 +212,26 @@ class Policies(unittest.TestCase):
         self.cache.Skill.GetID = skill_id
         def soul(distance: float) -> Any:
             return None
-        ns = {'GLOBAL_CACHE': self.cache, 'Range': self.range, 'SkillNature': self.nature, 'SkillType': self.kind, 'Skilltarget': self.allegiance, 'CustomSkill': self.custom, 'SOUL_IGNITION': 9000, '_icy_prism_decision': self.prism, '_swirling_aura_decision': self.swirl, '_soul_ignition_decision': soul}
+        def invoke(distance: float) -> Any:
+            return None
+        def arc(distance: float) -> Any:
+            return None
+        def javelin(distance: float) -> Any:
+            return None
+        def shell(distance: float) -> Any:
+            return None
+        ns = {'GLOBAL_CACHE': self.cache, 'Range': self.range, 'SkillNature': self.nature, 'SkillType': self.kind, 'Skilltarget': self.allegiance, 'CustomSkill': self.custom, 'SOUL_IGNITION': 9000, '_icy_prism_decision': self.prism, '_swirling_aura_decision': self.swirl, '_soul_ignition_decision': soul, '_invoke_lightning_decision': invoke, '_arc_lightning_decision': arc, '_lightning_javelin_decision': javelin, '_shell_shock_decision': shell}
         register = load('HeroAI/custom_skill_src/elementalist.py', 'ElementalistSkills.__init__', ns)
         skills: dict[int, Any] = {}
         register(NS(), skills)
         self.assertIs(skills[ids['Icy_Prism']].DecisionSelector, self.prism)
         self.assertIs(skills[ids['Swirling_Aura']].DecisionSelector, self.swirl)
         self.assertIs(skills[9000].DecisionSelector, soul)
-        self.assertEqual(sum((s.DecisionSelector is not None for s in skills.values())), 3)
+        self.assertIs(skills[ids['Invoke_Lightning']].DecisionSelector, invoke)
+        self.assertIs(skills[ids['Arc_Lightning']].DecisionSelector, arc)
+        self.assertIs(skills[ids['Lightning_Javelin']].DecisionSelector, javelin)
+        self.assertIs(skills[ids['Shell_Shock']].DecisionSelector, shell)
+        self.assertEqual(sum((s.DecisionSelector is not None for s in skills.values())), 7)
 
 
     def build(self, skill: Any) -> Any:
