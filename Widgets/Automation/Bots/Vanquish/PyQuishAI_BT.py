@@ -783,6 +783,29 @@ def _blessing_parameters(region: str) -> tuple[str | None, int]:
     return None, 0x86
 
 
+def _norn_blessing(record: Mapping[str, object], field_name: str) -> BehaviorTree:
+    """Build the library Norn-challenge blessing from a baked route record."""
+    mode = str(record.get('interaction_mode', '')).strip().lower()
+    if mode != 'norn_challenge':
+        raise ValueError(f'{field_name}: unsupported interaction_mode {mode!r}.')
+    approach = record.get('player_approach_xy', record.get('target_xy'))
+    model_id = record.get('model_id')
+    effect_ids = record.get('effect_ids')
+    return BT.TakeBlessing(
+        pos=_coordinate(approach, f'{field_name}.player_approach_xy'),
+        norn_challenge=True,
+        target_xy=_coordinate(record.get('target_xy'), f'{field_name}.target_xy'),
+        encoded_name=str(record.get('encoded_name') or '') or None,
+        model_id=model_id if isinstance(model_id, int) else None,
+        effect_ids=(
+            tuple(int(effect_id) for effect_id in effect_ids)
+            if isinstance(effect_ids, Sequence)
+            else BT.NORN_HUNTING_PARTY_EFFECT_IDS
+        ),
+        log=True,
+    )
+
+
 def _coordinate(value: object, field_name: str) -> Coordinate:
     if not isinstance(value, (tuple, list)) or len(value) < 2:
         raise ValueError(f'{field_name} must be a coordinate, got {value!r}.')
@@ -885,6 +908,8 @@ def _build_keyword_action(
         )
     elif key == 'vanquish_status':
         child = _action(f'VanquishStatus:{value}', lambda: _log_vanquish_status(value))
+    elif key in ('bless', 'norn_blessing') and isinstance(value, Mapping):
+        child = _norn_blessing(cast(Mapping[str, object], value), key)
     elif key == 'bless':
         faction, dialog_id = _blessing_parameters(definition.region)
         child = BT.TakeBlessing(
