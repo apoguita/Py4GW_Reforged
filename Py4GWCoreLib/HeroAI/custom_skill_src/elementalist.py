@@ -1,7 +1,123 @@
+from .skill_types import SkillDecision
 
 from Py4GWCoreLib import GLOBAL_CACHE, Range
 from ..types import SkillNature, Skilltarget, SkillType
 from ..custom_skill import CustomSkill
+from ..constants import SOUL_IGNITION
+
+def _icy_prism_decision(combat_distance: float) -> SkillDecision:
+    from Py4GWCoreLib import Routines
+
+    target = Routines.Targeting.PickWaterHexedClusteredTarget(combat_distance)
+    clustered = bool(target) and Routines.Targeting.CountNearbyEnemies(
+        target, Range.Nearby.value,
+    ) > 0
+    nature = SkillNature.OffensiveA if clustered else SkillNature.CustomN
+    return SkillDecision(nature.value, int(target or 0))
+
+
+def _swirling_aura_decision(combat_distance: float) -> SkillDecision:
+    from Py4GWCoreLib import Agent, Player
+
+    nature = (SkillNature.SelfTargeted
+              if Agent.GetOvercast(Player.GetAgentID()) > 0
+              else SkillNature.Buff)
+    return SkillDecision(nature.value)
+
+
+def soul_ignition_overcast_fraction(overcast: float, current_max_energy: float) -> float:
+    """Return the grey overcast share of the character's full energy bar."""
+    overcast = max(0.0, float(overcast or 0.0))
+    # Agent max energy is the currently usable maximum after overcast has
+    # reduced it.  Adding the grey amount reconstructs the full bar.
+    full_energy_bar = max(0.0, float(current_max_energy or 0.0)) + overcast
+    if full_energy_bar <= 0.0:
+        return 0.0
+    return min(1.0, overcast / full_energy_bar)
+
+
+def should_activate_soul_ignition(
+    player_health: float,
+    overcast: float,
+    current_max_energy: float,
+) -> bool:
+    """Use Soul Ignition in its conservative overcast recovery window."""
+    overcast_fraction = soul_ignition_overcast_fraction(overcast, current_max_energy)
+    return (
+        float(player_health or 0.0) > 0.25
+        and float(overcast or 0.0) > 0.0
+        and overcast_fraction <= 0.60
+    )
+
+
+def should_drop_soul_ignition(
+    player_health: float,
+    overcast: float,
+    current_max_energy: float,
+) -> bool:
+    """Stop the maintained self-burning enchantment at either safety limit."""
+    return (
+        float(player_health or 0.0) <= 0.25
+        or soul_ignition_overcast_fraction(overcast, current_max_energy) >= 0.90
+    )
+
+
+def _soul_ignition_decision(combat_distance: float) -> SkillDecision:
+    from Py4GWCoreLib import Agent, Player
+
+    player_id = Player.GetAgentID()
+    castable = should_activate_soul_ignition(
+        Agent.GetHealth(player_id),
+        Agent.GetOvercast(player_id),
+        Agent.GetMaxEnergy(player_id),
+    )
+    # A zero target refuses the cast in both HeroAI and SkillManager.
+    return SkillDecision(SkillNature.CustomA.value, None if castable else 0)
+
+
+def _party_fight_target() -> int:
+    """Return the party's live enemy target, or 0 when there is none."""
+    from Py4GWCoreLib import Agent, Party
+
+    target_id = int(Party.GetPartyTarget() or 0)
+    if target_id and Agent.IsValid(target_id) and Agent.IsLiving(target_id) and not Agent.IsDead(target_id):
+        return target_id
+    return 0
+
+
+def _lightning_javelin_decision(combat_distance: float) -> SkillDecision:
+    return SkillDecision(SkillNature.Interrupt.value, _party_fight_target())
+
+
+def _arc_lightning_decision(combat_distance: float) -> SkillDecision:
+    from Py4GWCoreLib import Agent, Player
+
+    if Agent.GetOvercast(Player.GetAgentID()) <= 0:
+        return SkillDecision(SkillNature.Offensive.value, 0)
+    return SkillDecision(SkillNature.Offensive.value, _party_fight_target())
+
+
+def _shell_shock_decision(combat_distance: float) -> SkillDecision:
+    from Py4GWCoreLib import Routines
+
+    target_id = _party_fight_target()
+    if target_id and Routines.Checks.Agents.HasEffect(target_id, GLOBAL_CACHE.Skill.GetID("Cracked_Armor")):
+        target_id = 0
+    return SkillDecision(SkillNature.Offensive.value, target_id)
+
+
+def _invoke_lightning_decision(combat_distance: float) -> SkillDecision:
+    """Hold Invoke Lightning past half overcast unless Soul Ignition is on the bar."""
+    from Py4GWCoreLib import Player, Routines
+
+    soul_ignition_equipped = any(
+        GLOBAL_CACHE.SkillBar.GetSkillIDBySlot(slot) == SOUL_IGNITION for slot in range(1, 9)
+    )
+    allowed = soul_ignition_equipped or Routines.Checks.Skills.IsProjectedOvercastAllowed(
+        Player.GetAgentID(), GLOBAL_CACHE.Skill.GetID("Invoke_Lightning"), 0.50,
+    )
+    return SkillDecision(SkillNature.Offensive.value, None if allowed else 0)
+
 
 class ElementalistSkills:
     def __init__(self, skill_data):
@@ -89,6 +205,15 @@ class ElementalistSkills:
         skill.Conditions.IsOutOfCombat = True
         skill_data[skill.SkillID] = skill
 
+        skill = CustomSkill()
+        skill.SkillID = SOUL_IGNITION
+        skill.SkillType = SkillType.Enchantment.value
+        skill.TargetAllegiance = Skilltarget.Self.value
+        skill.Nature = SkillNature.CustomA.value
+        skill.DecisionSelector = _soul_ignition_decision
+        skill.Conditions.IsOutOfCombat = True
+        skill_data[skill.SkillID] = skill
+
         #region AIR_MAGIC
 
         skill = CustomSkill()
@@ -104,6 +229,7 @@ class ElementalistSkills:
         skill.SkillType = SkillType.Spell.value
         skill.TargetAllegiance = Skilltarget.Enemy.value
         skill.Nature = SkillNature.Offensive.value
+        skill.DecisionSelector = _arc_lightning_decision
         skill_data[skill.SkillID] = skill
 
         skill = CustomSkill()
@@ -183,10 +309,7 @@ class ElementalistSkills:
         skill.SkillType = SkillType.Spell.value
         skill.TargetAllegiance = Skilltarget.Enemy.value
         skill.Nature = SkillNature.Offensive.value
-        skill.Conditions.MaxOvercastFraction = 0.50
-        skill.Conditions.MaxOvercastBypassSkillID = (
-            GLOBAL_CACHE.Skill.GetID("Soul_Ignition") or 3446
-        )
+        skill.DecisionSelector = _invoke_lightning_decision
         skill_data[skill.SkillID] = skill
 
         skill = CustomSkill()
@@ -210,6 +333,7 @@ class ElementalistSkills:
         skill.TargetAllegiance = Skilltarget.EnemyAttacking.value
         skill.Nature = SkillNature.Interrupt.value
         skill.Conditions.IsAttacking = True
+        skill.DecisionSelector = _lightning_javelin_decision
         skill_data[skill.SkillID] = skill
 
         skill = CustomSkill()
@@ -259,6 +383,7 @@ class ElementalistSkills:
         skill.SkillType = SkillType.Spell.value
         skill.TargetAllegiance = Skilltarget.Enemy.value
         skill.Nature = SkillNature.Offensive.value
+        skill.DecisionSelector = _shell_shock_decision
         skill_data[skill.SkillID] = skill
 
         skill = CustomSkill()
@@ -911,6 +1036,7 @@ class ElementalistSkills:
         skill.SkillType = SkillType.Spell.value
         skill.TargetAllegiance = Skilltarget.Enemy.value
         skill.Nature = SkillNature.Offensive.value
+        skill.DecisionSelector = _icy_prism_decision
         skill_data[skill.SkillID] = skill
 
         skill = CustomSkill()
@@ -990,6 +1116,7 @@ class ElementalistSkills:
         skill.SkillType = SkillType.Enchantment.value
         skill.TargetAllegiance = Skilltarget.Self.value
         skill.Nature = SkillNature.Offensive.value
+        skill.DecisionSelector = _swirling_aura_decision
         skill_data[skill.SkillID] = skill
 
         skill = CustomSkill()

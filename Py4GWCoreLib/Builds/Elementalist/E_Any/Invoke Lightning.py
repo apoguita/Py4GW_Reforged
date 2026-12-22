@@ -8,6 +8,7 @@ from Py4GWCoreLib import Profession
 from Py4GWCoreLib import Routines
 from Py4GWCoreLib import Skill
 from Py4GWCoreLib.Builds.Any.HeroAI import HeroAI_Build
+from Py4GWCoreLib.HeroAI.constants import SOUL_IGNITION
 
 
 INVOKE_LIGHTNING_ID = Skill.GetID("Invoke_Lightning")
@@ -16,7 +17,7 @@ AIR_ATTUNEMENT_ID = Skill.GetID("Air_Attunement")
 ELEMENTAL_LORD_KURZICK_ID = Skill.GetID("Elemental_Lord_kurzick")
 ELEMENTAL_LORD_LUXON_ID = Skill.GetID("Elemental_Lord_luxon")
 LIGHTNING_STRIKE_ID = Skill.GetID("Lightning_Strike")
-SOUL_IGNITION_ID = Skill.GetID("Soul_Ignition") or 3446
+SOUL_IGNITION_ID = SOUL_IGNITION
 
 
 class Invoke_Lightning_Air(BuildMgr):

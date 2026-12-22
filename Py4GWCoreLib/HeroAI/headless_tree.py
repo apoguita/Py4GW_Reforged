@@ -5,7 +5,7 @@ from Py4GWCoreLib.Player import Player
 from Py4GWCoreLib.Routines import Routines
 from Py4GWCoreLib.Builds.Any.HeroAI import HeroAI_Build
 from Py4GWCoreLib.routines_src.BehaviourTrees import BehaviorTree
-from Py4GWCoreLib import ActionQueueManager, Range, SharedCommandType, ThrottledTimer, Utils
+from Py4GWCoreLib import ActionQueueManager, Range, SharedCommandType, Utils
 from Py4GWCoreLib.py4gwcorelib_src.system_settings.loot_filters import LootFilters
 
 from .cache_data import CacheData
@@ -32,7 +32,6 @@ class HeroAIHeadlessTree:
         self.cached_data = cached_data or CacheData()
         self.heroai_build = heroai_build or HeroAI_Build(self.cached_data)
         Settings().AutoCallTargets = True
-        self._loot_throttle_check = ThrottledTimer(250)
         self._looting_node: BehaviorTree.ActionNode | None = None
         self._status_selector: BehaviorTree.SelectorNode | None = None
         self._follow_state = FollowExecutionState()
@@ -82,9 +81,6 @@ class HeroAIHeadlessTree:
         if not self._has_active_pick_up_loot_message():
             return False
 
-        if self._loot_throttle_check.IsExpired():
-            return False
-
         return True
 
     def _handle_looting(self) -> BehaviorTree.NodeState:
@@ -106,9 +102,6 @@ class HeroAIHeadlessTree:
                 self.cached_data.in_looting_routine = False
                 return BehaviorTree.NodeState.FAILURE
             if GLOBAL_CACHE.Inventory.GetFreeSlotCount() <= 1:
-                self.cached_data.in_looting_routine = False
-                return BehaviorTree.NodeState.FAILURE
-            if self._loot_throttle_check.IsExpired():
                 self.cached_data.in_looting_routine = False
                 return BehaviorTree.NodeState.FAILURE
             return BehaviorTree.NodeState.RUNNING
@@ -135,7 +128,6 @@ class HeroAIHeadlessTree:
                 SharedCommandType.PickUpLoot,
                 (0, 0, 0, 0),
             )
-            self._loot_throttle_check.Reset()
             self.cached_data.in_looting_routine = True
             return BehaviorTree.NodeState.RUNNING
 
