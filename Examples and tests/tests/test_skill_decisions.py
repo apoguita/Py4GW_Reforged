@@ -210,13 +210,16 @@ class Policies(unittest.TestCase):
                 ids[name] = len(ids) + 1
             return ids[name]
         self.cache.Skill.GetID = skill_id
-        ns = {'GLOBAL_CACHE': self.cache, 'Range': self.range, 'SkillNature': self.nature, 'SkillType': self.kind, 'Skilltarget': self.allegiance, 'CustomSkill': self.custom, 'SOUL_IGNITION': 9000, '_icy_prism_decision': self.prism, '_swirling_aura_decision': self.swirl}
+        def soul(distance: float) -> Any:
+            return None
+        ns = {'GLOBAL_CACHE': self.cache, 'Range': self.range, 'SkillNature': self.nature, 'SkillType': self.kind, 'Skilltarget': self.allegiance, 'CustomSkill': self.custom, 'SOUL_IGNITION': 9000, '_icy_prism_decision': self.prism, '_swirling_aura_decision': self.swirl, '_soul_ignition_decision': soul}
         register = load('HeroAI/custom_skill_src/elementalist.py', 'ElementalistSkills.__init__', ns)
         skills: dict[int, Any] = {}
         register(NS(), skills)
         self.assertIs(skills[ids['Icy_Prism']].DecisionSelector, self.prism)
         self.assertIs(skills[ids['Swirling_Aura']].DecisionSelector, self.swirl)
-        self.assertEqual(sum((s.DecisionSelector is not None for s in skills.values())), 2)
+        self.assertIs(skills[9000].DecisionSelector, soul)
+        self.assertEqual(sum((s.DecisionSelector is not None for s in skills.values())), 3)
 
 
     def build(self, skill: Any) -> Any:

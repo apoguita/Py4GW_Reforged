@@ -32,7 +32,8 @@ class SwirlingAuraTests(unittest.TestCase):
         def unused_selector(distance: float) -> None: return None
         scope: dict[str, Any] = dict(GLOBAL_CACHE=SimpleNamespace(Skill=SimpleNamespace(GetID=get_id)),
             Range=Values(), SkillNature=Values(), Skilltarget=Values(), SkillType=Values(),
-            CustomSkill=Skill, SkillDecision=decision, _icy_prism_decision=unused_selector)
+            CustomSkill=Skill, SkillDecision=decision, _icy_prism_decision=unused_selector,
+            SOUL_IGNITION=9000, _soul_ignition_decision=unused_selector)
         exec(compile(ast.Module(body=[selector, register], type_ignores=[]), str(ROOT), 'exec'), scope)
         skills: dict[int, Any] = {}
         scope['__init__'](SimpleNamespace(), skills)

@@ -3,6 +3,7 @@ from .skill_types import SkillDecision
 from Py4GWCoreLib import GLOBAL_CACHE, Range
 from ..types import SkillNature, Skilltarget, SkillType
 from ..custom_skill import CustomSkill
+from ..constants import SOUL_IGNITION
 
 def _icy_prism_decision(combat_distance: float) -> SkillDecision:
     from Py4GWCoreLib import Routines
@@ -22,6 +23,56 @@ def _swirling_aura_decision(combat_distance: float) -> SkillDecision:
               if Agent.GetOvercast(Player.GetAgentID()) > 0
               else SkillNature.Buff)
     return SkillDecision(nature.value)
+
+
+def soul_ignition_overcast_fraction(overcast: float, current_max_energy: float) -> float:
+    """Return the grey overcast share of the character's full energy bar."""
+    overcast = max(0.0, float(overcast or 0.0))
+    # Agent max energy is the currently usable maximum after overcast has
+    # reduced it.  Adding the grey amount reconstructs the full bar.
+    full_energy_bar = max(0.0, float(current_max_energy or 0.0)) + overcast
+    if full_energy_bar <= 0.0:
+        return 0.0
+    return min(1.0, overcast / full_energy_bar)
+
+
+def should_activate_soul_ignition(
+    player_health: float,
+    overcast: float,
+    current_max_energy: float,
+) -> bool:
+    """Use Soul Ignition in its conservative overcast recovery window."""
+    overcast_fraction = soul_ignition_overcast_fraction(overcast, current_max_energy)
+    return (
+        float(player_health or 0.0) > 0.25
+        and float(overcast or 0.0) > 0.0
+        and overcast_fraction <= 0.60
+    )
+
+
+def should_drop_soul_ignition(
+    player_health: float,
+    overcast: float,
+    current_max_energy: float,
+) -> bool:
+    """Stop the maintained self-burning enchantment at either safety limit."""
+    return (
+        float(player_health or 0.0) <= 0.25
+        or soul_ignition_overcast_fraction(overcast, current_max_energy) >= 0.90
+    )
+
+
+def _soul_ignition_decision(combat_distance: float) -> SkillDecision:
+    from Py4GWCoreLib import Agent, Player
+
+    player_id = Player.GetAgentID()
+    castable = should_activate_soul_ignition(
+        Agent.GetHealth(player_id),
+        Agent.GetOvercast(player_id),
+        Agent.GetMaxEnergy(player_id),
+    )
+    # A zero target refuses the cast in both HeroAI and SkillManager.
+    return SkillDecision(SkillNature.CustomA.value, None if castable else 0)
 
 
 class ElementalistSkills:
@@ -107,6 +158,15 @@ class ElementalistSkills:
         skill.SkillType = SkillType.Enchantment.value
         skill.TargetAllegiance = Skilltarget.Self.value
         skill.Nature = SkillNature.Buff.value
+        skill.Conditions.IsOutOfCombat = True
+        skill_data[skill.SkillID] = skill
+
+        skill = CustomSkill()
+        skill.SkillID = SOUL_IGNITION
+        skill.SkillType = SkillType.Enchantment.value
+        skill.TargetAllegiance = Skilltarget.Self.value
+        skill.Nature = SkillNature.CustomA.value
+        skill.DecisionSelector = _soul_ignition_decision
         skill.Conditions.IsOutOfCombat = True
         skill_data[skill.SkillID] = skill
 
