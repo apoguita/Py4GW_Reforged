@@ -11,6 +11,7 @@ import PySystem
 import PyImGui
 
 from Py4GWCoreLib import Agent, AgentArray, GLOBAL_CACHE, Inventory, Map, Party, Player, SharedCommandType, ImGui
+from Py4GWCoreLib.py4gwcorelib_src.system_settings.name_obfuscation import display_account_name
 from Py4GWCoreLib.ImGui_src.types import Alignment
 from Py4GWCoreLib.py4gwcorelib_src.Color import Color
 from Py4GWCoreLib.BottingTree import BottingTree
@@ -170,7 +171,6 @@ _char_names: dict[str, str] = {}
 # Session-only statistics.
 _session_runs = 0
 _session_drops: dict[str, dict[str, int]] = {key: {} for key in FROSTMAW_DROP_TRACKERS}
-_scramble_accounts = False
 _statistics_reset_pending = False
 
 # Active and most recently completed timings.
@@ -242,11 +242,7 @@ def _known_account_keys() -> list[str]:
 
 
 def _account_label(key: str) -> str:
-    if not _scramble_accounts:
-        return _char_names.get(key) or _display_email(key)
-    keys = _known_account_keys()
-    index = keys.index(key) + 1 if key in keys else 0
-    return f"Player {index}"
+    return display_account_name(_char_names.get(key), _display_email(key))
 
 
 def _shared_accounts() -> list[object]:
@@ -1134,7 +1130,8 @@ def _inventory_accounts() -> list[object]:
 def _shared_account_label(account: object) -> str:
     agent_data = getattr(account, "AgentData", None)
     character_name = str(getattr(agent_data, "CharacterName", "") or "").strip()
-    return character_name or str(getattr(account, "AccountEmail", "") or "Unknown account")
+    fallback = str(getattr(account, "AccountEmail", "") or "Unknown account")
+    return display_account_name(character_name, fallback)
 
 
 def _inventory_target_accounts() -> list[tuple[str, str]]:
@@ -1147,7 +1144,7 @@ def _inventory_target_accounts() -> list[tuple[str, str]]:
             targets.append((email, _shared_account_label(account)))
     local_email = str(Player.GetAccountEmail() or "").strip()
     if local_email and local_email not in seen:
-        targets.append((local_email, str(Player.GetName() or local_email)))
+        targets.append((local_email, display_account_name(str(Player.GetName() or ""), local_email)))
     return targets
 
 
@@ -2684,7 +2681,7 @@ def _draw_run_config() -> None:
 def _draw_statistics() -> None:
     from Py4GWCoreLib import Color
 
-    global _scramble_accounts, _statistics_reset_pending
+    global _statistics_reset_pending
 
     _load_statistics()
     if _refresh_character_names():
@@ -2727,7 +2724,6 @@ def _draw_statistics() -> None:
     PyImGui.separator()
     PyImGui.spacing()
 
-    _scramble_accounts = PyImGui.checkbox("Hide Account Names", _scramble_accounts)
 
     tracker_keys = list(FROSTMAW_DROP_TRACKERS)
     session_totals = {key: sum(_session_drops[key].values()) for key in tracker_keys}

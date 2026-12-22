@@ -1,4 +1,24 @@
+from typing import Any, Protocol
 import importlib
+from collections.abc import Callable, Sequence
+from typing import TYPE_CHECKING, cast
+
+if TYPE_CHECKING:
+    from ..HeroAI.cache_data import CacheData
+
+class _EffectSkillID(Protocol):
+    skill_id: int
+
+
+class _SkillAttributeReader(Protocol):
+    def GetAttribute(self, skill_id: int) -> int: ...
+
+
+class _SkillMetadataReader(Protocol):
+    Attribute: _SkillAttributeReader
+
+    def GetType(self, skill_id: int) -> tuple[int, str]: ...
+
 
 class _RProxy:
     def __getattr__(self, name: str):
@@ -667,9 +687,17 @@ class Targeting:
         return best_corpse_id
 
     @staticmethod
-    def CountNearbyEnemies(agent_id, cluster_radius, *, cached_data=None):
+    def CountNearbyEnemies(
+        agent_id: int,
+        cluster_radius: float,
+        *,
+        cached_data: "CacheData | None" = None,
+        exclude_center: bool = True,
+    ):
         """Count alive enemies within ``cluster_radius`` of ``agent_id``,
-        excluding ``agent_id`` itself. Returns 0 for invalid inputs.
+        excluding ``agent_id`` itself by default. Set ``exclude_center=False``
+        when the center is an ally, corpse, or other non-enemy anchor and every
+        nearby enemy should count. Returns 0 for invalid inputs.
 
         ``cached_data`` follows the same convention as the rest of the
         Targeting helpers - caller passes HeroAI's live cache when
@@ -690,24 +718,83 @@ class Targeting:
             nearby,
             lambda nid: Agent.IsValid(nid) and not Agent.IsDead(nid),
         )
-        return max(0, len(nearby) - 1)
+        center_adjustment = 1 if exclude_center else 0
+        return max(0, len(nearby) - center_adjustment)
+
+
+    @staticmethod
+    def HasWaterMagicHex(agent_id: int) -> bool:
+        from ..Agent import Agent
+        from ..GlobalCache import GLOBAL_CACHE
+        from ..HeroAI.types import SkillType
+        from ..enums_src.GameData_enums import Attribute
+
+        if not agent_id or not Agent.IsValid(agent_id) or not Agent.IsHexed(agent_id):
+            return False
+        effects = cast(list[_EffectSkillID], GLOBAL_CACHE.Effects.GetBuffs(agent_id)
+                       + GLOBAL_CACHE.Effects.GetEffects(agent_id))
+        skills = cast(_SkillMetadataReader, GLOBAL_CACHE.Skill)
+        for effect in effects:
+            skill_id = int(getattr(effect, "skill_id", 0) or 0)
+            if not skill_id:
+                continue
+            skill_type, _ = skills.GetType(skill_id)
+            attribute = skills.Attribute.GetAttribute(skill_id)
+            if (skill_type == SkillType.Hex.value
+                    and attribute == Attribute.WaterMagic.value):
+                return True
+        return False
+
+
+    @staticmethod
+    def PickWaterHexedClusteredTarget(
+        filter_radius: float = Range.Spellcast.value,
+        cluster_radius: float = Range.Nearby.value,
+        min_nearby_others: int = 0,
+    ) -> int:
+        """Reuse the cluster picker with a Water Magic hex candidate filter."""
+        from ..Agent import Agent
+        from ..EnemyBlacklist import EnemyBlacklist
+
+        blacklist = EnemyBlacklist()
+        target = Targeting.PickClusteredTarget(
+            cluster_radius,
+            preferred_condition=lambda agent_id: (
+                Agent.IsValid(agent_id)
+                and not blacklist.is_blacklisted(agent_id)
+                and Targeting.HasWaterMagicHex(agent_id)
+            ),
+            filter_radius=filter_radius,
+        )
+        if (target and min_nearby_others > 0
+                and Targeting.CountNearbyEnemies(target, cluster_radius) < min_nearby_others):
+            return 0
+        return int(target or 0)
+
 
     @staticmethod
     def PickClusteredTarget(
-        cluster_radius,
-        preferred_condition=None,
+        cluster_radius: float,
+        preferred_condition: Callable[[int], bool] | None = None,
         *,
-        filter_radius=None,
-        cached_data=None,
-    ):
-        """Pick the enemy with the most direct neighbors within
-        ``cluster_radius``.
+        filter_radius: float | None = None,
+        cached_data: "CacheData | None" = None,
+        candidate_agent_ids: Sequence[int] | None = None,
+        min_enemy_targets: int = 0,
+        candidate_is_enemy: bool = True,
+    ) -> int:
+        """Pick the candidate with the most enemy targets in range.
 
-        Candidate pool is enemies within ``filter_radius`` (defaults to
-        ``cluster_radius``) of the player. When ``preferred_condition`` is
-        provided, candidates are restricted to matches; if none match,
-        returns 0 so the caller can drive its own fallback. Ties broken
-        by distance to player.
+        The default candidate pool is enemies within ``filter_radius``
+        (defaults to ``cluster_radius``) of the player, preserving the original
+        enemy-cluster behavior. Callers may instead supply explicit candidates,
+        such as allied creatures for an ally-centered point-blank effect.
+
+        ``candidate_is_enemy`` controls whether the center itself is excluded
+        from the enemy count. ``min_enemy_targets`` applies after that choice.
+        When ``preferred_condition`` is provided, candidates are restricted to
+        matches; if none match, returns 0 so the caller can drive its own
+        fallback. Ties are broken by distance to the player.
 
         Suited to AoE-on-cast skills where the effect applies in a single
         radius around the cast target (e.g. Panic, Painful Bond, Cry of
@@ -729,26 +816,58 @@ class Targeting:
         effective_filter_radius = float(filter_radius if filter_radius is not None else cluster_radius)
 
         player_pos = Player.GetXY()
-        enemy_array = AgentArray.GetEnemyArray()
-        enemy_array = AgentArray.Filter.ByDistance(enemy_array, player_pos, effective_filter_radius)
-        enemy_array = AgentArray.Filter.ByCondition(enemy_array, lambda agent_id: Agent.IsAlive(agent_id))
-        if not enemy_array:
+        candidates = (
+            list(candidate_agent_ids or [])
+            if candidate_agent_ids is not None
+            else AgentArray.GetEnemyArray()
+        )
+        candidates = cast(list[int], AgentArray.Filter.ByDistance(
+            candidates,
+            player_pos,
+            effective_filter_radius,
+        ))
+        candidates = cast(list[int], AgentArray.Filter.ByCondition(
+            candidates,
+            lambda agent_id: Agent.IsValid(agent_id) and Agent.IsAlive(agent_id),
+        ))
+        if not candidates:
             return 0
 
-        candidates = enemy_array
         if preferred_condition is not None:
-            candidates = [agent_id for agent_id in enemy_array if preferred_condition(agent_id)]
+            candidates = [
+                agent_id
+                for agent_id in candidates
+                if preferred_condition(agent_id)
+            ]
             if not candidates:
                 return 0
+
+        candidate_scores = {
+            candidate_id: Targeting.CountNearbyEnemies(
+                candidate_id,
+                cluster_radius,
+                cached_data=cached_data,
+                exclude_center=candidate_is_enemy,
+            )
+            for candidate_id in candidates
+        }
+        candidates = [
+            candidate_id
+            for candidate_id in candidates
+            if candidate_scores[candidate_id] >= max(0, int(min_enemy_targets))
+        ]
+        if not candidates:
+            return 0
 
         scored = sorted(
             candidates,
             key=lambda c: (
-                -Targeting.CountNearbyEnemies(c, cluster_radius, cached_data=cached_data),
+                -candidate_scores[c],
                 Utils.Distance(player_pos, Agent.GetXY(c)),
             ),
         )
         return scored[0]
+
 
 
 #endregion
