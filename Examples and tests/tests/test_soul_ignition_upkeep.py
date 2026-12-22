@@ -13,7 +13,7 @@ def load(relative: str, names: list[str], scope: dict[str, Any]) -> dict[str, An
     return namespace
 class SoulTests(unittest.TestCase):
     def test_recovery_window_and_safety_boundaries(self) -> None:
-        gates = load("Py4GWCoreLib/HeroAI/constants.py", ["soul_ignition_overcast_fraction", "should_activate_soul_ignition", "should_drop_soul_ignition"], {})
+        gates = load("Py4GWCoreLib/HeroAI/custom_skill_src/elementalist.py", ["soul_ignition_overcast_fraction", "should_activate_soul_ignition", "should_drop_soul_ignition"], {})
         activate, drop = gates["should_activate_soul_ignition"], gates["should_drop_soul_ignition"]
         self.assertTrue(activate(.8, 60, 40))
         self.assertFalse(activate(.8, 61, 39))

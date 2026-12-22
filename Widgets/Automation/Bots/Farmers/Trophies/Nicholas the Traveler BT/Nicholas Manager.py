@@ -140,6 +140,7 @@ for _support_module in ("_modules.NicholasFarmBase", "_modules.NicholasFarms"):
 importlib.invalidate_caches()
 
 from _modules.NicholasFarmBase import (
+    bind_guild_hall_option,
     build_exchange_steps,
     build_execution_steps,
     check_target_item_count,
@@ -189,9 +190,24 @@ Credits:
 _SETTINGS_FILE = "Widgets/Automation/Bots/Farmers/Nicholas/Nicholas Farm Manager.ini"
 _settings = Settings(_SETTINGS_FILE, "global")
 
+_GH_SECTION = "Config"
+_GH_KEY = "TravelToGuildHallAfterRun"
+
+
+def _travel_to_guild_hall() -> bool:
+    """The guild hall return option, read from this widget's own settings."""
+    return bool(_settings.get_bool(_GH_SECTION, _GH_KEY, False))
+
+
+# The bot module asks this widget for the option instead of opening the settings
+# file a second time.
+bind_guild_hall_option(_travel_to_guild_hall)
+
 _initialized = False
 _selected_index = 0
 _loaded_selection = False
+_alpine_reminder_selection = None
+_alpine_reminder_pending = False
 
 botting_tree: BottingTree | None = None
 _tree_farm_key = ""
@@ -876,6 +892,16 @@ def _draw_config_tab() -> None:
         _set_gift_account_count(new_gift_accounts)
         gift_accounts = new_gift_accounts
 
+    travel_gh = _travel_to_guild_hall()
+    new_travel_gh = bool(
+        PyImGui.checkbox(
+            "Travel to the guild hall when a run finishes",
+            travel_gh,
+        )
+    )
+    if new_travel_gh != travel_gh:
+        _settings.set(_GH_SECTION, _GH_KEY, bool(new_travel_gh))
+
     target = _target_for_farm(farm)
 
     PyImGui.spacing()
@@ -966,6 +992,45 @@ def _draw_config_tab() -> None:
         for email, count in _last_account_counts.items():
             label = _last_account_labels.get(email, email)
             PyImGui.text(f"{label}: {count}")
+
+
+def _draw_alpine_seed_reminder() -> None:
+    """Show the quest prerequisite once whenever Alpine Seed is selected.
+
+    This is informational only: do not claim to validate character origin or
+    quest acceptance through an unverified game API.
+    """
+    global _alpine_reminder_selection, _alpine_reminder_pending
+
+    farm_key = selected_farm().key
+    if farm_key != _alpine_reminder_selection:
+        _alpine_reminder_selection = farm_key
+        _alpine_reminder_pending = farm_key == "alpine_seed"
+
+    if farm_key != "alpine_seed":
+        return
+
+    popup_title = "Alpine Seed - Quest prerequisite"
+    if _alpine_reminder_pending:
+        PyImGui.open_popup(popup_title)
+        _alpine_reminder_pending = False
+
+    if PyImGui.begin_popup(popup_title):
+        PyImGui.text("Alpine Seed farm: prerequisite")
+        PyImGui.separator()
+        PyImGui.text_wrapped(
+            "Before starting this farm, take the quest 'Hungry Devourer' "
+            "from Master Saberlin in Beacon's Perch."
+        )
+        PyImGui.spacing()
+        PyImGui.text_wrapped(
+            "Important: this quest is only available to Tyrian "
+            "(Prophecies-origin) characters."
+        )
+        PyImGui.spacing()
+        if PyImGui.button("Understood"):
+            PyImGui.close_current_popup()
+        PyImGui.end_popup()
 
 
 def _draw_about_tab() -> None:
@@ -1140,6 +1205,51 @@ def main() -> None:
             ("About", _draw_about_tab),
         ],
     )
+
+    _draw_alpine_seed_reminder()
+
+
+def bridge_config_get() -> dict[str, object]:
+    """The manager's configuration and what the run has counted so far.
+
+    Read-only on purpose: the bridge reports, the window decides. The combined count is
+    what the party holds of the selected trophy, over the target that farm needs for the
+    configured number of accounts, so a caller can tell progress from a bare number.
+    """
+    farm: FarmDefinition | None
+    try:
+        farm = selected_farm()
+    except Exception:
+        farm = None
+
+    combined = int(_last_total_count)
+    target = int(_target_for_farm(farm)) if farm is not None else 0
+
+    return {
+        'follow_weekly_farm': _follow_weekly_farm(),
+        'selected_farm': str(farm.key) if farm is not None else '',
+        'selected_farm_name': str(farm.name) if farm is not None else '',
+        'selected_farm_week': str(_settings.get('Config', 'SelectedFarmWeek', '') or ''),
+        'gift_accounts': _get_gift_account_count(),
+        'travel_to_guild_hall_after_run': _travel_to_guild_hall(),
+        'exchange_available': bool(getattr(farm, 'exchange_available', False)) if farm is not None else False,
+        'target_count': target,
+        'combined_count': combined,
+        'remaining_count': max(0, target - combined) if target else 0,
+        'account_counts': dict(_last_account_counts),
+        'account_labels': dict(_last_account_labels),
+        'farming': bool(botting_tree is not None and botting_tree.IsStarted()),
+        'exchanging': bool(exchange_tree is not None and exchange_tree.IsStarted()),
+        'farms': [
+            {
+                'key': str(candidate.key),
+                'name': str(candidate.name),
+                'items_for_5_gifts': int(candidate.items_for_5_gifts),
+                'exchange_available': bool(getattr(candidate, 'exchange_available', False)),
+            }
+            for candidate in FARMS
+        ],
+    }
 
 
 if __name__ == "__main__":
