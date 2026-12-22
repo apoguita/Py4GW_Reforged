@@ -17,6 +17,8 @@ Great_Dwarf_Weapon_ID = Skill.GetID("Great_Dwarf_Weapon")
 Ebon_Vanguard_Assassin_Support_ID = Skill.GetID("Ebon_Vanguard_Assassin_Support")
 Technobabble_ID = Skill.GetID("Technobabble")
 Armor_of_Unfeeling_ID = Skill.GetID("Armor_of_Unfeeling")
+Boon_of_Creation_ID = Skill.GetID("Boon_of_Creation")
+Spirits_Gift_ID = Skill.GetID("Spirits_Gift")
 
 
 @dataclass(slots=True)
@@ -46,6 +48,8 @@ class SoS_Spirit_Spammer(BuildMgr):
                 Ebon_Vanguard_Assassin_Support_ID,
                 Technobabble_ID,
                 Armor_of_Unfeeling_ID,
+                Boon_of_Creation_ID,
+                Spirits_Gift_ID,
             ],
         )
         if match_only:
@@ -64,6 +68,8 @@ class SoS_Spirit_Spammer(BuildMgr):
             Ebon_Vanguard_Assassin_Support_ID,
             Technobabble_ID,
             Armor_of_Unfeeling_ID,
+            Boon_of_Creation_ID,
+            Spirits_Gift_ID,
         ])
         self.SetSkillCastingFn(self._run_local_skill_logic)
         self.skills: SkillsTemplate = SkillsTemplate(self)
@@ -87,6 +93,13 @@ class SoS_Spirit_Spammer(BuildMgr):
         # Emergency energy refill: cast Spirit Siphon when below 30% energy
         # before committing to the rest of the rotation.
         if self.IsSkillEquipped(Spirit_Siphon_ID) and (yield from self.skills.Ritualist.ChannelingMagic.Spirit_Siphon(max_self_energy_pct=0.30)):
+            return True
+
+        # Maintain creation enchantments before summoning spirits.
+        if self.IsSkillEquipped(Boon_of_Creation_ID) and (yield from self.skills.Ritualist.SpawningPower.Boon_of_Creation()):
+            return True
+
+        if self.IsSkillEquipped(Spirits_Gift_ID) and (yield from self.skills.Ritualist.SpawningPower.Spirits_Gift()):
             return True
 
         if self.IsSkillEquipped(Ebon_Vanguard_Assassin_Support_ID) and (yield from self.skills.Any.PvE.Ebon_Vanguard_Assassin_Support()):
