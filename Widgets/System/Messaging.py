@@ -719,6 +719,8 @@ def DrawWindow():
 
 # endregion
 # region HeroAI Snapshot
+_heroai_holds: dict[str, int] = {}
+
 def SnapshotHeroAIOptions(account_email: str):
     global hero_ai_snapshots
     if not account_email:
@@ -817,6 +819,9 @@ def HealStaleHeroAISnapshot(account_email: str) -> None:
     if not account_email:
         return
 
+    if int(_heroai_holds.get(str(account_email), 0)) > 0:
+        return
+
     account_snapshots = hero_ai_snapshots.get(account_email, [])
     if not account_snapshots:
         return
@@ -869,6 +874,46 @@ def EnableHeroAIOptions(account_email: str):
 
 
 # endregion
+
+def AcquireHeroAIHold(account_email: str) -> None:
+    """Suspend through the existing snapshot owner until its final hold releases."""
+    normalized = str(account_email or "")
+    if not normalized:
+        return
+    existing_holds = int(_heroai_holds.get(normalized, 0))
+    _heroai_holds[normalized] = existing_holds + 1
+    if existing_holds > 0:
+        return
+    snapshot_taken = False
+    try:
+        SnapshotHeroAIOptions(normalized)
+        snapshot_taken = True
+        DisableHeroAIOptions(normalized)
+    except Exception:
+        restoration_deferred = False
+        if snapshot_taken:
+            try:
+                RestoreHeroAISnapshot(normalized)
+            except Exception:
+                restoration_deferred = True
+        if not restoration_deferred:
+            _heroai_holds.pop(normalized, None)
+        raise
+
+
+def ReleaseHeroAIHold(account_email: str) -> None:
+    normalized = str(account_email or "")
+    if not normalized:
+        return
+    existing_holds = int(_heroai_holds.get(normalized, 0))
+    if existing_holds <= 0:
+        return
+    if existing_holds > 1:
+        _heroai_holds[normalized] = existing_holds - 1
+        return
+    RestoreHeroAISnapshot(normalized)
+    _heroai_holds.pop(normalized, None)
+
 
 # region InviteToParty
 
@@ -1869,6 +1914,7 @@ def UseSummoningStone(index: int, message: SharedMessageStruct):
         ModelID.Automaton_Summon.value,
         ModelID.Celestial_Summon.value,
         ModelID.Chitinous_Summon.value,
+        ModelID.Cracked_Ascalonian_War_Horn.value,
         ModelID.Demonic_Summon.value,
         ModelID.Fossilized_Summon.value,
         ModelID.Frosty_Summon.value,
@@ -3074,6 +3120,31 @@ def RestockSummoningStones(index: int, message: SharedMessageStruct):
 # endregion
 
 
+#region RestockItem
+def RestockItem(index: int, message: SharedMessageStruct):
+    """Restock one inventory model to a per-account target quantity."""
+    GLOBAL_CACHE.ShMem.MarkMessageAsRunning(message.ReceiverEmail, index)
+    model_id = max(0, int(message.Params[0]))
+    desired_quantity = max(0, int(message.Params[1]))
+    allow_missing = bool(int(message.Params[2]))
+
+    if model_id > 0 and desired_quantity > 0:
+        yield from Routines.Yield.Items.RestockItems(
+            model_id,
+            desired_quantity,
+            allow_missing=allow_missing,
+        )
+
+    GLOBAL_CACHE.ShMem.MarkMessageAsFinished(message.ReceiverEmail, index)
+    ConsoleLog(
+        MODULE_NAME,
+        f"RestockItem processed: model={model_id}, target={desired_quantity}.",
+        Console.MessageType.Info,
+        False,
+    )
+# endregion
+
+
 #region WithdrawGold
 def WithdrawGold(index: int, message: SharedMessageStruct):
     GLOBAL_CACHE.ShMem.MarkMessageAsRunning(message.ReceiverEmail, index)
@@ -3548,7 +3619,7 @@ def ProcessMessages():
         case SharedCommandType.SendDialog:
             GLOBAL_CACHE.Coroutines.append(SendDialog(index, message))
         case SharedCommandType.GetBlessing:
-            pass
+            GLOBAL_CACHE.Coroutines.append(GetBlessing(index, message))
         case SharedCommandType.OpenChest:
             GLOBAL_CACHE.Coroutines.append(OpenChest(index, message))
             pass
@@ -3641,10 +3712,22 @@ def ProcessMessages():
             GLOBAL_CACHE.Coroutines.append(RestockAllPcons(index, message))
         case SharedCommandType.RestockConset:
             GLOBAL_CACHE.Coroutines.append(RestockConset(index, message))
+        case SharedCommandType.SetResurrectionScroll:
+            # The generic fallback previously consumed this command without
+            # applying it, causing the native HeroAI button to toggle only local.
+            try:
+                from Py4GWCoreLib.HeroAI import resurrection_scroll
+                resurrection_scroll.apply_state_command(message)
+            except Exception as exc:
+                ConsoleLog(MODULE_NAME, f"SetResurrectionScroll failed: {exc}", Console.MessageType.Error, False)
+            finally:
+                GLOBAL_CACHE.ShMem.MarkMessageAsFinished(account_email, index)
         case SharedCommandType.RestockResurrectionScroll:
             GLOBAL_CACHE.Coroutines.append(RestockResurrectionScroll(index, message))
         case SharedCommandType.RestockSummoningStones:
             GLOBAL_CACHE.Coroutines.append(RestockSummoningStones(index, message))
+        case SharedCommandType.RestockItem:
+            GLOBAL_CACHE.Coroutines.append(RestockItem(index, message))
         case SharedCommandType.WithdrawGold:
             GLOBAL_CACHE.Coroutines.append(WithdrawGold(index, message))
         case SharedCommandType.InventoryQuery:
