@@ -170,12 +170,22 @@ class _TEMPLATES:
                     
             
         def PrepareForFarm(self, map_id_to_travel: int, party_reset_mode: str = "kick"):
+            """Wire party callbacks, travel, and (re)form the multibox party.
+
+            party_reset_mode: "kick" (default) or "leave" resets the party and
+            summons/invites all accounts; "keep" uses the party as it is and
+            only wires the callbacks and travels.
+            """
             bot = self.parent
+            mode = str(party_reset_mode).lower()
             bot.States.AddHeader("Prepare For Farm")
             bot.Events.OnPartyMemberBehindCallback(lambda: self.OnPartyMemberBehind())
             bot.Events.OnPartyMemberInDangerCallback(lambda: self.OnPartyMemberInDanger())
             bot.Events.OnPartyMemberDeadBehindCallback(lambda: self.OnPartyMemberDeathBehind())
-            if str(party_reset_mode).lower() == "leave":
+            if mode == "keep":
+                bot.Travel_To_Random_District(target_map_id=map_id_to_travel)
+                return
+            if mode == "leave":
                 bot.Multibox.LeavePartyOnAllAccounts()
             else:
                 bot.Multibox.KickAllAccounts()
