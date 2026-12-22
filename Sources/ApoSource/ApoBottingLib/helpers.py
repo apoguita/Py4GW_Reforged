@@ -1,4 +1,3 @@
-from contextvars import ContextVar
 import random
 from collections.abc import Callable
 from collections.abc import Mapping
@@ -127,36 +126,6 @@ def _wait_until_player_action_settles(
     )
 
 
-_canonical_dialogue_scope: ContextVar = ContextVar(
-    'canonical_dialogue_scope',
-    default=None,
-)
-
-
-class CanonicalDialogueStateScope:
-    """Restore shared HeroAI state if a canonical dialogue is cancelled."""
-
-    def __init__(self):
-        self._guards: dict[str, dict] = {}
-
-    def remember(self, guard_key: str, blackboard: dict) -> None:
-        self._guards.setdefault(guard_key, blackboard)
-
-    def run(self, callback: Callable[[], object]) -> object:
-        token = _canonical_dialogue_scope.set(self)
-        try:
-            return callback()
-        finally:
-            _canonical_dialogue_scope.reset(token)
-
-    def close(self) -> None:
-        guards, self._guards = self._guards, {}
-        for guard_key, blackboard in guards.items():
-            restore = _restore_shared_heroai_state(guard_key)
-            restore.blackboard = blackboard
-            restore.tick()
-
-
 def _save_shared_heroai_state(guard_key: str) -> BehaviorTree:
     """Snapshot and suspend the local account's shared HeroAI options."""
 
@@ -194,10 +163,6 @@ def _save_shared_heroai_state(guard_key: str) -> BehaviorTree:
             'Combat': bool(getattr(options, 'Combat', False)),
             'Skills': skill_snapshot,
         }
-
-        scope = _canonical_dialogue_scope.get()
-        if scope is not None:
-            scope.remember(guard_key, node.blackboard)
 
         for option_name in ('Following', 'Avoidance', 'Looting', 'Targeting', 'Combat'):
             if hasattr(options, option_name):
@@ -269,7 +234,7 @@ def _restore_shared_heroai_state(guard_key: str) -> BehaviorTree:
     )
 
 
-def _pause_heroai_for_action(action_tree: BehaviorTree, suspend_shared_options: bool = False) -> BehaviorTree:
+def _pause_heroai_for_action(action_tree: BehaviorTree, suspend_shared_options: bool = False, *, restore_on_reset: bool = False) -> BehaviorTree:
     global _heroai_pause_counter
     _heroai_pause_counter += 1
     name = f'HeroAIPausedAction_{_heroai_pause_counter}'
@@ -307,8 +272,22 @@ def _pause_heroai_for_action(action_tree: BehaviorTree, suspend_shared_options: 
         BehaviorTree(BehaviorTree.FailerNode(name=f'{name}Failed')),
         name=f'{name}RestoreAfterFailure',
     )
+    class _PausedActionSelector(BehaviorTree.SelectorNode):
+        blackboard: dict[str, object]
+        def reset(self) -> None:
+            super().reset()
+            if restore_on_reset:
+                if shared_guard_key in self.blackboard:
+                    restore_shared = _restore_shared_heroai_state(shared_guard_key)
+                    restore_shared.blackboard = self.blackboard
+                    restore_shared.tick()
+                if _HEROAI_GUARD_KEY in self.blackboard:
+                    restore_headless = _restore_headless_heroai_state()
+                    restore_headless.blackboard = self.blackboard
+                    restore_headless.tick()
+
     return BehaviorTree(
-        BehaviorTree.SelectorNode(
+        _PausedActionSelector(
             name=name,
             children=[
                 BehaviorTree.SubtreeNode(

@@ -64,8 +64,8 @@ class BottingTree(
         isolation_enabled: bool | None = None,
         account_config: BottingTreeAccountConfig | dict[str, object] | str | None = None,
         configure_fn: Callable[['BottingTree'], object] | None = None,
-        manage_account_isolation: bool = True,
-        headless_heroai_enabled: bool = True,
+        pause_planner_on_combat: bool = False,
+        pause_planner_on_looting: bool = False,
     ) -> 'BottingTree':
         tree = cls(
             bot_name=bot_name,
@@ -77,8 +77,8 @@ class BottingTree(
             deactivate_widget_list=deactivate_widget_list,
             isolation_enabled=isolation_enabled,
             account_config=account_config,
-            manage_account_isolation=manage_account_isolation,
-            headless_heroai_enabled=headless_heroai_enabled,
+            pause_planner_on_combat=pause_planner_on_combat,
+            pause_planner_on_looting=pause_planner_on_looting,
         )
 
         if callable(configure_fn):
@@ -109,15 +109,29 @@ class BottingTree(
         isolation_enabled: bool | None = None,
         account_config: BottingTreeAccountConfig | dict[str, object] | str | None = None,
         *,
-        manage_account_isolation: bool = True,
-        headless_heroai_enabled: bool = True,
+        pause_planner_on_combat: bool = False,
+        pause_planner_on_looting: bool = False,
     ):
-        self.manage_account_isolation = bool(manage_account_isolation)
         self.bot_name = bot_name
+        from .py4gwcorelib_src import BotRegistry
+        BotRegistry.register(self)
         self._previous_isolation_state: bool | None = None
         self._previous_isolation_group_id: int | None = None
         self.headless_heroai = HeroAIHeadlessTree()
         self._planner_steps: list[tuple[str, Callable[[], object] | object]] = []
+        # Named-planner recovery anchors live on the BottingTree instance so they
+        # survive the Reset()/Start() cycle used by a wipe restart. They are
+        # cleared at the beginning of every fresh planner pass.
+        self._planner_recovery_anchors: dict[str, tuple[int, float, float]] = {}
+        self._planner_recovery_pass_id = 0
+        # Optional phase-aware shrine checkpoints. A script can declare that once
+        # a specific named step has completed, any later shrine recovery on that
+        # map must resume from a specific checkpoint instead of using geometry
+        # alone. This handles routes that revisit the same resurrection shrine at
+        # different progression phases (for example Shards of Orr Level 3).
+        self._planner_shrine_recovery_checkpoints: dict[str, str] = {}
+        self._active_planner_shrine_recovery_checkpoint: tuple[int, str, str] | None = None
+        self._nearest_shrine_recovery_enabled = False
         self._planner_sequence_name = 'PlannerSequence'
         self._service_steps: list[tuple[str, Callable[[], object] | object]] = []
         self._service_trees: list[tuple[str, BehaviorTree]] = []
@@ -129,6 +143,8 @@ class BottingTree(
         self.UI = _BottingTreeUI(self)
 
         self.pause_on_combat = pause_on_combat
+        self.pause_planner_on_combat = bool(pause_planner_on_combat)
+        self.pause_planner_on_looting = bool(pause_planner_on_looting)
         self.account_config = BottingTreeAccountConfig.coerce(
             account_config,
             multi_account=multi_account,
@@ -136,7 +152,7 @@ class BottingTree(
         )
         self.isolation_enabled = self.account_config.resolve_isolation_enabled()
         self.restore_isolation_on_stop = True
-        self.headless_heroai_enabled = bool(headless_heroai_enabled)
+        self.headless_heroai_enabled = True
         self._headless_disabled_heroai_widget = False
         self._last_multibox_heroai_widget_state = None
         self.looting_enabled = bool(auto_loot)
@@ -184,6 +200,21 @@ class BottingTree(
 
         PySystem.Console.Log('BottingTree', 'Botting tree started.', PySystem.Console.MessageType.Info)
 
+    def _release_runtime_state(self) -> None:
+        """Hand back what `Start` took over, without touching the planner state.
+
+        Shared by `Stop` and by the planner completion paths in `ticks.py`: a run
+        that ends on its own has to restore the account exactly like a manual
+        stop. Without it the HeroAI widget disabled for headless mode stayed off
+        and a later `Stop()` could not fix it, because that method is guarded by
+        `self.started`.
+        """
+        self._reset_party_member_recovery()
+        self.RestoreWidgetStates()
+        self.RestoreAutoInventoryHandlerState()
+        self._restore_heroai_widget_after_headless()
+        self._sync_multibox_heroai_widget(False)
+
     def Stop(self):
         if self.started:
             self.started = False
@@ -191,14 +222,12 @@ class BottingTree(
             self.ClearPendingMessages()
             self.RestoreAccountIsolation()
             self.Reset()
-            self.RestoreWidgetStates()
-            self.RestoreAutoInventoryHandlerState()
-            self._restore_heroai_widget_after_headless()
-            self._sync_multibox_heroai_widget(False)
+            self._release_runtime_state()
 
             PySystem.Console.Log('BottingTree', 'Botting tree stopped and reset.', PySystem.Console.MessageType.Info)
 
     def Reset(self):
+        self._reset_party_member_recovery()
         self.tree.reset()
         self.planner_tree.reset()
         self.headless_heroai.reset()
@@ -223,6 +252,7 @@ class BottingTree(
 
     def Pause(self, pause: bool = True):
         if pause and not self.paused:
+            self._reset_party_member_recovery()
             self.paused = True
             self._restore_heroai_widget_after_headless()
             self._sync_multibox_heroai_widget(False)
@@ -233,6 +263,22 @@ class BottingTree(
                 self._disable_heroai_widget_for_headless()
                 self._sync_multibox_heroai_widget(True)
             PySystem.Console.Log('BottingTree', 'Botting tree unpaused.', PySystem.Console.MessageType.Info)
+
+    def SetPlannerPausePolicy(
+        self,
+        *,
+        pause_on_combat: bool | None = None,
+        pause_on_looting: bool | None = None,
+    ) -> None:
+        """Opt into suspending planner ticks, without pausing runtime services.
+
+        Combat suspension also respects the existing self.pause_on_combat
+        setting. Passing None leaves the corresponding policy unchanged.
+        """
+        if pause_on_combat is not None:
+            self.pause_planner_on_combat = bool(pause_on_combat)
+        if pause_on_looting is not None:
+            self.pause_planner_on_looting = bool(pause_on_looting)
 
     def IsPaused(self) -> bool:
         return self.paused
