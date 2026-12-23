@@ -647,6 +647,13 @@ class BottingTreePlannerMixin:
         if not self._planner_steps:
             return False
 
+        # A named retry is not a fresh run: keep MovePath progress records
+        # (MovePath itself ignores records from an earlier map visit) and
+        # drop every other transient blackboard value.
+        route_progress = {
+            key: dict(value) for key, value in self.tree.blackboard.items()
+            if key.startswith('bt_move_path_progress:') and isinstance(value, dict)
+        }
         sequence_name = name or self._planner_sequence_name
 
         self._set_planner_tree(
@@ -663,6 +670,7 @@ class BottingTreePlannerMixin:
         else:
             self.Reset()
 
+        self.tree.blackboard.update(route_progress)
         return True
 
     def BuildAllSequences(
