@@ -254,13 +254,14 @@ class PauseTests(unittest.TestCase):
         self.assertEqual(self.options['account-a'].values(), self.original['account-a'])
 
     def test_real_dialog_and_interaction_callers(self) -> None:
-        for filename, symbol in [('DIALOGS_src.py', '_DIALOGS'), ('INTERACT_src.py', '_INTERACT')]:
+        for filename, symbol, extra in [('DIALOGS_src.py', '_DIALOGS', ['_restore_hero_ai_now']),
+                                        ('INTERACT_src.py', '_INTERACT', [])]:
             with self.subTest(caller=filename):
                 scope: dict[str, Any] = {'__package__': 'Py4GWCoreLib.botting_src.subclases_src',
                                          'ActionQueueManager': self.queue_manager}
                 cls: Any = type('Interaction', (), {name: load(
                     'Py4GWCoreLib/botting_src/subclases_src/'+filename, symbol+'.'+name, scope)
-                    for name in ['_coro_pause_hero_ai', '_coro_restore_hero_ai']})
+                    for name in ['_coro_pause_hero_ai', '_coro_restore_hero_ai', *extra]})
                 caller: Any = cls()
                 caller._config = self.config
                 upkeep = self.up.upkeep_hero_ai()
