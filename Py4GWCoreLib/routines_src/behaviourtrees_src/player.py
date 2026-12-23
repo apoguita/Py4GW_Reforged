@@ -52,7 +52,6 @@ from typing import Any, TYPE_CHECKING, Callable, TypedDict, cast
 
 import PyImGui
 
-from Py4GWCoreLib.routines_src.behaviourtrees_src.consumables import BTConsumables
 from ...Py4GWcorelib import ConsoleLog, Console, Vec2f
 from ...enums_src.IO_enums import CHAR_MAP, Key
 from ...enums_src.GameData_enums import Range
@@ -2134,6 +2133,9 @@ class BTPlayer:
             """
 
             def _has_local_effect() -> bool:
+                # Imported here: consumables -> items -> player would loop at load time.
+                from .consumables import BTConsumables
+
                 active = BTConsumables.local_effect_active(
                     int(effect_id)
                 )
