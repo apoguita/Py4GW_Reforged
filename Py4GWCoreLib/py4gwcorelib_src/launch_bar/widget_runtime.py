@@ -250,7 +250,6 @@ class WidgetRuntime:
             has_button = widget_id in widget_ids
             if not has_button and w.windows_hidden:
                 w.set_windows_hidden(False)
-            w.has_window_button = has_button
 
     def toggle_window(self, widget_id: str) -> None:
         """Start a stopped widget; hide or show the windows of a running one."""
@@ -260,15 +259,6 @@ class WidgetRuntime:
             return
         if w.enabled:
             w.set_windows_hidden(not w.windows_hidden)
-        else:
-            self.toggle(widget_id)
-
-    def show_or_toggle(self, widget_id: str) -> None:
-        """Start or stop a widget, but show the windows of a running one first when they are hidden."""
-
-        w = self._widget(widget_id)
-        if w is not None and w.enabled and w.windows_hidden:
-            w.set_windows_hidden(False)
         else:
             self.toggle(widget_id)
 

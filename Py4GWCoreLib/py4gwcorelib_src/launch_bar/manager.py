@@ -610,38 +610,12 @@ class LaunchBarManager:
             self._bind_tile(tile, widget_id)
             self.selected_tile_id = tile.id
 
-    def _system_bar(self) -> "LaunchBar | None":
-        return next((bar for bar in self.bar_set.bars if bar.system), None)
-
-    def system_widget_ids(self) -> set[str]:
-        """Widgets that have a button on the System bar."""
-
-        bar = self._system_bar()
-        return {tile.widget_id for tile in bar.tiles if tile.widget_id} if bar is not None else set()
-
-    def toggle_system_widget(self, widget_id: str) -> None:
-        """Add or remove a widget's show/hide button on the System bar."""
-
-        bar = self._system_bar()
-        if bar is None:
-            return
-        existing = [tile.id for tile in bar.tiles if tile.widget_id == widget_id]
-        if existing:
-            for tile_id in existing:
-                self._do_delete_tile(bar, tile_id)
-            return
-        tile = bar.add_tile_growing()
-        if tile is not None:
-            self._bind_tile(tile, widget_id)
-            tile.toggles_window = True
-
     # ---- bind a widget / function / icon to an EXISTING tile ------------------------
     # widget_id and function_id are mutually exclusive; binding one clears the other.
     def _bind_tile(self, tile, widget_id) -> None:
         tile.function_id = None
         tile.icon = None
         tile.widget_id = widget_id
-        tile.replaces_icon = True
         meta = self.runtime.get(widget_id)
         tile.name = meta.name if meta is not None else widget_id
 

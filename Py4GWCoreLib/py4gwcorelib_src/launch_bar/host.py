@@ -559,8 +559,6 @@ class LaunchBarHost:
                 if runtime is not None:
                     if tile.toggles_window:
                         runtime.toggle_window(widget_id)
-                    elif tile.shows_window:
-                        runtime.show_or_toggle(widget_id)
                     else:
                         runtime.toggle(widget_id)
             elif action:

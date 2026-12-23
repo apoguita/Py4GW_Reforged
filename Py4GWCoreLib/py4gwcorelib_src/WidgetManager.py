@@ -47,14 +47,6 @@ def _get_profiling():
 _widgets_revision = 0
 
 
-# Widget whose callback is executing, so library code it calls can tell who it runs for.
-_running_widget: "Widget | None" = None
-
-
-def get_running_widget() -> "Widget | None":
-    return _running_widget
-
-
 def _bump_widgets_revision() -> None:
     global _widgets_revision
     _widgets_revision += 1
@@ -346,8 +338,6 @@ class Widget:
     ini_path: str = ""            # "Widgets/folder"
     ini_filename: str = ""        # "script_name.ini"
         
-    has_window_button: bool = field(default=False, init=False)  # a launch bar tile can bring back its hidden windows
-
     # Extracted callbacks (will be populated in __post_init__)
     main: Optional[Callable] = field(default=None, init=False)
     configure: Optional[Callable] = field(default=None, init=False)
@@ -539,12 +529,8 @@ class Widget:
                     return fn()
 
             def callback_wrapper():
-                global _running_widget
                 # "update" runs outside the ImGui frame, so it has no window to hide.
                 hide = key != "update" and self.windows_hidden
-                # Restored, not cleared: a callback can run another widget's callback.
-                prev_widget = _running_widget
-                _running_widget = self
                 alpha = 1.0
                 if hide:
                     alpha = PyImGui.get_style().Alpha
@@ -553,7 +539,6 @@ class Widget:
                 try:
                     return run()
                 finally:
-                    _running_widget = prev_widget
                     if hide:
                         # The widget must leave its style stack balanced, even on an exception:
                         # this pop only removes the alpha push if nothing it pushed is left on top.
