@@ -1,3 +1,4 @@
+from typing import Protocol, cast
 from functools import wraps
 from typing import TYPE_CHECKING
 
@@ -15,20 +16,80 @@ from .decorators import _yield_step, _fsm_step
 from typing import Any, Generator, TYPE_CHECKING, Tuple, List, Optional, Callable
 
 #region UPKEEPERS
+class _HeroAIPauseOwner(Protocol):
+    def AcquireHeroAIHold(self, account_email: str) -> None: ...
+    def ReleaseHeroAIHold(self, account_email: str) -> None: ...
+
+
 class _Upkeepers:
     def __init__(self, parent: "BottingHelpers"):
         self.parent = parent.parent
         self._config = parent._config
         self._Events = parent.Events
         self.cancel_movement_triggered = False
-        self._hero_ai_pause_applied = False
-        self._hero_ai_pause_snapshot = None
+        self._hero_ai_pause_holds: dict[str, tuple[str, _HeroAIPauseOwner]] = {}
+        self._hero_ai_pause_cleanup_pending: set[str] = set()
         self._hero_ai_legacy_range_override_applied = False
         
     
+    def apply_hero_ai_pause(self, reason: str = "upkeep") -> bool:
+        """Acquire a reason-owned reference to Messaging's existing snapshot."""
+        if reason in self._hero_ai_pause_holds:
+            if reason not in self._hero_ai_pause_cleanup_pending:
+                return True
+            if not self.release_hero_ai_pause(reason):
+                return False
+        account_email = Player.GetAccountEmail()
+        if not account_email or GLOBAL_CACHE.ShMem.GetHeroAIOptionsFromEmail(account_email) is None:
+            return False
+
+        from Py4GW_widget_manager import get_widget_handler
+
+        handler = get_widget_handler()
+        if not handler:
+            raise RuntimeError("Widget Manager is unavailable; cannot acquire HeroAI pause")
+        widget = handler.get_widget_info("Messaging")
+        owner_module = widget.module if widget is not None else None
+        if (owner_module is None
+                or not callable(getattr(owner_module, "AcquireHeroAIHold", None))
+                or not callable(getattr(owner_module, "ReleaseHeroAIHold", None))):
+            raise RuntimeError("Messaging's HeroAI pause owner is unavailable; restart PY4GW")
+        owner = cast(_HeroAIPauseOwner, owner_module)
+        self._hero_ai_pause_holds[reason] = (account_email, owner)
+        try:
+            owner.AcquireHeroAIHold(account_email)
+        except Exception:
+            # Acquire can retain its canonical snapshot when native cleanup
+            # is temporarily unavailable. Retain its handle rather than lose it.
+            self._hero_ai_pause_cleanup_pending.add(reason)
+            try:
+                self.release_hero_ai_pause(reason)
+            except Exception:
+                pass
+            raise
+        return True
+
+    def release_hero_ai_pause(self, reason: str | None = "upkeep") -> bool:
+        """Release captured-account references; keep unavailable cleanup pending."""
+        reasons = list(self._hero_ai_pause_holds) if reason is None else [reason]
+        complete = True
+        for key in reasons:
+            held = self._hero_ai_pause_holds.get(key)
+            if held is None:
+                continue
+            account_email, owner = held
+            if GLOBAL_CACHE.ShMem.GetHeroAIOptionsFromEmail(account_email) is None:
+                complete = False
+                continue
+            owner.ReleaseHeroAIHold(account_email)
+            del self._hero_ai_pause_holds[key]
+            self._hero_ai_pause_cleanup_pending.discard(key)
+        if not self._hero_ai_pause_holds:
+            self.cancel_movement_triggered = False
+        return complete
+
     def upkeep_hero_ai(self):
         from ...Routines import Routines
-        from ...GlobalCache import GLOBAL_CACHE
         from Py4GWCoreLib.HeroAI.settings import Settings
         from Py4GW_widget_manager import get_widget_handler
         handler = get_widget_handler()
@@ -45,20 +106,16 @@ class _Upkeepers:
         while True:   
             pause_requested = bool(getattr(self._config.upkeep, "hero_ai_paused", None) and self._config.upkeep.hero_ai_paused.is_active())
 
-            if pause_requested:
-                account_email = Player.GetAccountEmail()
-                current_options = GLOBAL_CACHE.ShMem.GetHeroAIOptionsFromEmail(account_email) if account_email else None
-                if current_options and not self._hero_ai_pause_applied:
-                    self._hero_ai_pause_snapshot = (
-                        current_options.Following,
-                        current_options.Targeting,
-                        current_options.Combat,
-                    )
-                    current_options.Following = False
-                    current_options.Targeting = False
-                    current_options.Combat = False
-                    GLOBAL_CACHE.ShMem.SetHeroAIOptionsByEmail(account_email, current_options)
-                    self._hero_ai_pause_applied = True
+            operator_paused = self._config.FSM.is_operator_paused()
+            if pause_requested or operator_paused:
+                if pause_requested:
+                    self.apply_hero_ai_pause("upkeep")
+                else:
+                    self.release_hero_ai_pause("upkeep")
+                if operator_paused:
+                    self.apply_hero_ai_pause("operator")
+                else:
+                    self.release_hero_ai_pause("operator")
 
                 # If an interaction started while moving, stop once and let it settle.
                 if Agent.IsMoving(Player.GetAgentID()) and not self.cancel_movement_triggered:
@@ -67,17 +124,10 @@ class _Upkeepers:
 
                 yield from Routines.Yield.wait(200)
                 continue
-            elif self._hero_ai_pause_applied:
-                account_email = Player.GetAccountEmail()
-                current_options = GLOBAL_CACHE.ShMem.GetHeroAIOptionsFromEmail(account_email) if account_email else None
-                if current_options and self._hero_ai_pause_snapshot is not None:
-                    current_options.Following = bool(self._hero_ai_pause_snapshot[0])
-                    current_options.Targeting = bool(self._hero_ai_pause_snapshot[1])
-                    current_options.Combat = bool(self._hero_ai_pause_snapshot[2])
-                    GLOBAL_CACHE.ShMem.SetHeroAIOptionsByEmail(account_email, current_options)
-                self._hero_ai_pause_applied = False
-                self._hero_ai_pause_snapshot = None
-                self.cancel_movement_triggered = False
+            elif self._hero_ai_pause_holds:
+                if not self.release_hero_ai_pause(None):
+                    yield from Routines.Yield.wait(200)
+                    continue
 
             if not self._config.upkeep.hero_ai.is_active():
                 set_botting_range_mode(False)
@@ -445,4 +495,3 @@ class _Upkeepers:
                 yield from Routines.Yield.Upkeepers.Upkeep_Imp()
             else:
                 yield from Routines.Yield.wait(500)
-    

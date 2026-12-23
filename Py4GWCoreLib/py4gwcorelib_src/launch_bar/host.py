@@ -195,45 +195,63 @@ class LaunchBarHost:
             | PyImGui.WindowFlags.NoFocusOnAppearing
         )
         # Alpha style var fades the whole window (bg + tiles + text) uniformly = the idle fade.
-        PyImGui.push_style_var(PyImGui.ImGuiStyleVar.Alpha, alpha)
-        PyImGui.push_style_color(PyImGui.ImGuiCol.WindowBg, _hex_rgba01(bar.colors.bg, bar.colors.bg_a))
-        PyImGui.push_style_var_vec2(PyImGui.ImGuiStyleVar.WindowPadding, (0.0, 0.0))
-        PyImGui.push_style_var(PyImGui.ImGuiStyleVar.WindowRounding, 3.0)
-        # let the window shrink to the strip on collapse (default WindowMinSize ~32x32 would
-        # otherwise leave a slab of window background as a stub past the strip)
-        PyImGui.push_style_var_vec2(PyImGui.ImGuiStyleVar.WindowMinSize, (1.0, 1.0))
+        style_vars = 0
+        style_color_pushed = False
+        try:
+            PyImGui.push_style_var(PyImGui.ImGuiStyleVar.Alpha, alpha)
+            style_vars += 1
+            PyImGui.push_style_color(PyImGui.ImGuiCol.WindowBg, _hex_rgba01(bar.colors.bg, bar.colors.bg_a))
+            style_color_pushed = True
+            PyImGui.push_style_var_vec2(PyImGui.ImGuiStyleVar.WindowPadding, (0.0, 0.0))
+            style_vars += 1
+            PyImGui.push_style_var(PyImGui.ImGuiStyleVar.WindowRounding, 3.0)
+            style_vars += 1
+            # let the window shrink to the strip on collapse
+            PyImGui.push_style_var_vec2(PyImGui.ImGuiStyleVar.WindowMinSize, (1.0, 1.0))
+            style_vars += 1
 
-        opened = PyImGui.begin("##LaunchBar_%s" % bar.id, flags)
-        if opened:
-            win_pos = PyImGui.get_window_pos()
-            self._hovered_prev = PyImGui.is_window_hovered()
-            self._draw_strip(manager, strip_rect, win_pos, p, now_ms, alpha)
-            if p < 0.999:
-                self._draw_content(manager, editing, content_off, win_pos)
-            # THE bar's one and only right-click menu, in BOTH modes. It opens on
-            # right-click ANYWHERE over the bar -- a tile, an empty cell, the strip, or
-            # bare background -- because nothing here uses NoOpenOverItems and there are
-            # no competing per-tile/per-cell popups. That is the point: the bar is tiny
-            # and often completely full, so a menu that needs empty space is a menu you
-            # cannot reach. The bar/editor block is always at the bottom, so edit mode is
-            # never a trap -- you can always open the Editor, leave edit mode, or delete
-            # the launchpad. Alpha=1.0 so the bar's idle-fade doesn't render it
-            # near-invisible. The hovered target is latched while the popup is open so it
-            # doesn't change if the cursor drifts off.
-            menu_id = "##barmenu_%s" % bar.id
-            if not PyImGui.is_popup_open(menu_id):
-                self._ctx_widget_id = self._frame_hover_widget
-                self._ctx_tile_id = self._frame_hover_tile
-                self._ctx_cell = self._frame_hover_cell
-            PyImGui.push_style_var(PyImGui.ImGuiStyleVar.Alpha, 1.0)
-            if PyImGui.begin_popup_context_window(menu_id, PyImGui.PopupFlags.NoFlag):
-                self._context_menu(manager, editing)
-                PyImGui.end_popup()
-            PyImGui.pop_style_var(1)
-        PyImGui.end()
-
-        PyImGui.pop_style_var(4)
-        PyImGui.pop_style_color(1)
+            opened = PyImGui.begin("##LaunchBar_%s" % bar.id, flags)
+            try:
+                if opened:
+                    win_pos = PyImGui.get_window_pos()
+                    self._hovered_prev = PyImGui.is_window_hovered()
+                    self._draw_strip(manager, strip_rect, win_pos, p, now_ms, alpha)
+                    if p < 0.999:
+                        self._draw_content(manager, editing, content_off, win_pos)
+                    # THE bar's one and only right-click menu, in BOTH modes. It opens on
+                    # right-click ANYWHERE over the bar -- a tile, an empty cell, the strip, or
+                    # bare background -- because nothing here uses NoOpenOverItems and there are
+                    # no competing per-tile/per-cell popups. That is the point: the bar is tiny
+                    # and often completely full, so a menu that needs empty space is a menu you
+                    # cannot reach. The bar/editor block is always at the bottom, so edit mode is
+                    # never a trap -- you can always open the Editor, leave edit mode, or delete
+                    # the launchpad. Alpha=1.0 so the bar's idle-fade doesn't render it
+                    # near-invisible. The hovered target is latched while the popup is open so it
+                    # doesn't change if the cursor drifts off.
+                    menu_id = "##barmenu_%s" % bar.id
+                    if not PyImGui.is_popup_open(menu_id):
+                        self._ctx_widget_id = self._frame_hover_widget
+                        self._ctx_tile_id = self._frame_hover_tile
+                        self._ctx_cell = self._frame_hover_cell
+                    PyImGui.push_style_var(PyImGui.ImGuiStyleVar.Alpha, 1.0)
+                    try:
+                        if PyImGui.begin_popup_context_window(menu_id, PyImGui.PopupFlags.NoFlag):
+                            try:
+                                self._context_menu(manager, editing)
+                            finally:
+                                PyImGui.end_popup()
+                    finally:
+                        PyImGui.pop_style_var(1)
+            finally:
+                PyImGui.end()
+        finally:
+            # End() is required even if Begin() returned False. Restore only successful pushes.
+            try:
+                if style_vars:
+                    PyImGui.pop_style_var(style_vars)
+            finally:
+                if style_color_pushed:
+                    PyImGui.pop_style_color(1)
 
     # ---- strip (drag handle + collapse + bar context menu) --------------------------
     def _draw_strip(self, manager, strip_rect, win_pos, p, now_ms, alpha) -> None:
@@ -339,6 +357,13 @@ class LaunchBarHost:
         if PyImGui.menu_item("Disable" if on else "Enable", "", False, meta is not None) and wid:
             if runtime is not None:
                 runtime.toggle(wid)
+        hidden = bool(meta and meta.windows_hidden)
+        hides = bool(tile and tile.toggles_window)
+        # the widget must keep a button that brings its windows back
+        hidable = on and bool(tile and tile.shows_window)
+        if PyImGui.menu_item("Show window" if hidden else "Hide window", "", False, hidable) and wid:
+            if runtime is not None:
+                runtime.set_windows_hidden(wid, not hidden)
         cfg = bool(meta and meta.configuring)
         if PyImGui.menu_item("Stop configuring" if cfg else "Configure", "", False,
                              bool(meta and meta.configurable)) and wid:
@@ -347,6 +372,9 @@ class LaunchBarHost:
         PyImGui.separator()
 
         # ---- the item / empty cell under the cursor ----
+        widget_tile = tile is not None and editable and bool(tile.widget_id)
+        if PyImGui.menu_item("Click hides the window", "", hides, widget_tile) and tile:
+            tile.toggles_window = not hides
         sizable = tile is not None and editable
         if PyImGui.menu_item("Grow width", "", False, sizable) and tile:
             bar.resize_tile(tile.id, tile.w + 1, tile.h)
@@ -423,7 +451,14 @@ class LaunchBarHost:
             label, texpath = self._tile_face(bar, tile, meta, fmeta)
             if meta is not None:
                 active = bool(meta.enabled)
-                state = "Active - click to stop" if active else "Inactive - click to launch"
+                if not active:
+                    state = "Inactive - click to launch"
+                elif meta.windows_hidden and tile.shows_window:
+                    state = "Active - click to show the window"
+                elif tile.toggles_window:
+                    state = "Active - click to hide the window"
+                else:
+                    state = "Active - click to stop"
                 tooltip = "%s\n%s\n%s" % (meta.name, meta.category, state)
                 fill = mask if (active and ind_mask_on) else 0
                 ol = outline if (active and ind_outline_on) else 0
@@ -452,12 +487,19 @@ class LaunchBarHost:
 
         # Every tile in a bar shares the same face colors, so push them ONCE around the
         # loop instead of 3 push + 1 pop per tile (the button reads the current style).
-        PyImGui.push_style_color(PyImGui.ImGuiCol.Button, self._col_face)
-        PyImGui.push_style_color(PyImGui.ImGuiCol.ButtonHovered, self._col_face_hover)
-        PyImGui.push_style_color(PyImGui.ImGuiCol.ButtonActive, self._col_face_active)
-        for tile in list(bar.tiles):
-            self._draw_tile(manager, editing, tile, ox, oy, win_pos, dl)
-        PyImGui.pop_style_color(3)
+        style_colors = 0
+        try:
+            PyImGui.push_style_color(PyImGui.ImGuiCol.Button, self._col_face)
+            style_colors += 1
+            PyImGui.push_style_color(PyImGui.ImGuiCol.ButtonHovered, self._col_face_hover)
+            style_colors += 1
+            PyImGui.push_style_color(PyImGui.ImGuiCol.ButtonActive, self._col_face_active)
+            style_colors += 1
+            for tile in list(bar.tiles):
+                self._draw_tile(manager, editing, tile, ox, oy, win_pos, dl)
+        finally:
+            if style_colors:
+                PyImGui.pop_style_color(style_colors)
 
         if editing:
             self._draw_empty_cells(manager, ox, oy, win_pos)
@@ -515,7 +557,10 @@ class LaunchBarHost:
             if widget_id:
                 runtime = getattr(manager, "runtime", None)
                 if runtime is not None:
-                    runtime.toggle(widget_id)
+                    if tile.toggles_window:
+                        runtime.toggle_window(widget_id)
+                    else:
+                        runtime.toggle(widget_id)
             elif action:
                 manager.do_action(action)
             elif function_id:

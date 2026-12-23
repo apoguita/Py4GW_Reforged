@@ -284,7 +284,7 @@ def _draw_help():
         PyImGui.text("Vanquish progress is available once the run is inside the explorable area.")
 
     PyImGui.separator()
-    PyImGui.bullet_text("PrepareForFarm already wires regroup and party-danger callbacks.")
+    PyImGui.bullet_text("Farm preparation wires regroup and party-danger callbacks.")
     PyImGui.bullet_text("Party wipe recovery now jumps to a stable return-to-outpost header.")
     PyImGui.bullet_text("The indoor path has several ambush rooms and pop-up groups.")
 
@@ -386,31 +386,42 @@ def _targeted_missing_patrol_cleanup(bot: "Botting"):
     return True
 
 
+def _take_kurzick_blessing(bot: Botting):
+    """Run the library faction-blessing tree; a failed blessing stops the bot."""
+    from Sources.ApoSource.ApoBottingLib import wrappers as BT
+
+    succeeded = yield from Routines.Yield.RunBehaviorTree(
+        BT.TakeBlessing(pos=COORDS_FOR_PRIEST, faction="kurzick", multi_account=True, log=True)
+    )
+    if not succeeded:
+        ConsoleLog(BOT_NAME, "Kurzick blessing failed.", PySystem.Console.MessageType.Error)
+        bot.helpers.Events.on_unmanaged_fail()
+
+
 def bot_routine(bot: Botting) -> None:
     bot.Events.OnPartyWipeCallback(lambda: OnPartyWipe(bot))
 
     bot.States.AddHeader(BOT_NAME)
     bot.Templates.Multibox_Aggressive()
-    bot.Templates.Routines.PrepareForFarm(map_id_to_travel=OUTPOST_TO_START)
+    bot.Templates.Routines.PrepareForFarm(map_id_to_travel=OUTPOST_TO_START, party_reset_mode="keep")
 
     bot.Party.SetHardMode(True)
     bot.Move.XYAndExitMap(*COORDS_TO_EXIT_OUTPOST, EXPLORABLE_TO_VANQUISH)
     bot.Wait.ForTime(4000)
 
-    current_luxon = Player.GetLuxonData()[0]
-    current_kurzick = Player.GetKurzickData()[0]
-
-    bot.Move.XYAndInteractNPC(*COORDS_FOR_PRIEST)
-    if current_luxon >= current_kurzick:
-        bot.Multibox.SendDialogToTarget(0x84)
-    bot.Multibox.SendDialogToTarget(DIALOG_FOR_PRIEST)
+    bot.Interact.ys_pause_hero_ai()
+    bot.States.AddCustomState(
+        lambda: _take_kurzick_blessing(bot),
+        "Take the Kurzick blessing",
+    )
+    bot.Interact.ys_restore_hero_ai()
 
     bot.States.AddHeader("Start Combat")
     bot.UI.PrintMessageToConsole(BOT_NAME, "Starting Drazach Thicket kill route.")
     bot.Items.UseAllConsumables()
     bot.States.AddManagedCoroutine("DrazachFollowerConsumables", lambda: _upkeep_multibox_consumables(bot))
     bot.States.AddManagedCoroutine("DrazachVanquishWatchdog", lambda: _vanquish_watchdog(bot))
-    bot.Move.FollowAutoPath(Vanquish_Path, "Kill Route")
+    bot.Move.FollowPath(Vanquish_Path, "Kill Route")
     bot.Wait.UntilOutOfCombat()
     bot.States.AddCustomState(
         lambda: _targeted_missing_patrol_cleanup(bot),
