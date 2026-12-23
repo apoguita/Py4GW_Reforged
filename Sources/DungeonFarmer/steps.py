@@ -11,7 +11,6 @@ failure, the *current named step* is restarted. Two rules follow for dungeons:
 
 from __future__ import annotations
 
-import math
 from collections.abc import Callable
 from collections.abc import Sequence
 
@@ -29,6 +28,7 @@ from Py4GWCoreLib.Map import Map
 from Py4GWCoreLib.Party import Party
 from Py4GWCoreLib.Player import Player
 from Py4GWCoreLib.py4gwcorelib_src.BehaviorTree import BehaviorTree
+from Py4GWCoreLib.py4gwcorelib_src.system_settings.auto_click_chests import get_controller
 from Py4GWCoreLib.py4gwcorelib_src.system_settings.loot_filters import LootFilters
 from Py4GWCoreLib.py4gwcorelib_src.Utils import Utils
 from Py4GWCoreLib.Routines import Routines
@@ -53,8 +53,8 @@ BLESSING_EFFECTS = DWARVEN_RAIDER_EFFECTS + ASURAN_BODYGUARD_EFFECTS
 CLEAR_RADIUS = 1100.0
 NPC_SEARCH_RADIUS = 1320.0
 PLATE_RADIUS = 40.0
-PLATE_SEARCH_RADIUS = 150.0
-PLATE_ORDER_INTERVAL_MS = 750
+# Ignoring fights, BTMovement ends 125 short of its target; its last order walks the rest in this time.
+PLATE_SETTLE_MS = 3_000
 # Close enough to click; the interact walks the last steps.
 BEACON_APPROACH = 300.0
 BEACON_TALK_RANGE = 200.0
@@ -67,9 +67,6 @@ GADGET_BY_POSITION_RADIUS = 300.0
 DASH_SPEED = 250.0
 DASH_SLACK_MS = 2000
 CHEST_SEARCH_RADIUS = 4000.0
-CHEST_LOOT_RADIUS = 1000.0
-CHEST_SIDE_STEP = 200.0
-CHEST_ORDER_INTERVAL_MS = 1500
 CHEST_TIMEOUT_MS = 60_000
 QUEST_GIVER_TIMEOUT_MS = 30_000
 PULL_RADIUS = 900.0
@@ -1333,27 +1330,11 @@ def pull_lever(position: Point, gadget_id: int) -> BehaviorTree:
 
 
 def stand_on_plate(plate: Point, hold_ms: int, timeout_ms: int = 60_000) -> BehaviorTree:
-    """Press a Proof plate the way a player does: click it, then make sure the party leader stands on it."""
-    last_order_ms = 0
-    orders = 0
+    """Press a Proof plate: walk the party leader onto it and hold it there for `hold_ms`."""
 
-    def _press() -> BehaviorTree.NodeState:
-        nonlocal last_order_ms, orders
-        moving = Agent.IsMoving(Player.GetAgentID())
-        if orders and not moving and near(plate, PLATE_RADIUS):
-            orders = 0
+    def _on_plate() -> BehaviorTree.NodeState:
+        if near(plate, PLATE_RADIUS) and not Agent.IsMoving(Player.GetAgentID()):
             return _State.SUCCESS
-        now = int(Utils.GetBaseTimestamp())
-        if orders and (moving or now - last_order_ms < PLATE_ORDER_INTERVAL_MS):
-            return _State.RUNNING
-        # Click first. If the click stops short, a plain move covers the last steps.
-        gadget = Routines.Agents.GetNearestGadgetXY(plate[0], plate[1], PLATE_SEARCH_RADIUS)
-        if gadget and orders % 2 == 0:
-            Player.Interact(gadget, False)
-        else:
-            Player.Move(plate[0], plate[1])
-        last_order_ms = now
-        orders += 1
         return _State.RUNNING
 
     return BT.Selector(
@@ -1362,12 +1343,10 @@ def stand_on_plate(plate: Point, hold_ms: int, timeout_ms: int = 60_000) -> Beha
             BT.Sequence(
                 name='Reach Plate',
                 children=[
+                    _walk_straight(plate, tolerance=PLATE_RADIUS, deadline_ms=timeout_ms),
                     BehaviorTree(
                         BehaviorTree.WaitUntilNode(
-                            name='PressPlate',
-                            condition_fn=_press,
-                            throttle_interval_ms=150,
-                            timeout_ms=timeout_ms,
+                            name='OnPlate', condition_fn=_on_plate, throttle_interval_ms=100, timeout_ms=PLATE_SETTLE_MS
                         )
                     ),
                     BT.Wait(hold_ms),
@@ -1556,38 +1535,22 @@ def record_result(dungeon: Dungeon) -> BehaviorTree:
 
 
 def _open_end_chest(gadget_id: int) -> BehaviorTree:
-    """Click the end chest until its loot lands on the ground.
+    """Have the auto-click chests feature open the end chest, kept for the bot until now.
 
-    One click is not enough: anything that moves the player cancels it. After two
-    clicks without loot, the player steps to another side of the chest.
+    The bot reserves the chest (`reserved_gadget_ids`) so the quest reward is claimed first;
+    the request opens it even with the feature switched off.
     """
-    known_items: set[int] | None = None
-    last_order_ms = 0
-    orders = 0
-
     def _open() -> BehaviorTree.NodeState:
-        nonlocal known_items, last_order_ms, orders
         chest = Routines.Agents.GetNearestGadgetByID(gadget_id, CHEST_SEARCH_RADIUS)
         if not chest:
             return _State.RUNNING
-        x, y = Agent.GetXY(chest)
-        items = set(AgentArray.Filter.ByDistance(AgentArray.GetItemArray(), (x, y), CHEST_LOOT_RADIUS))
-        if known_items is None:
-            known_items = items
-        # Only loot that appears next to the player comes from the chest.
-        if orders and near((x, y), CHEST_LOOT_RADIUS) and items - known_items:
+        chests = get_controller()
+        result = chests.request_result(chest)
+        if result == 'opened':
             return _State.SUCCESS
-        now = int(Utils.GetBaseTimestamp())
-        if orders and now - last_order_ms < CHEST_ORDER_INTERVAL_MS:
-            return _State.RUNNING
-        if orders % 3 == 2:
-            angle = math.radians(45 * (orders // 3))
-            Player.Move(x + CHEST_SIDE_STEP * math.cos(angle), y + CHEST_SIDE_STEP * math.sin(angle))
-        else:
-            Player.ChangeTarget(chest)
-            Player.Interact(chest, False)
-        last_order_ms = now
-        orders += 1
+        if result == 'failed':
+            return _State.FAILURE
+        chests.request_open(chest)
         return _State.RUNNING
 
     return BehaviorTree(
