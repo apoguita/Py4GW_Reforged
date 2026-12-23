@@ -2009,7 +2009,11 @@ def UseSummoningStone(index: int, message: SharedMessageStruct):
     # Guard against summon spam:
     # - Summoning Sickness already active
     # - summon ally already alive nearby/party-side
-    if has_summoning_sickness(Player.GetAgentID()) or has_active_party_summon(GLOBAL_CACHE.Party.GetOthers()):
+    # ExtraData[0]: comma-separated names of party allies that are not summons (escorts).
+    excluded_npc_names = tuple(name for name in _extra_data(message)[0].split(",") if name.strip())
+    if has_summoning_sickness(Player.GetAgentID()) or has_active_party_summon(
+        GLOBAL_CACHE.Party.GetOthers(), excluded_npc_names=excluded_npc_names
+    ):
         GLOBAL_CACHE.ShMem.MarkMessageAsFinished(message.ReceiverEmail, index)
         return
 

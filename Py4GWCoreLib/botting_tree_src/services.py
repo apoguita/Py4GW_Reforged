@@ -573,6 +573,7 @@ class BottingTreeServicesMixin:
         log: bool = True,
         only_emails: Sequence[str] | None = None,
         model_ids: Sequence[int] | Callable[[], Sequence[int]] | None = None,
+        excluded_summon_npc_names: Sequence[str] = (),
     ) -> BehaviorTree:
         """Keep one summoning-stone ally active for a multibox party.
 
@@ -588,6 +589,8 @@ class BottingTreeServicesMixin:
         first one they carry is sent as the stone to use. None leaves the choice to
         the receiver's priority. Requests take the whiteboard consumable-use lock, so
         several accounts running this service do not summon at the same moment.
+        ``excluded_summon_npc_names`` names party allies that are not summons (escort
+        NPCs such as Tekks); they are ignored here and by the receiving account.
         """
         state: _SummoningStoneServiceState = {
             "map_id": 0,
@@ -599,6 +602,8 @@ class BottingTreeServicesMixin:
             "next_attempt_ms": 0.0,
         }
         allowed_maps = {int(map_id) for map_id in (map_ids or ()) if int(map_id) > 0}
+        excluded_names = tuple(str(name).strip() for name in excluded_summon_npc_names if str(name).strip())
+        excluded_names_csv = ",".join(excluded_names)
         wanted_emails = (
             {str(email or "").strip() for email in only_emails}
             if only_emails is not None
@@ -721,7 +726,7 @@ class BottingTreeServicesMixin:
             if Routines.Checks.Party.IsPartyWiped():
                 return BehaviorTree.NodeState.RUNNING
 
-            summon_alive = has_active_party_summon()
+            summon_alive = has_active_party_summon(excluded_npc_names=excluded_names)
 
             if summon_alive:
                 if bool(state["recovering"]):
@@ -803,6 +808,7 @@ class BottingTreeServicesMixin:
                     receiver_email,
                     SharedCommandType.UseSummoningStone,
                     (float(stone_model_id), 0.0, 0.0, 0.0),
+                    (excluded_names_csv, "", "", ""),
                 )
                 _log(
                     f"Asking {label} to try a summoning stone ({target_index + 1}/{len(targets)})."
