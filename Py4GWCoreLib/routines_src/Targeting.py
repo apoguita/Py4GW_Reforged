@@ -1,9 +1,24 @@
+from typing import Any, Protocol
 import importlib
 from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
     from ..HeroAI.cache_data import CacheData
+
+class _EffectSkillID(Protocol):
+    skill_id: int
+
+
+class _SkillAttributeReader(Protocol):
+    def GetAttribute(self, skill_id: int) -> int: ...
+
+
+class _SkillMetadataReader(Protocol):
+    Attribute: _SkillAttributeReader
+
+    def GetType(self, skill_id: int) -> tuple[int, str]: ...
+
 
 class _RProxy:
     def __getattr__(self, name: str):
@@ -706,6 +721,57 @@ class Targeting:
         center_adjustment = 1 if exclude_center else 0
         return max(0, len(nearby) - center_adjustment)
 
+
+    @staticmethod
+    def HasWaterMagicHex(agent_id: int) -> bool:
+        from ..Agent import Agent
+        from ..GlobalCache import GLOBAL_CACHE
+        from ..HeroAI.types import SkillType
+        from ..enums_src.GameData_enums import Attribute
+
+        if not agent_id or not Agent.IsValid(agent_id) or not Agent.IsHexed(agent_id):
+            return False
+        effects = cast(list[_EffectSkillID], GLOBAL_CACHE.Effects.GetBuffs(agent_id)
+                       + GLOBAL_CACHE.Effects.GetEffects(agent_id))
+        skills = cast(_SkillMetadataReader, GLOBAL_CACHE.Skill)
+        for effect in effects:
+            skill_id = int(getattr(effect, "skill_id", 0) or 0)
+            if not skill_id:
+                continue
+            skill_type, _ = skills.GetType(skill_id)
+            attribute = skills.Attribute.GetAttribute(skill_id)
+            if (skill_type == SkillType.Hex.value
+                    and attribute == Attribute.WaterMagic.value):
+                return True
+        return False
+
+
+    @staticmethod
+    def PickWaterHexedClusteredTarget(
+        filter_radius: float = Range.Spellcast.value,
+        cluster_radius: float = Range.Nearby.value,
+        min_nearby_others: int = 0,
+    ) -> int:
+        """Reuse the cluster picker with a Water Magic hex candidate filter."""
+        from ..Agent import Agent
+        from ..EnemyBlacklist import EnemyBlacklist
+
+        blacklist = EnemyBlacklist()
+        target = Targeting.PickClusteredTarget(
+            cluster_radius,
+            preferred_condition=lambda agent_id: (
+                Agent.IsValid(agent_id)
+                and not blacklist.is_blacklisted(agent_id)
+                and Targeting.HasWaterMagicHex(agent_id)
+            ),
+            filter_radius=filter_radius,
+        )
+        if (target and min_nearby_others > 0
+                and Targeting.CountNearbyEnemies(target, cluster_radius) < min_nearby_others):
+            return 0
+        return int(target or 0)
+
+
     @staticmethod
     def PickClusteredTarget(
         cluster_radius: float,
@@ -801,6 +867,7 @@ class Targeting:
             ),
         )
         return scored[0]
+
 
 
 #endregion

@@ -3,6 +3,7 @@ from __future__ import annotations
 import random
 from typing import Callable
 from Py4GWCoreLib.routines_src.behaviourtrees_src.items import BTItems
+from Py4GWCoreLib.routines_src.behaviourtrees_src.consumables import BTConsumables
 from Py4GWCoreLib.BottingTree import BottingTree
 from Py4GWCoreLib.py4gwcorelib_src.Settings import Settings
 from Py4GWCoreLib.enums_src.Model_enums import ModelID
@@ -217,7 +218,7 @@ def EnterChahbekMission() -> BehaviorTree:
             ),
             BT.Wait(2_000),
             BT.WaitUntilOnExplorable(timeout_ms=30_000),
-            BTItems.UseConsumable(ModelID.Igneous_Summoning_Stone.value),
+            BTConsumables.Use(ModelID.Igneous_Summoning_Stone.value),
             BT.VanquishNode(
                 name="Clear Chahbek First Path",
                 steps=[

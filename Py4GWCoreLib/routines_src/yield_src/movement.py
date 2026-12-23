@@ -15,7 +15,13 @@ from .player import Player as YieldPlayer
 class Movement:
     @staticmethod
     def StopMovement(log=False):
-        yield from Movement.WalkBackwards(125, log=log)
+        from ...UIManager import UIManager
+
+        # The native keypress pairs its release on the game thread. A timed
+        # Python key hold can be stranded when combat withholds planner ticks.
+        UIManager.Keypress(ControlAction.ControlAction_MoveBackward.value, 0)
+        yield from wait(125)
+        ConsoleLog("StopMovement", "Stopped movement.", Console.MessageType.Info, log=log)
 
     @staticmethod
     def WalkBackwards(duration_ms: int, log=False):
@@ -53,7 +59,15 @@ class Movement:
         stop_on_party_wipe: bool = True,
         map_transition_exit_success: bool = False,
         autopath: bool = True,
+        *,
+        stop_at_tolerance: bool = False,
     ):
+        """Follow waypoints; optionally stop at the final waypoint tolerance.
+
+        Use stop_at_tolerance for interaction destinations whose exact
+        coordinates need not be reached. Existing route callers keep moving
+        through waypoints as before.
+        """
         import random
         from ..Checks import Checks
         from ...Pathing import AutoPathing
@@ -157,6 +171,17 @@ class Movement:
                     ActionQueueManager().ResetAllQueues()
                     return False
 
+            if stop_at_tolerance and idx == len(path_points) - 1:
+                current_pos = Player.GetXY()
+                if custom_exit_condition():
+                    return False
+                if Utils.Distance(current_pos, (target_x, target_y)) <= tolerance:
+                    yield from Movement.StopMovement()
+                    if progress_callback:
+                        progress_callback(1.0)
+                    ConsoleLog("FollowPath", "Final target already within tolerance.", Console.MessageType.Success, log=log)
+                    return True
+
             Player.Move(target_x, target_y)
             ConsoleLog("FollowPath", f"Issued move command to ({target_x}, {target_y}).", Console.MessageType.Debug, log=detailed_log)
 
@@ -192,8 +217,14 @@ class Movement:
 
                 if custom_pause_fn:
                     was_paused = False
+                    pause_stop_issued = False
                     while custom_pause_fn():
                         was_paused = True
+                        if not pause_stop_issued:
+                            # Withholding the next waypoint does not cancel
+                            # the click-to-move destination already in flight.
+                            yield from Movement.StopMovement()
+                            pause_stop_issued = True
                         if not _map_still_valid():
                             return _abort_on_map_invalid("Map changed while movement was paused, aborting.")
                         if custom_exit_condition():
@@ -260,6 +291,14 @@ class Movement:
                 current_x, current_y = Player.GetXY()
                 current_distance = Utils.Distance((current_x, current_y), (target_x, target_y))
 
+                # Arrival must win over the no-progress retry. Otherwise a
+                # fresh offset move can be queued even after reaching tolerance.
+                if current_distance <= tolerance:
+                    if stop_at_tolerance and idx == len(path_points) - 1:
+                        yield from Movement.StopMovement()
+                    ConsoleLog("FollowPath", f"Reached target point {idx+1}/{total_points}.", Console.MessageType.Success, log=log)
+                    break
+
                 if not (current_distance < previous_distance):
                     offset_x = random.uniform(-5, 5)
                     offset_y = random.uniform(-5, 5)
@@ -308,11 +347,7 @@ class Movement:
                 #common
                 previous_distance = current_distance
 
-                if current_distance <= tolerance:
-                    ConsoleLog("FollowPath", f"Reached target point {idx+1}/{total_points}.", Console.MessageType.Success, log=log)
-                    break
-                else:
-                    ConsoleLog("FollowPath", f"Current distance to target: {current_distance}, waiting...", Console.MessageType.Debug, log=detailed_log)
+                ConsoleLog("FollowPath", f"Current distance to target: {current_distance}, waiting...", Console.MessageType.Debug, log=detailed_log)
 
                 yield from wait(250)
 

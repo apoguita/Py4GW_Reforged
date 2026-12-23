@@ -22,41 +22,43 @@ EXAMPLE CODE PATTERNS - Copy these into your own bots!
 1. Query Combat State (Primary API - use this most of the time):
 ----------------------------------------------------------------
 ```python
-from Py4GWCoreLib import CombatEvents, Player, Skillbar
+from Py4GWCoreLib import Agent, CombatEvents, Player, Skillbar
 
-# Check if you can act (not disabled, not knocked down)
-if CombatEvents.CanAct(Player.GetAgentID()):
+# Check if you can act (not disabled, not knocked down, not casting)
+if Agent.CanAct(Player.GetAgentID()):
     Skillbar.UseSkill(1)
 
-# Check enemy's cast
-if CombatEvents.IsCasting(enemy_id):
-    skill = CombatEvents.GetCastingSkill(enemy_id)
+# Check enemy's cast (start time and server cast time come from the packets)
+cast = CombatEvents.GetCast(enemy_id)
+if cast:
     progress = CombatEvents.GetCastProgress(enemy_id)
-    print(f"Enemy casting {skill}, {progress*100:.0f}% done")
+    print(f"Enemy casting {cast.skill_id}, {progress*100:.0f}% done, {Agent.GetRemainingCastTime(enemy_id)}ms left")
 
 # Check who's targeting you
-attackers = CombatEvents.GetAgentsTargeting(Player.GetAgentID())
+attackers = Agent.GetAgetsTargeting(Player.GetAgentID())
 print(f"{len(attackers)} enemies targeting me!")
 ```
 
-2. Callbacks (For reactive, frame-perfect timing):
---------------------------------------------------
+2. Triggers (run on the frame the event is read from the native buffer):
+-------------------------------------------------------------------------
 ```python
 from Py4GWCoreLib import CombatEvents, Player, Skillbar
 
-# React the instant aftercast ends - frame-perfect skill chaining!
-def on_aftercast_done(agent_id):
+# Every trigger gets the native capture timestamp as its last argument.
+def on_aftercast_done(agent_id, timestamp):
     if agent_id == Player.GetAgentID():
         Skillbar.UseSkill(next_skill_slot)
 
-CombatEvents.OnAftercastEnded(on_aftercast_done)
+handle = CombatEvents.OnAftercastEnded(on_aftercast_done)
 
-# React to skill activations
-def on_skill_cast(caster_id, skill_id, target_id):
+def on_skill_cast(caster_id, skill_id, target_id, timestamp):
     if caster_id != Player.GetAgentID():  # Enemy cast
         print(f"Enemy casting skill {skill_id}!")
 
 CombatEvents.OnSkillActivated(on_skill_cast)
+
+# Remove your own trigger when your widget is disabled:
+CombatEvents.RemoveCallback(handle)
 ```
 
 3. Damage Tracking:
@@ -65,7 +67,7 @@ CombatEvents.OnSkillActivated(on_skill_cast)
 from Py4GWCoreLib import CombatEvents, Agent
 
 # NOTE: Damage value is a FRACTION of max HP, not absolute damage!
-def on_damage(target_id, source_id, damage_fraction, skill_id):
+def on_damage(target_id, source_id, damage_fraction, skill_id, timestamp):
     actual_damage = damage_fraction * Agent.GetMaxHealth(target_id)
     print(f"Dealt {actual_damage:.0f} damage")
 
@@ -75,24 +77,24 @@ CombatEvents.OnDamage(on_damage)
 4. Skill Recharge Tracking (Build Enemy Skillbars!):
 ----------------------------------------------------
 ```python
-from Py4GWCoreLib import CombatEvents, Skill
+from Py4GWCoreLib import Agent, CombatEvents, Skill
 
 # See what skills an enemy has used
-observed = CombatEvents.GetObservedSkills(enemy_id)
+observed = Agent.GetObservedSkillbar(enemy_id)
 print(f"Enemy has used {len(observed)} different skills")
 
 # Check if a specific skill is on cooldown
-if CombatEvents.IsSkillRecharging(enemy_id, dangerous_skill_id):
-    remaining = CombatEvents.GetSkillRechargeRemaining(enemy_id, dangerous_skill_id)
+if Agent.IsSkillOnCooldown(enemy_id, dangerous_skill_id):
+    remaining = Agent.GetRemainingRechargeTime(enemy_id, dangerous_skill_id)
     # Check if it's an estimate (enemies) or actual server data (player/heroes)
-    is_estimated = CombatEvents.IsRechargeEstimated(enemy_id, dangerous_skill_id)
+    is_estimated = Agent.IsCooldownEstimated(enemy_id, dangerous_skill_id)
     if is_estimated:
         print(f"Skill on cooldown for ~{remaining}ms (estimated, no modifiers)")
     else:
         print(f"Skill on cooldown for {remaining}ms (exact)")
 
 # React to skill recharges with callbacks
-def on_skill_ready(agent_id, skill_id):
+def on_skill_ready(agent_id, skill_id, timestamp):
     print(f"Agent {agent_id}'s {Skill.GetName(skill_id)} is ready!")
 
 CombatEvents.OnSkillRecharged(on_skill_ready)
@@ -105,23 +107,24 @@ CombatEvents.OnSkillRecharged(on_skill_ready)
 5. Stance Detection:
 --------------------
 ```python
-from Py4GWCoreLib import CombatEvents, Skill
+from Py4GWCoreLib import Agent, Skill
 
-if CombatEvents.HasStance(enemy_id):
-    stance_id = CombatEvents.GetStance(enemy_id)
-    remaining = CombatEvents.GetStanceRemaining(enemy_id)
+if Agent.HasStance(enemy_id):
+    stance_id = Agent.GetStanceID(enemy_id)
+    remaining = Agent.GetStanceCooldown(enemy_id)
     print(f"Enemy has {Skill.GetName(stance_id)} for {remaining}ms")
 ```
 
 See Also:
 ---------
-- CombatEventQueue.py: Main module with full API documentation
-- CombatEvents_Guide.md: Beginner-friendly guide with more examples
-- py_combat_events.h/.cpp: C++ packet handling (for advanced users)
+- Py4GWCoreLib/CombatEvents.py: public API
+- Py4GWCoreLib/CombatEventQueue_src/helpers.py: per-agent state built from the events
+- Native: src/listeners/agent_events_listener.cpp (packet capture)
 """
 
 from Py4GWCoreLib import *
-from Py4GWCoreLib.CombatEvents import CombatEvents as CombatEvents, EventType
+from Py4GWCoreLib.CombatEvents import CombatEventQueue, CombatEvents, EventType
+import PySystem
 from typing import List, Optional
 import time
 
@@ -157,6 +160,7 @@ class TesterState:
         # Event logging
         self.event_log = EventLog()
         self.callbacks_registered = False
+        self.callback_handles: List[int] = []
 
         # Filters
         self.show_skill_events = True
@@ -230,7 +234,7 @@ def should_log_agent(agent_id: int) -> bool:
 # Event Callbacks - These demonstrate how to use the callback API
 # ============================================================================
 
-def on_skill_activated(caster_id: int, skill_id: int, target_id: int):
+def on_skill_activated(caster_id: int, skill_id: int, target_id: int, timestamp: int):
     """Called when any agent starts casting a skill."""
     if state.show_skill_events and should_log_agent(caster_id):
         caster = get_agent_name(caster_id)
@@ -239,7 +243,7 @@ def on_skill_activated(caster_id: int, skill_id: int, target_id: int):
         state.event_log.add("SKILL", f"{caster} casting {skill} -> {target}")
 
 
-def on_skill_finished(agent_id: int, skill_id: int):
+def on_skill_finished(agent_id: int, skill_id: int, timestamp: int):
     """Called when a skill cast completes successfully."""
     if state.show_skill_events and should_log_agent(agent_id):
         agent = get_agent_name(agent_id)
@@ -247,7 +251,7 @@ def on_skill_finished(agent_id: int, skill_id: int):
         state.event_log.add("SKILL", f"{agent} FINISHED {skill}")
 
 
-def on_skill_interrupted(agent_id: int, skill_id: int):
+def on_skill_interrupted(agent_id: int, skill_id: int, timestamp: int):
     """Called when a skill cast is interrupted."""
     if state.show_skill_events and should_log_agent(agent_id):
         agent = get_agent_name(agent_id)
@@ -255,7 +259,7 @@ def on_skill_interrupted(agent_id: int, skill_id: int):
         state.event_log.add("SKILL", f"{agent} INTERRUPTED {skill}")
 
 
-def on_attack_started(attacker_id: int, target_id: int):
+def on_attack_started(attacker_id: int, target_id: int, timestamp: int):
     """Called when an agent starts auto-attacking."""
     if state.show_attack_events and should_log_agent(attacker_id):
         attacker = get_agent_name(attacker_id)
@@ -263,7 +267,7 @@ def on_attack_started(attacker_id: int, target_id: int):
         state.event_log.add("ATTACK", f"{attacker} attack -> {target}")
 
 
-def on_aftercast_ended(agent_id: int):
+def on_aftercast_ended(agent_id: int, timestamp: int):
     """
     Called when an agent can act again after aftercast.
 
@@ -275,14 +279,14 @@ def on_aftercast_ended(agent_id: int):
         state.event_log.add("STATE", f"{agent} CAN ACT")
 
 
-def on_knockdown(agent_id: int, duration: float):
+def on_knockdown(agent_id: int, duration: float, timestamp: int):
     """Called when an agent is knocked down."""
     if state.show_knockdown_events and should_log_agent(agent_id):
         agent = get_agent_name(agent_id)
         state.event_log.add("KD", f"{agent} knocked down for {duration:.2f}s")
 
 
-def on_damage(target_id: int, source_id: int, damage_fraction: float, skill_id: int):
+def on_damage(target_id: int, source_id: int, damage_fraction: float, skill_id: int, timestamp: int):
     """
     Called when damage is dealt.
 
@@ -322,7 +326,7 @@ def on_damage(target_id: int, source_id: int, damage_fraction: float, skill_id: 
             state.damage_received_from_source[source_id] = state.damage_received_from_source.get(source_id, 0) + actual_dmg
 
 
-def on_skill_recharge_started(agent_id: int, skill_id: int, recharge_ms: int):
+def on_skill_recharge_started(agent_id: int, skill_id: int, recharge_ms: int, timestamp: int):
     """Called when a skill goes on cooldown."""
     if state.show_recharge_events:
         agent = get_agent_name(agent_id)
@@ -335,7 +339,7 @@ def on_skill_recharge_started(agent_id: int, skill_id: int, recharge_ms: int):
             state.event_log.add("RECHARGE", f"{agent} {skill} on cooldown ({recharge_ms/1000:.1f}s)")
 
 
-def on_skill_recharged(agent_id: int, skill_id: int):
+def on_skill_recharged(agent_id: int, skill_id: int, timestamp: int):
     """Called when a skill comes off cooldown."""
     if state.show_recharge_events:
         agent = get_agent_name(agent_id)
@@ -358,26 +362,23 @@ def register_callbacks():
         return
 
     try:
-        # Skill events
-        CombatEvents.OnSkillActivated(on_skill_activated)
-        CombatEvents.OnSkillFinished(on_skill_finished)
-        CombatEvents.OnSkillInterrupted(on_skill_interrupted)
-
-        # Attack events
-        CombatEvents.OnAttackStarted(on_attack_started)
-
-        # State events - THIS IS THE KEY ONE FOR SKILL CHAINING!
-        CombatEvents.OnAftercastEnded(on_aftercast_ended)
-
-        # Knockdown events
-        CombatEvents.OnKnockdown(on_knockdown)
-
-        # Damage events
-        CombatEvents.OnDamage(on_damage)
-
-        # Skill recharge tracking
-        CombatEvents.OnSkillRechargeStarted(on_skill_recharge_started)
-        CombatEvents.OnSkillRecharged(on_skill_recharged)
+        state.callback_handles = [
+            # Skill events
+            CombatEvents.OnSkillActivated(on_skill_activated),
+            CombatEvents.OnSkillFinished(on_skill_finished),
+            CombatEvents.OnSkillInterrupted(on_skill_interrupted),
+            # Attack events
+            CombatEvents.OnAttackStarted(on_attack_started),
+            # State events - THIS IS THE KEY ONE FOR SKILL CHAINING!
+            CombatEvents.OnAftercastEnded(on_aftercast_ended),
+            # Knockdown events
+            CombatEvents.OnKnockdown(on_knockdown),
+            # Damage events
+            CombatEvents.OnDamage(on_damage),
+            # Skill recharge tracking
+            CombatEvents.OnSkillRechargeStarted(on_skill_recharge_started),
+            CombatEvents.OnSkillRecharged(on_skill_recharged),
+        ]
 
         state.callbacks_registered = True
         state.event_log.add("SYSTEM", "Callbacks registered successfully")
@@ -386,9 +387,11 @@ def register_callbacks():
 
 
 def unregister_callbacks():
-    """Clear all callbacks."""
+    """Remove this widget's callbacks; other scripts' callbacks are left alone."""
     try:
-        CombatEvents.ClearCallbacks()
+        for handle in state.callback_handles:
+            CombatEvents.RemoveCallback(handle)
+        state.callback_handles = []
         state.callbacks_registered = False
         state.event_log.add("SYSTEM", "Callbacks cleared")
     except Exception as e:
@@ -420,18 +423,19 @@ def draw_event_log_tab():
     """Draw the event log tab - shows real-time events from callbacks."""
     # Status display
     try:
-        import PyAgentEvents
-        queue = PyCombatEvents.GetCombatEventQueue()
-        is_init = queue.IsInitialized()
+        capture_on = CombatEventQueue.IsEnabled()
+        library_on = CombatEvents.IsEnabled()
         raw_events = CombatEvents.GetEvents()
 
-        if is_init:
+        if capture_on and library_on:
             PyImGui.text_colored(f"Combat Events: ACTIVE ({len(raw_events)} events captured)", (100, 255, 100, 255))
+        elif not capture_on:
+            PyImGui.text_colored("Combat Events: native 'agent_events' listener is OFF", (255, 100, 100, 255))
         else:
-            PyImGui.text_colored("Combat Events: NOT INITIALIZED", (255, 100, 100, 255))
-            if PyImGui.button("Initialize"):
-                queue.Initialize()
-                state.event_log.add("SYSTEM", "C++ hooks initialized")
+            PyImGui.text_colored("Combat Events: library disabled", (255, 100, 100, 255))
+            if PyImGui.button("Enable"):
+                CombatEvents.Enable()
+                state.event_log.add("SYSTEM", "CombatEvents enabled")
     except Exception as e:
         PyImGui.text_colored(f"Error: {e}", (255, 0, 0, 255))
 
@@ -723,8 +727,7 @@ def draw_skill_recharges_tab():
     if PyImGui.begin_child("SkillRechargesChild", (0, 400), True, 0):
         # Debug: Show current tick count
         try:
-            import ctypes
-            current_tick = ctypes.windll.kernel32.GetTickCount()
+            current_tick = PySystem.get_tick_count64()
             PyImGui.text_colored(f"Current tick: {current_tick}", (150, 150, 150, 255))
         except:
             pass
@@ -781,8 +784,7 @@ def draw_skill_recharges_tab():
         if PyImGui.collapsing_header("Debug: Raw Recharge Data"):
             try:
                 from Py4GWCoreLib.CombatEventQueue_src.helpers import _recharges, _tracked_agents
-                import ctypes
-                now = ctypes.windll.kernel32.GetTickCount()
+                now = PySystem.get_tick_count64()
 
                 # Show tracked agents (those that receive actual recharge packets)
                 PyImGui.text(f"  Tracked agents (server data): {list(_tracked_agents)}")
@@ -790,11 +792,7 @@ def draw_skill_recharges_tab():
                 if agent_id in _recharges:
                     for sid, data in _recharges[agent_id].items():
                         skill_name = get_skill_name(sid)
-                        if len(data) == 4:
-                            start, dur, end, is_est = data
-                        else:
-                            start, dur, end = data
-                            is_est = False
+                        start, dur, end, is_est = data
                         time_left = end - now
                         est_marker = " (EST)" if is_est else ""
                         PyImGui.text(f"  {skill_name}{est_marker}: start={start}, dur={dur}, end={end}")
@@ -947,8 +945,7 @@ def draw_debug_tab():
                     PyImGui.text("  No SKILL_RECHARGE events in buffer")
                 else:
                     PyImGui.text(f"  Found {len(recharge_events)} recharge events:")
-                    import ctypes
-                    now = ctypes.windll.kernel32.GetTickCount()
+                    now = PySystem.get_tick_count64()
                     for ts, etype, agent, val, _, fval in recharge_events[-10:]:  # Show last 10
                         etype_name = "RECHARGE" if etype == EventType.SKILL_RECHARGE else "RECHARGED"
                         skill_name = get_skill_name(val)
@@ -1040,11 +1037,7 @@ def draw_debug_tab():
                         for skill_id, data in skills.items():
                             if shown >= 10:
                                 break
-                            if len(data) == 4:
-                                _, _, end, is_estimated = data
-                            else:
-                                _, _, end = data
-                                is_estimated = False
+                            _, _, end, is_estimated = data
                             remaining = max(0, int(end - PySystem.get_tick_count64()))
                             est_marker = " estimated" if is_estimated else ""
                             PyImGui.text(f"    {get_agent_name(agent_id)}: {get_skill_name(skill_id)} {remaining}ms{est_marker}")
@@ -1174,6 +1167,11 @@ def tooltip():
     PyImGui.bullet_text("Developed by HamsterSerious")
 
     PyImGui.end_tooltip()
+
+
+def on_disable():
+    """Widget switched off: drop this widget's callbacks."""
+    unregister_callbacks()
 
 
 def main():
