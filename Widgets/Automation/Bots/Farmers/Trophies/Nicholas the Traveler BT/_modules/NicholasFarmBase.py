@@ -31,6 +31,7 @@ from .NicholasFarms import (
 MODULE_NAME = "Nicholas Farm Base"
 
 _PREPARED_ATTR = "_nicholas_manager_prepared_farm_key"
+_PREPARED_EXCHANGE_ATTR = "_nicholas_manager_prepared_exchange_key"
 _PORTAL_READY_KEY = "__nicholas_manager_portal_ready"
 _TARGET_REACHED_FARM_KEY = ""
 
@@ -837,6 +838,8 @@ def _enter_challenge_and_wait_for_explorable(
 def _range_for_farm(farm: FarmDefinition) -> float:
     if farm.clear_radius == "Spirit":
         return Range.Spirit.value
+    if farm.clear_radius == "Spellcast":
+        return Range.Spellcast.value
     return Range.Earshot.value
 
 
@@ -858,25 +861,77 @@ def reset_prepare_session(tree: BottingTree) -> None:
     _TARGET_REACHED_FARM_KEY = ""
 
 
+def reset_exchange_prepare_session(tree: BottingTree) -> None:
+    """
+    Forget the one-time exchange party preparation.
+
+    Kept separate from reset_prepare_session on purpose: that one also clears the
+    farm's target-reached marker, which has to survive an exchange stop while the
+    farm routine is still running.
+    """
+    setattr(tree, _PREPARED_EXCHANGE_ATTR, "")
+
+
+def party_setup_steps(
+    tree: BottingTree,
+    target_map_id: int,
+) -> list[BehaviorTree]:
+    """
+    Party setup shared by the farm and the exchange.
+
+    Leave the current party, travel to the outpost the routine starts from, then
+    summon and invite the multibox accounts through CreateParty. The aggressive
+    HeroAI profile goes first so the followers fight along the route; Hard Mode
+    is turned off because Nicholas routes assume Normal Mode.
+    """
+    return [
+        tree.Config.Aggressive(
+            multi_account=True,
+            account_isolation=False,
+            auto_loot=True,
+            resurrection_scroll=False,
+            reset_hero_ai=True,
+        ),
+        BT.LeaveParty(),
+        BT.Travel(
+            target_map_id=int(target_map_id),
+            random_travel=True,
+            log=True,
+        ),
+        BT.CreateParty(
+            multibox_invite=True,
+            timeout_ms=20_000,
+            log=True,
+        ),
+        BT.SetHardMode(
+            hard_mode=False,
+            log=False,
+        ),
+    ]
+
+
 def _is_prepare_session_ready(
     tree: BottingTree,
     farm: FarmDefinition,
+    attr: str = _PREPARED_ATTR,
 ) -> bool:
-    return str(getattr(tree, _PREPARED_ATTR, "") or "") == str(farm.key)
+    return str(getattr(tree, attr, "") or "") == str(farm.key)
 
 
 def _prepared_session_check(
     tree: BottingTree,
     farm: FarmDefinition,
+    attr: str = _PREPARED_ATTR,
+    name: str = "Farm Party Already Prepared",
 ) -> BehaviorTree:
     def _check(_node: BehaviorTree.Node) -> BehaviorTree.NodeState:
-        if _is_prepare_session_ready(tree, farm):
+        if _is_prepare_session_ready(tree, farm, attr):
             return BehaviorTree.NodeState.SUCCESS
         return BehaviorTree.NodeState.FAILURE
 
     return BehaviorTree(
         BehaviorTree.ActionNode(
-            name="Farm Party Already Prepared",
+            name=name,
             action_fn=_check,
             aftercast_ms=0,
         )
@@ -886,14 +941,16 @@ def _prepared_session_check(
 def _mark_prepare_session_ready(
     tree: BottingTree,
     farm: FarmDefinition,
+    attr: str = _PREPARED_ATTR,
+    name: str = "Remember Farm Party Preparation",
 ) -> BehaviorTree:
     def _mark(_node: BehaviorTree.Node) -> BehaviorTree.NodeState:
-        setattr(tree, _PREPARED_ATTR, str(farm.key))
+        setattr(tree, attr, str(farm.key))
         return BehaviorTree.NodeState.SUCCESS
 
     return BehaviorTree(
         BehaviorTree.ActionNode(
-            name="Remember Farm Party Preparation",
+            name=name,
             action_fn=_mark,
             aftercast_ms=0,
         )
@@ -935,34 +992,50 @@ def prepare_farm(
                 name="Initial Farm Setup",
                 children=[
                     disable_merchant_rules_all_accounts(),
-                    tree.Config.Aggressive(
-                        multi_account=True,
-                        account_isolation=False,
-                        auto_loot=True,
-                        resurrection_scroll=False,
-                        reset_hero_ai=True,
-                    ),
-                    BT.LeaveParty(),
-                    BT.Travel(
-                        target_map_id=farm.outpost_map_id,
-                        random_travel=True,
-                        log=True,
-                    ),
-                    BT.CreateParty(
-                        multibox_invite=True,
-                        timeout_ms=20_000,
-                        log=True,
-                    ),
-                    BT.SetHardMode(
-                        hard_mode=False,
-                        log=False,
-                    ),
+                    *party_setup_steps(tree, farm.outpost_map_id),
 
                     # Party first: farm_party_accounts() can now identify every
                     # farming client before we push/verify the LIVE loot model.
                     whitelist_farm_item_all_accounts(farm),
 
                     _mark_prepare_session_ready(tree, farm),
+                ],
+            ),
+        ],
+    )
+
+
+def prepare_exchange_party(tree: BottingTree, farm: FarmDefinition) -> BehaviorTree:
+    """
+    One-time setup per manual exchange Start.
+
+    The exchange walks into an explorable map, and only accounts already in the
+    leader's party follow it through the portal. Without this step the leader
+    would exchange alone while the rest of the multibox kept their trophies.
+
+    Same party steps as the farm, aimed at the exchange outpost instead of the
+    farm outpost. The prepared marker lives on the tree under its own attribute,
+    so a named-step recovery does not disband and rebuild the party mid-route.
+    """
+    return BT.Selector(
+        name="Prepare Exchange Party",
+        children=[
+            _prepared_session_check(
+                tree,
+                farm,
+                attr=_PREPARED_EXCHANGE_ATTR,
+                name="Exchange Party Already Prepared",
+            ),
+            BT.Sequence(
+                name="Initial Exchange Setup",
+                children=[
+                    *party_setup_steps(tree, farm.exchange_town_map_id),
+                    _mark_prepare_session_ready(
+                        tree,
+                        farm,
+                        attr=_PREPARED_EXCHANGE_ATTR,
+                        name="Remember Exchange Party Preparation",
+                    ),
                 ],
             ),
         ],
@@ -1228,6 +1301,56 @@ def check_target_item_count(
     )
 
 
+# --- Optional guild hall return ---------------------------------------------
+#
+# After a completed run the party used to stay in the starting outpost. The trip
+# to the guild hall is a saved, opt-in choice, so the previous behaviour remains
+# the default and the decision is visible in the widget instead of being implied
+# by the cleanup.
+
+_GH_TRAVEL_TIMEOUT_MS = 30_000
+
+# The widget owns the settings file; this module only asks it for the option, so
+# neither the ini path nor a forced save is repeated here.
+_guild_hall_option: Callable[[], bool] | None = None
+
+
+def bind_guild_hall_option(reader: Callable[[], bool]) -> None:
+    """Receive the guild hall option from the widget that owns the settings."""
+    global _guild_hall_option
+    _guild_hall_option = reader
+
+
+def travel_to_guild_hall_enabled() -> bool:
+    """Whether a finished run should move the party into its guild hall."""
+    if _guild_hall_option is None:
+        return False
+    return bool(_guild_hall_option())
+
+
+def travel_to_guild_hall() -> BehaviorTree:
+    """
+    Move the party into its guild hall when the widget's option is on.
+
+    Only the party leader travels: the rest of the party moves with it, so one
+    request is enough. The trip itself is the library's `TravelGH`, and the two
+    options it is given keep this cleanup best effort: an account without a guild
+    has no hall to travel to, and a trip that does not complete must not stop the
+    stop sequence.
+    """
+    if not travel_to_guild_hall_enabled():
+        return BehaviorTree(
+            BehaviorTree.SucceederNode(name="Guild Hall Travel Disabled")
+        )
+
+    return BT.TravelGH(
+        log=True,
+        timeout=_GH_TRAVEL_TIMEOUT_MS,
+        skip_without_guild=True,
+        fail_on_timeout=False,
+    )
+
+
 def handle_target_reached(
     *,
     tree_getter: Callable[[], BottingTree],
@@ -1238,9 +1361,10 @@ def handle_target_reached(
 
     The count step only marks the target as reached. This step then:
       - does nothing when the target is not pending;
-      - if already in the configured outpost, stops directly;
-      - otherwise waits for combat to settle, resigns the multibox party,
-        waits for the starting outpost to load, then stops the BottingTree.
+      - if already in the configured outpost, skips the resign and stops;
+      - otherwise waits for combat to settle, resigns the multibox party and
+        waits for the starting outpost to load;
+      - then stops the BottingTree.
 
     Stopping only after the resign/map-load sequence prevents BottingTree.Stop()
     from cancelling the cleanup before /resign can be dispatched.
@@ -1287,6 +1411,7 @@ def handle_target_reached(
                         )
                     ),
                     return_to_outpost_if_needed(farm),
+                    travel_to_guild_hall(),
                     BehaviorTree(
                         BehaviorTree.ActionNode(
                             name=f"Stop After Target Cleanup - {farm.name}",
@@ -2467,6 +2592,7 @@ def build_nicholas_exchange(farm: FarmDefinition) -> BehaviorTree:
 
 def build_exchange_steps(
     farm: FarmDefinition,
+    tree_getter: Callable[[], BottingTree],
 ) -> list[tuple[str, Callable[[], BehaviorTree]]]:
     """
     Build the Nicholas exchange as granular planner steps.
@@ -2474,6 +2600,9 @@ def build_exchange_steps(
     Every route waypoint is a separate step. Zone changes remain explicit
     MoveAndExitMap steps and every route point is guarded by the map on which it
     belongs.
+
+    The party is assembled first: the exchange leaves the outpost through a
+    portal, so the accounts have to be grouped before the route starts.
     """
     if not farm.exchange_available:
         return [
@@ -2490,6 +2619,10 @@ def build_exchange_steps(
         (
             "Disable MerchantRules",
             disable_merchant_rules_all_accounts,
+        ),
+        (
+            "Prepare Exchange Party",
+            lambda: prepare_exchange_party(tree_getter(), farm),
         ),
     ]
 

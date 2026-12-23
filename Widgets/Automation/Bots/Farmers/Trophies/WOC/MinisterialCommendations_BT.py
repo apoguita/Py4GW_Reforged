@@ -26,6 +26,7 @@ from Py4GWCoreLib.py4gwcorelib_src.Settings import Settings
 from Py4GWCoreLib.py4gwcorelib_src.Utils import Utils
 from Py4GWCoreLib.py4gwcorelib_src.system_settings.loot_filters.controller import LootFilters
 from Py4GWCoreLib.routines_src.BehaviourTrees import BT as RoutinesBT
+from Py4GWCoreLib.routines_src.behaviourtrees_src.consumables import BTConsumables
 from Py4GWCoreLib.routines_src.behaviourtrees_src.items import BTItems
 from Py4GWCoreLib.routines_src.behaviourtrees_src.shared import BTShared
 from Sources.ApoSource.ApoBottingLib import wrappers as BT
@@ -56,7 +57,7 @@ PLAYER_BUILDS_BY_PRIMARY = {
     'Necromancer': 'OAFUYCqWVyS4k9F8E7gUizB5iwF',
     'Mesmer': 'OQFUAixS1qS4k9F8E7gUioA5iwF',
     'Elementalist': 'OgFUwi1S1qS4k9F8E7gUitT5iwF',
-    'Assassin': 'OwFkQpV63OG0dZfBPxOYDkLTuIcB',
+    'Assassin': 'OwFkQdV6XOqEOZfBPxOIloLTuYAA',
     'Ritualist': 'OAGkQGhLlWpEOZfBPxOIlo0UuIcB',
     'Paragon': 'OQGjgOUcFT4k9F8E7gUiBA5iwF',
     'Dervish': 'OgGlwWrJlWpqFhT2XwTsDSJSglL29B',
@@ -1944,7 +1945,7 @@ def InitializeBot() -> BehaviorTree:
             ),
             # Also requested at the loot step; doing it here makes the live filter
             # (and its diagnostics) reflect the bot's intent from the start.
-            _want_commendations_node(),
+            BTItems.AddModelToLootWhitelist(MINISTERIAL_COMMENDATION),
             _log_message_node('Ministerial Commendations BT initialized.'),
         ],
     )
@@ -1962,48 +1963,11 @@ def PrepareInKaineng() -> BehaviorTree:
         ],
     )
 
-
-def _move_to_mission_npc_smooth() -> BehaviorTree:
-    """
-    Kaineng-only movement to the A Chance Encounter NPC.
-
-    The generic Apo wrapper currently fixes stall_threshold_ms at 500ms.
-    Here we call the native movement primitive directly so a short period
-    without measurable progress does not cause repeated jitter/nudge commands.
-    """
-    return BT.Sequence(
-        name='Smooth Kaineng Mission NPC Approach',
-        children=[
-            RoutinesBT.Movement.Move(
-                x=2240.0,
-                y=-1264.0,
-                tolerance=150.0,
-                timeout_ms=45_000,
-                stall_threshold_ms=2_000,
-                pause_on_combat=False,
-                avoid_obstacles=False,
-                ignore_destination_obstacles=True,
-                ignore_destination_npcs=True,
-                ignore_destination_gadgets=True,
-                log=_logging_enabled,
-            ),
-            BT.Wait(125),
-            BT.TargetNearestAndSendDialog(
-                pos=(2240.0, -1264.0),
-                dialog_id=MISSION_DIALOG,
-                target_distance=Range.Nearby.value,
-                log=_logging_enabled,
-                multi_account=False,
-            ),
-        ],
-    )
-
-
 def EnterAChanceEncounter() -> BehaviorTree:
     def _eat_cupcake_if_enabled(_node: BehaviorTree.Node) -> BehaviorTree:
         # The mission is far shorter than the cupcake buff, so one use on entry is enough.
         if _use_cupcake:
-            return BTItems.UseConsumable(BIRTHDAY_CUPCAKE)
+            return BTConsumables.Use(BIRTHDAY_CUPCAKE)
         return BT.Succeeder('Birthday Cupcake Disabled')
 
     def _approach_if_needed(_node: BehaviorTree.Node) -> BehaviorTree:
@@ -2031,7 +1995,13 @@ def EnterAChanceEncounter() -> BehaviorTree:
             PrepareHeroSkillbarsForQuest(),
             _mark_run_statistics_start_node(),
             BT.Subtree('Optional Kaineng Approach', _approach_if_needed),
-            _move_to_mission_npc_smooth(),
+            BT.MoveAndDialog(
+                            pos=(2240.0, -1264.0),
+                            dialog_id=MISSION_DIALOG,
+                            target_distance=Range.Nearby.value,
+                            log=_logging_enabled,
+                            multi_account=False,
+                        ),
             BT.WaitForMapLoad(A_CHANCE_ENCOUNTER, timeout_ms=45_000),
             BT.Subtree('Optional Birthday Cupcake', _eat_cupcake_if_enabled),
         ],
@@ -2865,6 +2835,7 @@ def SpikeMinistryOfPurity() -> BehaviorTree:
             _player_skill_node(2, name='Player: Hundred Blades'),
             BT.Wait(250),
             _player_skill_node(4,target=lambda: _nearest_enemy(Player.GetXY(), 200.0),name='Player: Whirlwind Attack',),
+            BT.UnflagAllHeroes(),
             BT.Wait(3_000),
         ],
     )
@@ -2968,33 +2939,11 @@ def WaitForRequestedLoot() -> BehaviorTree:
     )
 
 
-def _want_commendations_node() -> BehaviorTree:
-    """Make the live LootFilter want commendations regardless of the user's saved filter."""
-
-    def _add(_node: BehaviorTree.Node) -> BehaviorTree.NodeState:
-        # Live-only and idempotent; never written to the user's saved loot config.
-        loot_filters = LootFilters()
-        loot_filters.add_model(MINISTERIAL_COMMENDATION)
-        _log(
-            'LootFilter now wants Ministerial Commendations '
-            f'(script-added models={len(loot_filters.live.added_model_ids)}).'
-        )
-        return BehaviorTree.NodeState.SUCCESS
-
-    return BehaviorTree(
-        BehaviorTree.ActionNode(
-            name='LootFilter: Want Ministerial Commendations',
-            action_fn=_add,
-            aftercast_ms=0,
-        )
-    )
-
-
 def LootAndReturn() -> BehaviorTree:
     return BT.Sequence(
         name='Loot Commendations And Return',
         children=[
-            _want_commendations_node(),
+            BTItems.AddModelToLootWhitelist(MINISTERIAL_COMMENDATION),
             # Headless HeroAI remains the sole loot owner.
             BottingTree.EnableHeroAITree(reset_runtime=True),
             BottingTree.DisableCombatTree(),
@@ -3012,6 +2961,7 @@ def LootAndReturn() -> BehaviorTree:
 
             BT.Travel(
                 target_map_id=KAINENG_CENTER,
+                random_travel=True,
                 log=_logging_enabled,
             ),
             BT.WaitForMapLoad(KAINENG_CENTER, timeout_ms=45_000),

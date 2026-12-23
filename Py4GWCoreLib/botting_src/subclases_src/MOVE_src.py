@@ -33,6 +33,7 @@ class _MOVE:
         forced_timeout=-1,
         autopath: bool = True,
         fail_on_unmanaged: bool = True,
+        progress_callback: "Optional[Callable[[float], None]]" = None,
     ) -> Generator[Any, Any, bool]:
         from ...Routines import Routines
         from ...Map import Map
@@ -129,6 +130,7 @@ class _MOVE:
             tolerance=self._config.config_properties.movement_tolerance.get("value"),
             map_transition_exit_success=True,
             autopath=autopath,
+            progress_callback=progress_callback,
         )
 
         self._config.config_properties.follow_path_succeeded.set_now("value", success_movement)
@@ -221,12 +223,94 @@ class _MOVE:
         yield from self.parent.Interact._coro_with_item_at_xy(x, y)
 
 
-    def _coro_follow_path(self, path: List[Tuple[float, float]]) -> Generator[Any, Any, bool]:
-        yield from self._coro_set_path_to(path)
-        result = yield from self._coro_follow_path_to(autopath=False)
+    # Restart-safe path progress for the Botting (FSM) layer. This is the only
+    # progress store for FollowPath/FollowAutoPath resume_key callers here; the
+    # behavior-tree layer keeps its own records in BTMovement (bt_move_path_progress).
+    def _resume_progress_store(self) -> dict[str, dict[str, int]]:
+        store = getattr(self._config, "_restart_safe_path_progress", None)
+        if not isinstance(store, dict):
+            store = {}
+            setattr(self._config, "_restart_safe_path_progress", store)
+        return store
+
+    def _record_resume_progress(self, resume_key: str, next_index: int) -> None:
+        from ...Map import Map
+
+        self._resume_progress_store()[str(resume_key)] = {
+            "map_id": int(Map.GetMapID()),
+            "instance_uptime": int(Map.GetInstanceUptime() or 0),
+            "next_index": int(next_index),
+        }
+
+    def _resume_start_index(self, resume_key: str, path_points: List[Tuple[float, float]]) -> Optional[int]:
+        """Return the index to resume from, or None when the path is already complete."""
+        from ...Map import Map
+        from ...Player import Player
+        from ...Py4GWcorelib import Utils
+
+        current_map_id = int(Map.GetMapID())
+        current_uptime = int(Map.GetInstanceUptime() or 0)
+        record = self._resume_progress_store().get(str(resume_key))
+        floor_index = 0
+        if isinstance(record, dict) and int(record.get("map_id", -1)) == current_map_id:
+            saved_uptime = int(record.get("instance_uptime", 0) or 0)
+            if current_uptime + 1_000 >= saved_uptime:
+                floor_index = max(0, min(int(record.get("next_index", 0) or 0), len(path_points)))
+
+        current_xy = Player.GetXY()
+        if floor_index >= len(path_points):
+            tolerance = float(self._config.config_properties.movement_tolerance.get("value"))
+            if Utils.Distance(current_xy, path_points[-1]) <= tolerance:
+                return None
+            floor_index = 0
+
+        start_index = min(
+            range(floor_index, len(path_points)),
+            key=lambda index: Utils.Distance(current_xy, path_points[index]),
+        )
+        self._record_resume_progress(resume_key, start_index)
+        return start_index
+
+    def _coro_follow_path(
+        self,
+        path: List[Tuple[float, float]],
+        resume_key: Optional[str] = None,
+    ) -> Generator[Any, Any, bool]:
+        """Follow an ordered path, optionally preserving forward progress."""
+        path_points = list(path or [])
+        if not path_points:
+            return True
+
+        progress_callback = None
+        if resume_key:
+            nearest_index = self._resume_start_index(resume_key, path_points)
+            if nearest_index is None:
+                return True
+            remaining = path_points[nearest_index:]
+
+            def _record_progress(progress: float) -> None:
+                completed = nearest_index + min(
+                    len(remaining),
+                    max(0, int(round(float(progress) * len(remaining)))),
+                )
+                self._record_resume_progress(resume_key, completed)
+
+            progress_callback = _record_progress
+            path_points = remaining
+
+        yield from self._coro_set_path_to(path_points)
+        result = yield from self._coro_follow_path_to(
+            autopath=False,
+            progress_callback=progress_callback,
+        )
         return result
 
-    def _coro_follow_auto_path(self, points: List[Tuple[float, float]], step_name: str = "") -> Generator[Any, Any, None]:
+    def _coro_follow_auto_path(
+        self,
+        points: List[Tuple[float, float]],
+        step_name: str = "",
+        resume_key: Optional[str] = None,
+    ) -> Generator[Any, Any, None]:
         """
         For each (x, y) target point, compute an autopath and follow it.
         Input format matches FollowPath, but each point is autpathed independently.
@@ -234,9 +318,27 @@ class _MOVE:
         if step_name == "":
             step_name = f"FollowAutoPath_{self._config.get_counter('FOLLOW_AUTOPATH')}"
 
-        for x, y in points:
+        path_points = list(points or [])
+        start_index = 0
+        if resume_key and path_points:
+            resume_index = self._resume_start_index(resume_key, path_points)
+            if resume_index is None:
+                return
+            start_index = resume_index
+
+        for index in range(start_index, len(path_points)):
+            x, y = path_points[index]
             yield from self._coro_get_path_to(x, y)   # autopath to this target
             yield from self._coro_follow_path_to()       # then execute the path
+            if resume_key:
+                from ...GlobalCache import GLOBAL_CACHE
+                from ...Routines import Routines
+
+                if not (
+                    Routines.Checks.Party.IsPartyWiped()
+                    or GLOBAL_CACHE.Party.IsPartyDefeated()
+                ):
+                    self._record_resume_progress(resume_key, index + 1)
 
     def _coro_follow_path_to_aggro(
         self,
@@ -863,8 +965,8 @@ class _MOVE:
         last_point = path[-1]
         yield from self.parent.Dialogs._coro_at_xy(last_point[0], last_point[1], dialog_id)
         
-    def _coro_follow_path_and_exit_map(self, path: List[Tuple[float, float]], target_map_id: int = 0, target_map_name: str = "", step_name: str="") -> Generator[Any, Any, None]:
-        yield from self._coro_follow_path(path)
+    def _coro_follow_path_and_exit_map(self, path: List[Tuple[float, float]], target_map_id: int = 0, target_map_name: str = "", step_name: str="", resume_key: Optional[str] = None) -> Generator[Any, Any, None]:
+        yield from self._coro_follow_path(path, resume_key=resume_key)
         yield from self.parent.Wait._coro_for_map_load(target_map_id=target_map_id, target_map_name=target_map_name)
         
     #region Yield Steps (ys_)
@@ -881,8 +983,8 @@ class _MOVE:
         yield from self._coro_follow_path(path)
     
     @_yield_step(label="FollowAutoPath", counter_key="FOLLOW_AUTOPATH")
-    def ys_follow_auto_path(self, points: List[Tuple[float, float]], step_name: str = "") -> Generator[Any, Any, None]:
-        yield from self._coro_follow_auto_path(points, step_name)
+    def ys_follow_auto_path(self, points: List[Tuple[float, float]], step_name: str = "", resume_key: Optional[str] = None) -> Generator[Any, Any, None]:
+        yield from self._coro_follow_auto_path(points, step_name, resume_key=resume_key)
 
     @_yield_step(label="FollowAutoPathAggro", counter_key="FOLLOW_AUTOPATH_AGGRO")
     def ys_follow_auto_path_aggro(
@@ -934,8 +1036,8 @@ class _MOVE:
         yield from self._coro_follow_path_and_dialog(path, dialog_id, step_name)
         
     @_yield_step(label="FollowPathAndExitMap", counter_key="FOLLOW_PATH_AND_EXIT_MAP")
-    def ys_follow_path_and_exit_map(self, path: List[Tuple[float, float]], target_map_id: int = 0, target_map_name: str = "", step_name: str="") -> Generator[Any, Any, None]:
-        yield from self._coro_follow_path_and_exit_map(path, target_map_id, target_map_name, step_name)
+    def ys_follow_path_and_exit_map(self, path: List[Tuple[float, float]], target_map_id: int = 0, target_map_name: str = "", step_name: str="", resume_key: Optional[str] = None) -> Generator[Any, Any, None]:
+        yield from self._coro_follow_path_and_exit_map(path, target_map_id, target_map_name, step_name, resume_key=resume_key)
 
 
     #region public Helpers
@@ -964,11 +1066,11 @@ class _MOVE:
     def FollowPathAndDialog(self, path: List[Tuple[float, float]], dialog_id: int, step_name: str="") -> None:
         self.ys_follow_path_and_dialog(path, dialog_id, step_name=step_name)
 
-    def FollowPathAndExitMap(self, path: List[Tuple[float, float]], target_map_id: int = 0, target_map_name: str = "", step_name: str="") -> None:
-        self.ys_follow_path_and_exit_map(path, target_map_id, target_map_name, step_name=step_name)
+    def FollowPathAndExitMap(self, path: List[Tuple[float, float]], target_map_id: int = 0, target_map_name: str = "", step_name: str="", resume_key: Optional[str] = None) -> None:
+        self.ys_follow_path_and_exit_map(path, target_map_id, target_map_name, step_name=step_name, resume_key=resume_key)
 
-    def FollowAutoPath(self, points: List[Tuple[float, float]], step_name: str = "") -> None:
-        self.ys_follow_auto_path(points, step_name=step_name)
+    def FollowAutoPath(self, points: List[Tuple[float, float]], step_name: str = "", resume_key: Optional[str] = None) -> None:
+        self.ys_follow_auto_path(points, step_name=step_name, resume_key=resume_key)
 
     def FollowAutoPathAggro(
         self,

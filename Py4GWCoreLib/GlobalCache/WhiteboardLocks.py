@@ -23,6 +23,7 @@ LOOT_LOCK_MIN_DURATION_MS = 4000
 BUFF_TARGET_LOCK_KEY = 0
 BUFF_TARGET_LOCK_MIN_DURATION_MS = 1000
 BLOOD_ENERGY_BUFF_LOCK_KEY = 1
+CONSUMABLE_USE_LOCK_MIN_DURATION_MS = 1000
 
 
 @frame_cache(category="WhiteboardLocks", source_lib="OwnerContext")
@@ -672,5 +673,230 @@ def clear_loot_lock(item_agent_id: int) -> bool:
             int(group_id),
         ))
         return cleared > 0
+    except Exception:
+        return False
+
+LOOT_SUPPRESSION_KEY_BASE = 1_000_000
+LOOT_SUPPRESSION_DURATION_MS = 6 * 60 * 60 * 1000
+
+
+def _loot_suppression_key(map_id: int | None = None) -> int:
+    if map_id is None:
+        try:
+            from Py4GWCoreLib.Map import Map
+
+            map_id = int(Map.GetMapID() or 0)
+        except Exception:
+            map_id = 0
+    return LOOT_SUPPRESSION_KEY_BASE + max(0, int(map_id))
+
+
+def is_loot_suppressed(item_agent_id: int, now_tick: int | None = None) -> bool:
+    """True when this account already failed this drop in the current map.
+
+    Unlike a loot claim, failure suppression deliberately includes locks posted by the
+    same account.  That is what carries the terminal result from the Messaging widget
+    back to independently loaded HeroAI and Botting loot selectors.
+    """
+    if item_agent_id <= 0:
+        return False
+    try:
+        from Py4GWCoreLib import GLOBAL_CACHE
+
+        email, group_id = _owner_context()
+        if not email:
+            return False
+        if now_tick is None:
+            now_tick = int(PySystem.get_tick_count64())
+        suppression_key = _loot_suppression_key()
+        for _slot_index, intent in GLOBAL_CACHE.ShMem.GetAllAccounts().GetAllIntents():
+            if intent.OwnerEmail != email:
+                continue
+            if int(intent.KindID) != int(WhiteboardLockKind.LOOT_ITEM):
+                continue
+            if int(intent.SkillID) != suppression_key:
+                continue
+            if int(intent.TargetAgentID) != int(item_agent_id):
+                continue
+            if int(intent.IsolationGroupID) != int(group_id):
+                continue
+            if int(intent.ExpiresAtTick) <= int(now_tick):
+                continue
+            return True
+    except Exception as error:
+        from Py4GWCoreLib import ConsoleLog, Console
+        ConsoleLog("Loot suppression", f"Read failed: {error}", Console.MessageType.Error)
+        return False
+    return False
+
+
+def post_loot_suppression(
+    item_agent_id: int,
+    duration_ms: int = LOOT_SUPPRESSION_DURATION_MS,
+) -> int:
+    """Suppress one failed drop for this account until map change (with TTL safety)."""
+    if item_agent_id <= 0:
+        return -1
+    try:
+        from Py4GWCoreLib import GLOBAL_CACHE
+
+        email, group_id = _owner_context()
+        if not email:
+            return -1
+        now = int(PySystem.get_tick_count64())
+        expires_at = now + max(int(duration_ms), LOOT_LOCK_MIN_DURATION_MS)
+        suppression_key = _loot_suppression_key()
+        all_accounts = GLOBAL_CACHE.ShMem.GetAllAccounts()
+
+        for slot_index, intent in all_accounts.GetAllIntents():
+            if intent.OwnerEmail != email:
+                continue
+            if int(intent.KindID) != int(WhiteboardLockKind.LOOT_ITEM):
+                continue
+            if int(intent.SkillID) != suppression_key:
+                continue
+            if int(intent.TargetAgentID) != int(item_agent_id):
+                continue
+            if int(intent.IsolationGroupID) != int(group_id):
+                continue
+            intent.ExpiresAtTick = max(int(intent.ExpiresAtTick), expires_at)
+            return int(slot_index)
+
+        return int(GLOBAL_CACHE.ShMem.PostLock(
+            email,
+            int(WhiteboardLockKind.LOOT_ITEM),
+            suppression_key,
+            int(item_agent_id),
+            expires_at,
+            int(group_id),
+            int(WhiteboardLockMode.SHARED),
+            255,
+            int(WhiteboardReentryPolicy.OWNER_REENTRANT),
+            int(WhiteboardClaimStrength.HARD),
+        ))
+    except Exception as error:
+        from Py4GWCoreLib import ConsoleLog, Console
+        ConsoleLog("Loot suppression", f"Publish failed: {error}", Console.MessageType.Error)
+        return -1
+
+
+def clear_loot_suppressions() -> int:
+    """Clear this account's failed-drop suppressions after a real map change."""
+    try:
+        from Py4GWCoreLib import GLOBAL_CACHE
+
+        email, group_id = _owner_context()
+        if not email:
+            return 0
+        all_accounts = GLOBAL_CACHE.ShMem.GetAllAccounts()
+        slots = [
+            int(slot_index)
+            for slot_index, intent in all_accounts.GetAllIntents()
+            if intent.OwnerEmail == email
+            and int(intent.KindID) == int(WhiteboardLockKind.LOOT_ITEM)
+            and int(intent.SkillID) >= LOOT_SUPPRESSION_KEY_BASE
+            and int(intent.IsolationGroupID) == int(group_id)
+        ]
+        for slot_index in slots:
+            all_accounts.ClearIntent(slot_index)
+        return len(slots)
+    except Exception as error:
+        from Py4GWCoreLib import ConsoleLog, Console
+        ConsoleLog("Loot suppression", f"Cleanup failed: {error}", Console.MessageType.Error)
+        return 0
+
+
+def _consumable_use_lock_owner(model_id: int, party_key: int, group_id: int, now_tick: int) -> str:
+    """Earliest-posted live owner of the consumable-use lock for (party, model), or ""."""
+    from Py4GWCoreLib import GLOBAL_CACHE
+
+    winner: tuple[int, int, str] | None = None
+    for slot_index, intent in GLOBAL_CACHE.ShMem.GetAllAccounts().GetAllIntents():
+        if int(intent.KindID) != int(WhiteboardLockKind.CONSUMABLE_USE):
+            continue
+        if int(intent.SkillID) != int(party_key):
+            continue
+        if int(intent.TargetAgentID) != int(model_id):
+            continue
+        if int(intent.IsolationGroupID) != int(group_id):
+            continue
+        if int(intent.ExpiresAtTick) <= int(now_tick):
+            continue
+        candidate = (int(intent.PostedAtTick), int(slot_index), intent.OwnerEmail or "")
+        if winner is None or candidate < winner:
+            winner = candidate
+    return winner[2] if winner is not None else ""
+
+
+def claim_consumable_use(model_id: int, party_key: int, hold_ms: int) -> bool:
+    """Hold the right to hand out one party-wide consumable for ``hold_ms``.
+
+    True when this account owns the lock (a fresh claim or an extension of its own).
+    False when another account in the isolation group already holds it.
+    """
+    if model_id <= 0:
+        return False
+    try:
+        from Py4GWCoreLib import GLOBAL_CACHE
+        from Py4GWCoreLib.GlobalCache.shared_memory_src.Globals import (
+            SHMEM_INTENT_DEFAULT_PING_BUDGET_MS,
+        )
+
+        email, group_id = _owner_context()
+        if not email:
+            return False
+        now = int(PySystem.get_tick_count64())
+        owner = _consumable_use_lock_owner(int(model_id), int(party_key), int(group_id), now)
+        if owner and owner != email:
+            return False
+        accounts = GLOBAL_CACHE.ShMem.GetAllAccounts()
+        if owner == email:
+            # Re-post to extend the hold instead of stacking a second slot.
+            accounts.ClearLockByOwnerKindTarget(
+                email,
+                int(WhiteboardLockKind.CONSUMABLE_USE),
+                int(model_id),
+                int(group_id),
+            )
+        expires_at = (
+            now
+            + max(int(CONSUMABLE_USE_LOCK_MIN_DURATION_MS), int(hold_ms))
+            + int(SHMEM_INTENT_DEFAULT_PING_BUDGET_MS)
+        )
+        slot = int(GLOBAL_CACHE.ShMem.PostLock(
+            email,
+            int(WhiteboardLockKind.CONSUMABLE_USE),
+            int(party_key),
+            int(model_id),
+            int(expires_at),
+            int(group_id),
+            int(WhiteboardLockMode.EXCLUSIVE),
+            1,
+            int(WhiteboardReentryPolicy.OWNER_REENTRANT),
+            int(WhiteboardClaimStrength.HARD),
+        ))
+        if slot < 0:
+            return False
+        return _consumable_use_lock_owner(int(model_id), int(party_key), int(group_id), now) == email
+    except Exception:
+        return False
+
+
+def release_consumable_use(model_id: int) -> bool:
+    """Drop this account's consumable-use lock for ``model_id``."""
+    if model_id <= 0:
+        return False
+    try:
+        from Py4GWCoreLib import GLOBAL_CACHE
+
+        email, group_id = _owner_context()
+        if not email:
+            return False
+        return int(GLOBAL_CACHE.ShMem.GetAllAccounts().ClearLockByOwnerKindTarget(
+            email,
+            int(WhiteboardLockKind.CONSUMABLE_USE),
+            int(model_id),
+            int(group_id),
+        )) > 0
     except Exception:
         return False

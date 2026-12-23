@@ -24,6 +24,7 @@ from Py4GWCoreLib.routines_src.behaviourtrees_src.constants import *
 from Py4GWCoreLib.routines_src.behaviourtrees_src.composite import BTComposite
 from Py4GWCoreLib.routines_src.behaviourtrees_src.shared import BTShared
 from Py4GWCoreLib.routines_src.behaviourtrees_src.items import BTItems
+from Py4GWCoreLib.routines_src.behaviourtrees_src.consumables import BTConsumables
 from Sources.ApoSource.ApoBottingLib import wrappers as BT
 from Py4GWCoreLib.enums import Range
 from Py4GWCoreLib.enums_src.Model_enums import ModelID
@@ -251,7 +252,7 @@ def UseAvailableSummoningStone() -> BehaviorTree:
     stone_attempts = [
         BT.Sequence(
             name=f'Use Summoning Stone {model_id}',
-            children=[BTItems.HasItemQuantity(int(model_id), 1), BTItems.UseConsumable(int(model_id))],
+            children=[BTItems.HasItemQuantity(int(model_id), 1), BTConsumables.Use(int(model_id))],
         )
         for model_id in SUMMON_MODEL_IDS
     ]
