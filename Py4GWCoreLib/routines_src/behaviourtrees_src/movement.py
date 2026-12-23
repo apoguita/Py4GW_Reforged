@@ -48,6 +48,8 @@ from __future__ import annotations
 from collections.abc import Callable
 import math
 import random
+import time
+import PySystem
 from typing import Any, TYPE_CHECKING, Callable, TypedDict, cast
 
 from ...Agent import Agent
@@ -88,6 +90,9 @@ DEFAULT_MOVE_TOLERANCE = 150.0
 REPATH_DISTANCE = 1000.0
 # A followed target gets a new move order once it is this far from the last one.
 DESTINATION_SHIFT = 50.0
+
+# Clock jitter allowed when matching a saved path record to the current map visit.
+_RESUME_VISIT_TOLERANCE_MS = 2000
 
 class BTMovement:
     """
@@ -134,6 +139,7 @@ class BTMovement:
         best_distance: float | None
         last_avoidance_target: Point2D | None
         best_avoidance_distance: float | None
+        planner_pause_epoch: int
 
     class _MoveState(TypedDict):
         path_gen: Any | None
@@ -171,6 +177,7 @@ class BTMovement:
         avoidance_last_command_ms: int | None
         avoidance_navmesh_gen: Any | None
         avoidance_navmesh_checked: bool
+        avoidance_geometry_error_logged: bool
         avoidance_no_detour_blocker_id: int
         avoidance_no_detour_last_log_ms: int | None
         avoidance_logged_ignored_target_ids: set[int]
@@ -293,6 +300,7 @@ class BTMovement:
             "avoidance_last_command_ms": None,
             "avoidance_navmesh_gen": None,
             "avoidance_navmesh_checked": False,
+            "avoidance_geometry_error_logged": False,
             "avoidance_no_detour_blocker_id": 0,
             "avoidance_no_detour_last_log_ms": None,
             "avoidance_logged_ignored_target_ids": set(),
@@ -345,6 +353,7 @@ class BTMovement:
             state["avoidance_last_command_ms"] = None
             state["avoidance_navmesh_gen"] = None
             state["avoidance_navmesh_checked"] = False
+            state["avoidance_geometry_error_logged"] = False
             state["avoidance_no_detour_blocker_id"] = 0
             state["avoidance_no_detour_last_log_ms"] = None
             state["avoidance_logged_ignored_target_ids"] = set()
@@ -548,6 +557,7 @@ class BTMovement:
             target_y: float,
             *,
             flag_target: Point2D | None = None,
+            allow_jitter: bool = True,
         ) -> None:
             """
             Send a move command toward the current waypoint.
@@ -565,7 +575,7 @@ class BTMovement:
             move_x: float = target_x
             move_y: float = target_y
             last_move_point: Point2D | None = state["last_move_point"]
-            if allow_waypoint_jitter and last_move_point is not None:
+            if allow_jitter and allow_waypoint_jitter and last_move_point is not None:
                 last_x, last_y = last_move_point
                 if abs(move_x - last_x) <= waypoint_jitter and abs(move_y - last_y) <= waypoint_jitter:
                     move_x += random.uniform(-waypoint_jitter, waypoint_jitter)
@@ -633,6 +643,7 @@ class BTMovement:
             now: int,
             *,
             flag_target: Point2D | None = None,
+            allow_jitter: bool = True,
         ) -> bool:
             if bool(node.blackboard.get("COMBAT_ACTIVE", False)) and not pause_on_combat:
                 last_move_command_ms = state["last_move_command_ms"]
@@ -643,7 +654,7 @@ class BTMovement:
                         _set_blackboard(node, "running", "waiting_attack_window")
                         return False
 
-            _issue_move(target_x, target_y, flag_target=flag_target)
+            _issue_move(target_x, target_y, flag_target=flag_target, allow_jitter=allow_jitter)
             return True
 
         def _clear_avoidance(*, preserve_side: bool = False) -> None:
@@ -653,6 +664,7 @@ class BTMovement:
             state["avoidance_last_command_ms"] = None
             if not preserve_side:
                 state["avoidance_side"] = 0
+                state["avoidance_last_eval_ms"] = None
 
         def _tick_avoidance_navmesh(node: BehaviorTree.Node) -> bool:
             """Lazily prepare static geometry used to validate local detours."""
@@ -838,12 +850,13 @@ class BTMovement:
             """Keep temporary steering points inside known static geometry."""
             from ...Pathing import AutoPathing
 
-            navmesh = AutoPathing().get_navmesh()
-            if navmesh is None:
-                return True
-
             margin = max(20.0, min(100.0, float(avoidance_clearance) * 0.5))
             try:
+                navmesh = AutoPathing().get_navmesh()
+                if navmesh is None:
+                    # Do not issue speculative detours without static geometry.
+                    # Normal waypoint movement and recovery remain available.
+                    return False
                 return bool(
                     navmesh.contains(end[0], end[1], margin=margin)
                     and navmesh.has_line_of_sight(
@@ -853,7 +866,10 @@ class BTMovement:
                         step_dist=50.0,
                     )
                 )
-            except Exception:
+            except Exception as exc:
+                if not state["avoidance_geometry_error_logged"]:
+                    _fail_log("Move", f"Local avoidance geometry check failed: {exc}")
+                    state["avoidance_geometry_error_logged"] = True
                 return False
 
         def _tick_local_avoidance(
@@ -912,7 +928,39 @@ class BTMovement:
                 preferred_side=int(state["avoidance_side"]),
                 is_walkable=_is_local_segment_walkable,
             )
+            # Keep an already-issued, still-safe detour briefly instead of
+            # replacing it on every scan as moving obstacles shift. This uses
+            # the same BT obstacle collection and navmesh as the new decision.
+            previous_target = state["avoidance_target"]
+            last_command_ms = state["avoidance_last_command_ms"]
+            if (
+                state["avoidance_active"]
+                and previous_target is not None
+                and last_command_ms is not None
+                and math.dist(current_pos, previous_target) > 125.0
+            ):
+                elapsed_ms = now - last_command_ms
+                if elapsed_ms < 1200:
+                    nearby_decision = (
+                        decision is not None
+                        and math.dist(previous_target, decision.target) < 200.0
+                    )
+                    if (elapsed_ms < 550 or nearby_decision) and (
+                        _is_local_segment_walkable(current_pos, previous_target)
+                        and find_first_blocker(
+                            current_pos,
+                            previous_target,
+                            obstacles,
+                            lookahead=math.dist(current_pos, previous_target),
+                        ) is None
+                    ):
+                        return True
+
             if decision is None:
+                if state["avoidance_active"]:
+                    # The last command was a detour, not the original waypoint.
+                    # Allow normal waypoint movement to take over immediately.
+                    state["move_issued"] = False
                 _clear_avoidance(preserve_side=True)
                 blocker_id = int(blocker.agent_id)
                 blocker_kind = "gadget" if Agent.IsGadget(blocker_id) else "living agent"
@@ -984,8 +1032,13 @@ class BTMovement:
                     decision.target[1],
                     now,
                     flag_target=waypoint,
+                    allow_jitter=False,
                 ):
                     state["avoidance_last_command_ms"] = now
+                else:
+                    # A combat cooldown can defer the command. Do not retain
+                    # a timestamp belonging to a different, previously issued target.
+                    state["avoidance_last_command_ms"] = None
 
             if log and log_avoidance and (not was_active or previous_blocker_id != int(decision.blocker_id)):
                 side_name = "left" if decision.side > 0 else "right"
@@ -1278,6 +1331,12 @@ class BTMovement:
                     return BehaviorTree.NodeState.SUCCESS
 
                 target_x, target_y = state["path_points"][state["path_index"]]
+                if _tick_local_avoidance(node, current_pos, (target_x, target_y), now):
+                    state["move_issued"] = True
+                    state["last_distance"] = Utils.Distance(current_pos, (target_x, target_y))
+                    state["last_progress_ms"] = now
+                    _set_blackboard(node, "running", "avoiding_obstacle")
+                    return BehaviorTree.NodeState.RUNNING
                 if not _try_issue_move(node, target_x, target_y, now):
                     return BehaviorTree.NodeState.RUNNING
                 state["move_issued"] = True
@@ -1374,6 +1433,7 @@ class BTMovement:
             "best_distance": None,
             "last_avoidance_target": None,
             "best_avoidance_distance": None,
+            "planner_pause_epoch": 0,
         }
 
         def _reset_timeout() -> None:
@@ -1396,6 +1456,14 @@ class BTMovement:
             timeout_state["best_distance"] = None
             timeout_state["last_avoidance_target"] = None
             timeout_state["best_avoidance_distance"] = None
+
+        def _reset_after_planner_pause(node: BehaviorTree.Node) -> bool:
+            epoch = int(node.blackboard.get("MOVE_WATCHDOG_PAUSE_EPOCH", 0) or 0)
+            if timeout_state["planner_pause_epoch"] == epoch:
+                return False
+            _reset_timeout()
+            timeout_state["planner_pause_epoch"] = epoch
+            return True
 
         def _timeout_legacy(node: BehaviorTree.Node) -> BehaviorTree.NodeState:
             """
@@ -1431,6 +1499,8 @@ class BTMovement:
             is_paused: bool = bool(pause_reason)
 
             now: int = Utils.GetBaseTimestamp()
+            if _reset_after_planner_pause(node):
+                return BehaviorTree.NodeState.RUNNING
 
             if is_paused:
                 _reset_timeout()
@@ -1523,6 +1593,8 @@ class BTMovement:
                 return BehaviorTree.NodeState.RUNNING
 
             now: int = Utils.GetBaseTimestamp()
+            if _reset_after_planner_pause(node):
+                return BehaviorTree.NodeState.RUNNING
             if state["path_points"] is None or state["path_index"] >= len(state["path_points"]):
                 _reset_timeout()
                 return BehaviorTree.NodeState.RUNNING
@@ -2004,6 +2076,7 @@ class BTMovement:
         ignore_destination_npcs: bool = True,
         ignore_destination_gadgets: bool = True,
         avoid_obstacles: bool = True,
+        resume_key: str | None = None,
     ) -> BehaviorTree:
         """
         Build a tree that walks a path of one or more points.
@@ -2014,7 +2087,7 @@ class BTMovement:
           Display: Move Path
           Purpose: Move through a path of world coordinates in order.
           UserDescription: Use this when you want to walk through multiple points instead of a single destination.
-          Notes: A single point collapses to one move step; an empty path succeeds immediately. Local obstacle avoidance can be disabled for the whole path. Destination-obstacle exclusion uses the final path point, can filter NPCs and gadgets independently, and activates only during the configured final approach distance.
+          Notes: A single point collapses to one move step; an empty path succeeds immediately. When resume_key is supplied, completed waypoint progress survives subtree/planner reconstruction within the same visit to the map; a record from an earlier visit is ignored. A retry resumes from the nearest remaining forward waypoint. Local obstacle avoidance can be disabled for the whole path. Destination-obstacle exclusion uses the final path point, can filter NPCs and gadgets independently, and activates only during the configured final approach distance.
         """
         from .player import BTPlayer
 
@@ -2028,9 +2101,10 @@ class BTMovement:
             float(final_point.x),
             float(final_point.y),
         )
-        if len(points) == 1:
-            point = points[0]
-            return BTMovement.Move(
+        def _waypoint(index: int) -> BehaviorTree:
+            """Build one waypoint step; with resume_key it also records progress."""
+            point = points[index]
+            move = BTMovement.Move(
                 x=point.x,
                 y=point.y,
                 tolerance=tolerance,
@@ -2044,26 +2118,97 @@ class BTMovement:
                 destination_obstacle_ignore_distance=destination_obstacle_ignore_distance,
                 log=log,
             )
+            if not resume_key:
+                return move
+            return BTComposite.Sequence(
+                move,
+                _mark_progress(index + 1),
+                name=f"MovePath waypoint {index + 1}/{len(points)}",
+            )
 
-        return BTComposite.Sequence(
-            *[
-                BTMovement.Move(
-                    x=point.x,
-                    y=point.y,
-                    tolerance=tolerance,
-                    pause_on_combat=pause_on_combat,
-                    flag_heroes_to_waypoint=flag_heroes_to_waypoint,
-                    ignore_destination_obstacles=ignore_destination_obstacles,
-                    ignore_destination_npcs=ignore_destination_npcs,
-                    ignore_destination_gadgets=ignore_destination_gadgets,
-                    avoid_obstacles=avoid_obstacles,
-                    destination_obstacle_position=final_destination,
-                    destination_obstacle_ignore_distance=destination_obstacle_ignore_distance,
-                    log=log,
+        if not resume_key:
+            if len(points) == 1:
+                return _waypoint(0)
+            return BTComposite.Sequence(
+                *[_waypoint(index) for index in range(len(points))],
+                name="MovePath",
+            )
+
+        progress_key = f"bt_move_path_progress:{resume_key}"
+
+        def _visit() -> tuple[int, int]:
+            """Identify this visit: map id and the wall-clock time the instance started.
+
+            A new visit to the same map starts at a different time, so its
+            records never match an earlier visit's.
+            """
+            uptime_ms = int(Map.GetInstanceUptime() or 0)
+            return int(Map.GetMapID()), int(time.time() * 1000) - uptime_ms
+
+        def _mark_progress(next_index: int) -> BehaviorTree:
+            def _mark(node: BehaviorTree.Node) -> BehaviorTree.NodeState:
+                map_id, instance_start_ms = _visit()
+                node.blackboard[progress_key] = {
+                    "map_id": map_id,
+                    "instance_start_ms": instance_start_ms,
+                    "next_index": int(next_index),
+                }
+                return BehaviorTree.NodeState.SUCCESS
+
+            return BehaviorTree(
+                BehaviorTree.ActionNode(
+                    name=f"Record path progress {next_index}/{len(points)}",
+                    action_fn=_mark,
                 )
-                for point in points
-            ],
-            name="MovePath",
+            )
+
+        def _remaining_path(node: BehaviorTree.Node) -> BehaviorTree:
+            from ...Py4GWcorelib import Utils
+
+            map_id, instance_start_ms = _visit()
+            record = node.blackboard.get(progress_key)
+            floor_index = 0
+            if (
+                isinstance(record, dict)
+                and record.get("map_id") == map_id
+                and abs(int(record.get("instance_start_ms", 0)) - instance_start_ms) <= _RESUME_VISIT_TOLERANCE_MS
+            ):
+                floor_index = max(0, min(int(record.get("next_index", 0)), len(points)))
+
+            current_xy = Player.GetXY()
+            if floor_index >= len(points):
+                if Utils.Distance(current_xy, final_destination) <= float(tolerance):
+                    return BehaviorTree(BehaviorTree.SucceederNode(name="MovePath already complete"))
+                floor_index = 0
+
+            nearest_index = min(
+                range(floor_index, len(points)),
+                key=lambda index: Utils.Distance(
+                    current_xy,
+                    (float(points[index].x), float(points[index].y)),
+                ),
+            )
+            node.blackboard[progress_key] = {
+                "map_id": map_id,
+                "instance_start_ms": instance_start_ms,
+                "next_index": nearest_index,
+            }
+            if log:
+                PySystem.Console.Log(
+                    "MovePath",
+                    f"Path key={resume_key!r} resumes at index={nearest_index}/{len(points)} floor={floor_index} player={current_xy}.",
+                    PySystem.Console.MessageType.Info,
+                )
+            return BTComposite.Sequence(
+                *[_waypoint(index) for index in range(nearest_index, len(points))],
+                name="MovePath",
+            )
+
+        return BehaviorTree(
+            BehaviorTree.SubtreeNode(
+                name=f"MovePath resume {resume_key}",
+                subtree_fn=_remaining_path,
+            )
         )
 
     @staticmethod

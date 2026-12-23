@@ -116,7 +116,7 @@ def _load() -> tuple[Any, Any]:
     _stub('routines_src.Checks', Checks=checks)
     _stub('routines_src.Agents')
     _stub('routines_src.behaviourtrees_src.party')
-    with patch.dict(sys.modules, {'PyImGui': MagicMock()}):
+    with patch.dict(sys.modules, {'PyImGui': MagicMock(), 'PySystem': MagicMock()}):
         tree = importlib.import_module(f'{PACKAGE}.py4gwcorelib_src.BehaviorTree')
         movement = importlib.import_module(f'{PACKAGE}.routines_src.behaviourtrees_src.movement')
         kept = {name: module for name, module in sys.modules.items() if name.startswith(PACKAGE)}
@@ -212,7 +212,7 @@ def _steps() -> dict[str, Any]:
     """The walking steps of Dungeon Farmer, over the real BTMovement."""
     names = (
         'near', 'best_effort', '_walk_straight', '_dash_to', '_dead_or_fighting', 'walk_through',
-        '_press_against_wall', 'walk_to_bait',
+        '_press_against_wall', 'walk_to_bait', 'stand_on_plate',
     )
     source = ast.parse((ROOT / 'Sources/DungeonFarmer/steps.py').read_text(encoding='utf-8'))
     wanted: list[ast.stmt] = []
@@ -235,7 +235,11 @@ def _steps() -> dict[str, Any]:
         'Utils': Utils,
         'RoutinesBT': SimpleNamespace(Movement=BTMovement),
         'Player': SimpleNamespace(GetXY=lambda: WORLD.position, GetAgentID=lambda: 1),
-        'Agent': SimpleNamespace(IsDead=lambda _agent: WORLD.dead, IsAlive=lambda _agent: True),
+        'Agent': SimpleNamespace(
+            IsDead=lambda _agent: WORLD.dead,
+            IsAlive=lambda _agent: True,
+            IsMoving=lambda _agent: WORLD.ordered is not None and math.dist(WORLD.position, WORLD.ordered) > 0,
+        ),
         'AgentArray': SimpleNamespace(
             GetEnemyArray=lambda: WORLD.enemies, Filter=SimpleNamespace(ByDistance=by_distance)
         ),
@@ -244,6 +248,10 @@ def _steps() -> dict[str, Any]:
             Sequence=_composite(BehaviorTree.SequenceNode),
             Selector=_composite(BehaviorTree.SelectorNode),
             Succeeder=lambda name: BehaviorTree(BehaviorTree.SucceederNode(name=name)),
+            Wait=lambda duration_ms: BehaviorTree(BehaviorTree.WaitForTimeNode(duration_ms=duration_ms)),
+        ),
+        'restart_run': lambda message: BehaviorTree(
+            BehaviorTree.ActionNode(name='RestartRun', action_fn=lambda: (WARNINGS.append(message), State.FAILURE)[1])
         ),
         'log': lambda message, warning=False: WARNINGS.append(message),
     }
@@ -330,6 +338,22 @@ class StepTests(unittest.TestCase):
     def test_nothing_to_pull_ends_at_once(self) -> None:
         self.assertEqual(run(STEPS['walk_to_bait'](lambda: None)), (State.SUCCESS, 0))
         self.assertEqual(WORLD.orders, [])
+
+    def test_plate_is_reached_and_held(self) -> None:
+        plate = (800.0, 0.0)
+        result, took = run(STEPS['stand_on_plate'](plate, hold_ms=2_000))
+        self.assertEqual(result, State.SUCCESS)
+        self.assertLessEqual(math.dist(WORLD.position, plate), STEPS['PLATE_RADIUS'])
+        # The hold starts once the leader stands on the plate, the whole way walked.
+        self.assertGreaterEqual(took, 800.0 / RUN_SPEED * 1000 + 2_000 - TICK_MS)
+        self.assertEqual(WARNINGS, [])
+
+    def test_unreachable_plate_restarts_the_run_on_time(self) -> None:
+        WORLD.wall_x = 300.0
+        result, took = run(STEPS['stand_on_plate']((800.0, 0.0), hold_ms=2_000, timeout_ms=5_000))
+        self.assertEqual(result, State.FAILURE)
+        self.assertAlmostEqual(took, 5_000, delta=2 * TICK_MS)
+        self.assertEqual(len(WARNINGS), 1)
 
 
 if __name__ == '__main__':

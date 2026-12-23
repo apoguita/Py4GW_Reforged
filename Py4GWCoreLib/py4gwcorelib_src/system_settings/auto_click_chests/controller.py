@@ -11,6 +11,11 @@ the first click and forgotten on every map change.
 
 When a bot is running (and no enemy is near), the bot is paused for the duration of the opening
 and resumed afterwards, so its movement does not drag the character away from the chest.
+
+A bot that keeps a chest for itself (``reserved_gadget_ids``, see ``BotRegistry``) asks for it
+with ``request_open`` once it is ready, and reads the outcome with ``request_result``. A requested
+chest is opened even with the feature switched off, and without the lockpick/key check: the bot
+knows the chest opens (dungeon keys are not bag items).
 """
 
 import time
@@ -209,6 +214,9 @@ class AutoClickChestsController:
         self._chest_cache: dict[int, bool] = {}
         # Per map: chest id -> last reason logged for not clicking it, to log each reason once.
         self._wait_reason: dict[int, str] = {}
+        # Chest a bot asked for (0: none), and per map: requested chest id -> "opened" or "failed".
+        self._requested = 0
+        self._request_results: dict[int, str] = {}
 
     # region settings
     def set_enabled(self, enabled: bool) -> None:
@@ -226,6 +234,22 @@ class AutoClickChestsController:
     def reload_account_settings(self) -> bool:
         self.config = persistence.load()
         return True
+    # endregion
+
+    # region bot requests
+    def request_open(self, chest_id: int) -> None:
+        """Open this chest for a bot as soon as nothing blocks the click. Repeating it is harmless."""
+        chest_id = int(chest_id)
+        # Switched off, the callback stops tracking the map: catch up first, or the next tick
+        # would take the stale map for a change and drop this request.
+        if not self._track_map():
+            self._finish_opening()
+        if chest_id and chest_id not in self._request_results:
+            self._requested = chest_id
+
+    def request_result(self, chest_id: int) -> str:
+        """Outcome of a request: "opened", "failed", or "" while it is still being worked on."""
+        return self._request_results.get(int(chest_id), "")
     # endregion
 
     # region callback
@@ -297,13 +321,33 @@ class AutoClickChestsController:
             self._retry_after.clear()
             self._chest_cache.clear()
             self._wait_reason.clear()
+            self._forget_requests()
         self._map_key = (map_id, uptime)
         return same_map
+
+    def _forget_requests(self) -> None:
+        self._requested = 0
+        self._request_results.clear()
+
+    def _requested_chest(self, now: float) -> int:
+        """The chest a bot asked for, when it can be tried now; 0 otherwise."""
+        from Py4GWCoreLib.Agent import Agent
+
+        chest_id = self._requested
+        if not chest_id:
+            return 0
+        if not Agent.IsValid(chest_id):
+            self._request_results[chest_id] = "failed"
+            self._requested = 0
+            return 0
+        if self._retry_after.get(chest_id, 0.0) > now:
+            return 0
+        return chest_id
 
     def _tick(self) -> None:
         if not self._refresh_local_config_after_bind():
             return
-        if not self.config.enabled:
+        if not self.config.enabled and not self._requested:
             self._finish_opening()
             return
         now = time.monotonic()
@@ -316,6 +360,7 @@ class AutoClickChestsController:
                 self._clicked.clear()
                 self._attempts.clear()
                 self._retry_after.clear()
+                self._forget_requests()
                 self._map_key = (0, 0)
                 self._next_scan = now + _SCAN_INTERVAL_S
                 return
@@ -323,16 +368,23 @@ class AutoClickChestsController:
                 self._finish_opening()
 
             if self._opening_chest:
-                self._next_scan = now + _OPENING_INTERVAL_S
-                self._update_opening(now)
-                return
+                if not self.config.enabled and self._opening_chest != self._requested:
+                    # Switched off during an opening of its own: only the requested chest is left.
+                    self._finish_opening()
+                else:
+                    self._next_scan = now + _OPENING_INTERVAL_S
+                    self._update_opening(now)
+                    return
             self._next_scan = now + _SCAN_INTERVAL_S
 
-            chest_id = self._nearest_unclicked_chest()
+            chest_id = self._requested_chest(now)
+            requested = bool(chest_id)
+            if not chest_id and self.config.enabled:
+                chest_id = self._nearest_unclicked_chest()
             if not chest_id:
                 return
             listener_on, use_key, use_lockpick = _listener_state()
-            if not listener_on:
+            if not listener_on and not requested:
                 self._note_wait(chest_id, "the 'Auto-open locked chests' listener is off")
                 return
             reason = self._click_blocker()
@@ -343,7 +395,7 @@ class AutoClickChestsController:
 
             bag_models = _bag_model_ids()
             end_chest = int(Agent.GetGadgetID(chest_id) or 0) in _END_CHEST_GADGET_IDS
-            if not _has_opener(bag_models, use_key, use_lockpick, end_chest):
+            if not requested and not _has_opener(bag_models, use_key, use_lockpick, end_chest):
                 self._note_wait(chest_id, "no lockpick/key the listener is allowed to use")
                 return
 
@@ -524,6 +576,9 @@ class AutoClickChestsController:
             self._attempts[chest_id] = attempts - 1
         if done or (counts and attempts >= _MAX_ATTEMPTS):
             self._clicked.add(chest_id)
+            if chest_id == self._requested:
+                self._request_results[chest_id] = "opened" if done else "failed"
+                self._requested = 0
         else:
             self._retry_after[chest_id] = time.monotonic() + _RETRY_DELAY_S
         if reason:

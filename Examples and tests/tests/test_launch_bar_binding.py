@@ -22,8 +22,11 @@ def _load(name: str) -> Any:
         return importlib.import_module(f"{PACKAGE}.{name}")
 
 
-manager_module = _load("manager")
+# Registered again because `_load` drops it: with a copy of its own, the manager would miss the changes made here.
 model = _load("model")
+sys.modules[f"{PACKAGE}.model"] = model
+manager_module = _load("manager")
+widget_runtime = _load("widget_runtime")
 
 
 class FakeTabs:
@@ -133,6 +136,133 @@ class LaunchBarBindingTests(unittest.TestCase):
             tabs.click(self.system.id)
             self.manager._draw_settings()
             self.assertEqual(self.manager.selected_id, self.system.id)
+
+
+
+class WindowButtonTests(unittest.TestCase):
+    """Only tiles set to "Click hides the window" can bring a widget's hidden windows back."""
+
+    BOT = "Bots/MyBot.py"
+
+    def setUp(self) -> None:
+        bars = model.LaunchBarSet()
+        self.manual = bars.add(name="Mine")
+        self.preset = bars.add(name="Active", source="active")
+        self.manager = manager_module.LaunchBarManager(bars)
+        self.runtime = MagicMock()
+        self.runtime.revision.return_value = 1
+        self.manager.runtime = self.runtime
+
+    def _place(self, bar: Any, widget_id: str) -> Any:
+        tile = bar.add_tile()
+        tile.widget_id = widget_id
+        return tile
+
+    def _assign(self, widget_id: str) -> Any:
+        tile = self.manual.add_tile()
+        self.manager.start_assign(self.manual.id, tile.id, "widget")
+        self.manager.assign_widget(widget_id)
+        return tile
+
+    def test_new_tile_starts_and_stops(self) -> None:
+        tile = self._assign(self.BOT)
+
+        self.manager._sync_window_buttons()
+
+        self.assertFalse(tile.toggles_window)
+        self.runtime.set_window_buttons.assert_called_with(set())
+
+    def test_tile_saved_by_an_older_version_leaves_the_icon(self) -> None:
+        saved = self._place(self.manual, self.BOT).to_dict()
+        del saved["toggles_window"]
+        self.manual.tiles[0] = model.Tile.from_dict(saved)
+        before = self.manual.to_dict()
+
+        self.manager._sync_window_buttons()
+
+        self.assertEqual(self.manual.to_dict(), before)
+        self.runtime.set_window_buttons.assert_called_with(set())
+
+    def test_click_hides_setting_gives_the_widget_a_window_button(self) -> None:
+        tile = self._assign(self.BOT)
+        for toggles_window, expected in ((True, {self.BOT}), (False, set())):
+            tile.toggles_window = toggles_window
+            self.manager._sync_window_buttons()
+            self.runtime.set_window_buttons.assert_called_with(expected)
+        self.assertFalse(model.Tile.from_dict(tile.to_dict()).toggles_window, "lost after a restart")
+
+    def test_preset_bar_tiles_are_left_alone(self) -> None:
+        tile = self._place(self.preset, self.BOT)
+
+        self.manager._sync_window_buttons()
+
+        self.assertFalse(tile.toggles_window)
+        self.runtime.set_window_buttons.assert_called_with(set())
+
+    def test_sync_does_not_rerun_on_the_next_frame(self) -> None:
+        self._place(self.manual, self.BOT)
+        self.manager._sync_window_buttons()
+        self.runtime.set_window_buttons.reset_mock()
+
+        self.manager._sync_window_buttons()
+
+        self.runtime.set_window_buttons.assert_not_called()
+
+
+class FakeWidget:
+    """The parts of WidgetManager.Widget the launch bar runtime touches."""
+
+    def __init__(self, enabled: bool, hidden: bool = False) -> None:
+        self.enabled = enabled
+        self.windows_hidden = hidden
+        self.plain_name = "plain"
+
+    def set_windows_hidden(self, hidden: bool) -> None:
+        self.windows_hidden = hidden
+
+
+class WindowHidingTests(unittest.TestCase):
+    """WidgetRuntime with fake widgets: WidgetManager needs native modules and cannot be imported offline."""
+
+    def setUp(self) -> None:
+        self.handler = MagicMock()
+        self.handler.widgets = {}
+        self.handler.get_widget_info.side_effect = lambda widget_id: self.handler.widgets.get(widget_id)
+        patcher = patch.object(widget_runtime, "_handler", return_value=self.handler)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.runtime = widget_runtime.WidgetRuntime()
+
+    def test_hidden_widget_without_a_tile_is_shown(self) -> None:
+        orphan = FakeWidget(enabled=True, hidden=True)
+        tiled = FakeWidget(enabled=True, hidden=True)
+        self.handler.widgets = {"Orphan.py": orphan, "Tiled.py": tiled}
+
+        self.runtime.set_window_buttons({"Tiled.py"})
+
+        self.assertFalse(orphan.windows_hidden, "no tile could bring its windows back")
+        self.assertTrue(tiled.windows_hidden)
+
+    def test_toggle_window_starts_a_stopped_widget(self) -> None:
+        stopped = FakeWidget(enabled=False)
+        self.handler.widgets = {"Bot.py": stopped}
+
+        self.runtime.toggle_window("Bot.py")
+
+        self.handler.enable_widget.assert_called_once_with("plain")
+        self.assertFalse(stopped.windows_hidden)
+
+    def test_toggle_window_hides_then_shows_a_running_widget(self) -> None:
+        running = FakeWidget(enabled=True)
+        self.handler.widgets = {"Bot.py": running}
+
+        self.runtime.toggle_window("Bot.py")
+        self.assertTrue(running.windows_hidden)
+        self.runtime.toggle_window("Bot.py")
+        self.assertFalse(running.windows_hidden)
+
+        self.handler.enable_widget.assert_not_called()
+        self.handler._request_disable_widget.assert_not_called()
 
 
 if __name__ == "__main__":

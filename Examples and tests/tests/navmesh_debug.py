@@ -141,13 +141,6 @@ def _get_live_follow_publisher():
     return getattr(GLOBAL_CACHE.ShMem, 'follow_publisher', None)
 
 
-def _safe_same_party_and_map(publisher, leader_account, account) -> bool:
-    try:
-        return bool(publisher._same_party_and_map(leader_account, account))
-    except Exception:
-        return False
-
-
 def _dump_leader_publish_math() -> None:
     publisher = _get_live_follow_publisher()
     if publisher is None:
@@ -207,26 +200,18 @@ def _dump_leader_publish_math() -> None:
     party_positions: list[tuple[float, float]] = []
     for index in range(GLOBAL_CACHE.ShMem.max_num_players):
         account = all_accounts.AccountData[index]
-        if not (account.IsSlotActive and account.IsAccount):
-            continue
-        if all_accounts._is_slot_isolated_from_viewer(index, leader_index):
-            continue
-        if not _safe_same_party_and_map(publisher, leader_account, account):
+        if not publisher._is_publishable_party_account(all_accounts, index, leader_index):
             continue
         party_positions.append((float(account.AgentData.Pos.x), float(account.AgentData.Pos.y)))
 
     navmesh = _autopath.get_navmesh()
     for index in range(GLOBAL_CACHE.ShMem.max_num_players):
         account = all_accounts.AccountData[index]
-        if not (account.IsSlotActive and account.IsAccount):
-            continue
-        if all_accounts._is_slot_isolated_from_viewer(index, leader_index):
-            continue
-        if not _safe_same_party_and_map(publisher, leader_account, account):
+        if not publisher._is_publishable_party_account(all_accounts, index, leader_index):
             continue
 
         options = all_accounts.HeroAIOptions[index]
-        party_pos = int(account.AgentPartyData.PartyPosition)
+        party_pos = publisher._get_live_party_position(account)
         if party_pos <= 0:
             log(f'slot={index} name="{account.AccountName}" role=idle party_pos={party_pos}')
             continue
