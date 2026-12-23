@@ -124,7 +124,7 @@ from .BuildMgr import BuildMgr
 from .BTBuildMgr import BTBuildMgr
 from .Botting import BottingClass as Botting
 from .Context import GWContext
-#from .CombatEvents import CombatEventQueue, CombatEvents, COMBAT_EVENTS
+from .CombatEvents import CombatEventQueue, CombatEvents, COMBAT_EVENTS
 from .Database import Database
 from .GWUI import GWUI
 
@@ -177,8 +177,8 @@ GLOBAL_CACHE = GLOBAL_CACHE
 AutoPathing = AutoPathing
 IconsFontAwesome5 = IconsFontAwesome5
 Database = Database
-#CombatEvents = CombatEvents
-#COMBAT_EVENTS = COMBAT_EVENTS
+CombatEvents = CombatEvents
+COMBAT_EVENTS = COMBAT_EVENTS
 ProfilingRegistry = ProfilingRegistry
 SimpleProfiler = SimpleProfiler
 FRAME_CACHE = FRAME_CACHE

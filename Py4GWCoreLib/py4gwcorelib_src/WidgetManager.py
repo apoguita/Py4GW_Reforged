@@ -353,6 +353,7 @@ class Widget:
     __enabled: bool = field(default=False, init=False,)
     __configuring: bool = field(default=False, init=False)
     __paused: bool = field(default=False, init=False)
+    __windows_hidden: bool = field(default=False, init=False)
     
     # Optional properties to be displayed in widget manager ui
     name : str = field(default="", init=False, repr=False)
@@ -376,6 +377,23 @@ class Widget:
         """Check if the widget is in configuring state"""
         return self.__configuring
     
+    @property
+    def windows_hidden(self) -> bool:
+        """Check if the widget runs with its ImGui windows hidden"""
+        return self.__windows_hidden
+
+    def set_windows_hidden(self, hidden: bool) -> None:
+        """Hide or show the widget's windows while its callbacks keep running.
+
+        Saved with the widget's enabled state, so a game restart keeps it hidden. Enabling the
+        widget again shows its windows, and the launch bar shows those of any widget left
+        without a tile to show them, so a widget never stays invisible with no button to bring it back.
+        """
+        if self.__windows_hidden != hidden:
+            self.__windows_hidden = hidden
+            _bump_widgets_revision()
+        get_widget_handler().save_windows_hidden(self, hidden)
+
     def load_module(self) -> bool:
         """Load the module if not already loaded"""
         if self.module is not None:
@@ -501,7 +519,7 @@ class Widget:
         def wrap_profiler(key: str, fn: Callable):
             # We return a NEW function (lambda) that the C++ Callback system 
             # will store and execute every frame.
-            def callback_wrapper():
+            def run():
                 profiling = _get_profiling()
                 if profiling.enabled:
                     # Executes fn() inside the profiling scope
@@ -509,6 +527,25 @@ class Widget:
                 else:
                     # Executes fn() normally
                     return fn()
+
+            def callback_wrapper():
+                # "update" runs outside the ImGui frame, so it has no window to hide.
+                hide = key != "update" and self.windows_hidden
+                alpha = 1.0
+                if hide:
+                    alpha = PyImGui.get_style().Alpha
+                    # ImGui neither renders nor hit-tests a window begun at alpha 0.
+                    PyImGui.push_style_var(PyImGui.ImGuiStyleVar.Alpha, 0.0)
+                try:
+                    return run()
+                finally:
+                    if hide:
+                        # The widget must leave its style stack balanced, even on an exception:
+                        # this pop only removes the alpha push if nothing it pushed is left on top.
+                        PyImGui.pop_style_var(1)
+                        if PyImGui.get_style().Alpha != alpha:
+                            # It leaked a push, so alpha 0 is still on; keep the rest of the frame visible.
+                            PyImGui.get_style().Alpha = alpha
             
             return callback_wrapper
        
@@ -573,6 +610,7 @@ class Widget:
         if self.enabled and self.module is not None:
             return  # Already enabled
 
+        self.__windows_hidden = False
         # enable widget only if module loads successfully
         self.__enabled = self.load_module()
         _bump_widgets_revision()
@@ -783,6 +821,24 @@ class WidgetHandler:
 
         if cv:
             self._manager_cfg().set(cv.section, "enabled", state)
+            if state:
+                # enable() shows the windows again; the saved state must agree
+                self._manager_cfg().set(cv.section, "windows_hidden", False)
+
+    def save_windows_hidden(self, widget: Widget, hidden: bool) -> None:
+        """Persist whether a widget runs with its windows hidden, restored at the next start."""
+        try:
+            self._manager_cfg().set(f"Widget:{widget.folder_script_name}", "windows_hidden", hidden)
+        except Exception as e:
+            self._log_error(f"Failed to save windows_hidden for {widget.folder_script_name}: {e}")
+
+    def _restore_windows_hidden(self, widget: Widget, section: str, cfg: Settings) -> None:
+        """Re-hide a widget that was hidden when the game closed.
+
+        Safe without a show/hide tile: the launch bar shows the windows of any widget that has none.
+        """
+        if widget.enabled and bool(cfg.get_bool(section, "windows_hidden", False)):
+            widget.set_windows_hidden(True)
 
     def _request_disable_widget(self, widget: Widget, broadcast: bool = False):
         if widget.category == "System":
@@ -940,8 +996,9 @@ class WidgetHandler:
 
             _mgr_cfg = self._manager_cfg()
             enabled = bool(_mgr_cfg.get_bool(cv.section, "enabled", False)) if cv else False
-            if enabled:
+            if enabled and cv:
                 widget.enable()
+                self._restore_windows_hidden(widget, cv.section, _mgr_cfg)
                 
             #keep logging minimal
             #self._log_success(f"Discovered: {widget_id}")
@@ -978,6 +1035,7 @@ class WidgetHandler:
                 # 3. Final Activation
                 if enabled:
                     w.enable()
+                    self._restore_windows_hidden(w, section, _mgr_cfg)
         except Exception as e:
             self._log_error(f"Failed to apply INI configuration: {e}")
         

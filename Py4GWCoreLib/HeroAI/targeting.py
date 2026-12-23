@@ -149,6 +149,17 @@ def TargetAllyWithMostAdjacentEnemies(
     )
 
 
+def _is_buffable_ally(agent_id: int, player_xy: tuple[float, float], distance: float) -> bool:
+    """Return whether an ally can receive a buff: valid, targetable, alive and in range."""
+    return bool(
+        agent_id
+        and Agent.IsValid(agent_id)
+        and Agent.IsTargettable(agent_id)
+        and Agent.IsAlive(agent_id)
+        and Utils.Distance(Agent.GetXY(agent_id), player_xy) <= distance
+    )
+
+
 def TargetSplinterWeapon(distance=Range.Spellcast.value):
     """Resolve Splinter Weapon's ordered martial/summon target policy.
 
@@ -163,12 +174,8 @@ def TargetSplinterWeapon(distance=Range.Spellcast.value):
     player_xy = Player.GetXY()
 
     def is_eligible(agent_id: int) -> bool:
-        return bool(
-            agent_id
-            and Agent.IsValid(agent_id)
-            and Agent.IsTargettable(agent_id)
-            and Agent.IsAlive(agent_id)
-            and Utils.Distance(Agent.GetXY(agent_id), player_xy) <= distance
+        return (
+            _is_buffable_ally(agent_id, player_xy, distance)
             and not Routines.Checks.Agents.IsWeaponSpelled(agent_id)
         )
 
@@ -631,3 +638,78 @@ def TargetCasterClusterEnemy(
 
     scored.sort(key=lambda item: (-item[0], item[1]))
     return _filter_blacklisted(scored[0][2])
+
+
+def TargetStrengthOfHonor(distance=Range.Spellcast.value):
+    """Prefer unbuffed melee party members, then melee summons.
+
+    The caster's own maintained-buff list carries each buff's target, so a
+    summon this caster already enchanted is skipped without relying on the
+    summon's incomplete effect table.
+    """
+    from .utils import CheckForEffect
+
+    strength_of_honor_id = GLOBAL_CACHE.Skill.GetID("Strength_of_Honor")
+    player_id = Player.GetAgentID()
+    player_xy = Player.GetXY()
+
+    maintained_targets = {
+        int(buff.target_agent_id)
+        for buff in GLOBAL_CACHE.Effects.GetBuffs(player_id)
+        if int(buff.skill_id) == strength_of_honor_id and buff.target_agent_id
+    }
+
+    def is_eligible(agent_id: int) -> bool:
+        return (
+            agent_id not in maintained_targets
+            and _is_buffable_ally(agent_id, player_xy, distance)
+            and Routines.Checks.Agents.IsMelee(agent_id)
+        )
+
+    party_candidates = [
+        agent_id
+        for agent_id in GetAllAlliesArray(distance, ordered=True) or []
+        if Routines.Party.IsPartyMember(agent_id)
+        and is_eligible(agent_id)
+        and not CheckForEffect(agent_id, strength_of_honor_id)
+    ]
+    if party_candidates:
+        return party_candidates[0]
+
+    summon_ids = set(AgentArray.GetAllyArray() or [])
+    summon_ids.update(AgentArray.GetSpiritPetArray() or [])
+    summon_ids.update(AgentArray.GetMinionArray() or [])
+    summon_ids.update(AgentArray.GetNPCMinipetArray() or [])
+    summon_candidates = [
+        agent_id
+        for agent_id in summon_ids
+        if not Routines.Party.IsPartyMember(agent_id)
+        and (
+            Agent.IsPet(agent_id)
+            or Agent.IsMinion(agent_id)
+            or Agent.GetOwnerID(agent_id) != 0
+            or Agent.CanBeViewedInPartyWindow(agent_id)
+        )
+        and is_eligible(agent_id)
+    ]
+    if summon_candidates:
+        return min(
+            summon_candidates,
+            key=lambda agent_id: (Utils.Distance(Agent.GetXY(agent_id), player_xy), agent_id),
+        )
+
+    return 0
+
+
+def GetEnemiesNearHeroes(enemy_array: list[int], distance: float = Range.Spellcast.value) -> list[int]:
+    """Return living, non-blacklisted enemies within distance of any living hero in the local party."""
+    blacklist = EnemyBlacklist()
+    found: set[int] = set()
+    for hero in GLOBAL_CACHE.Party.GetHeroes():
+        hero_id = int(hero.agent_id)
+        if hero_id == 0 or not Agent.IsAlive(hero_id):
+            continue
+        for enemy_id in AgentArray.Filter.ByDistance(enemy_array, Agent.GetXY(hero_id), distance):
+            if Agent.IsAlive(enemy_id) and not blacklist.is_blacklisted(enemy_id):
+                found.add(int(enemy_id))
+    return sorted(found)

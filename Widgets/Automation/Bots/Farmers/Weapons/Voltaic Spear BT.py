@@ -26,6 +26,7 @@ from Py4GWCoreLib.routines_src.BehaviourTrees import BT as RoutinesBT
 from Py4GWCoreLib.routines_src.behaviourtrees_src.constants.lists import CONSET_UPKEEPS
 from Py4GWCoreLib.routines_src.behaviourtrees_src.constants.lists import CONSUMABLE_UPKEEPS
 from Py4GWCoreLib.routines_src.behaviourtrees_src.items import BTItems
+from Py4GWCoreLib.routines_src.behaviourtrees_src.consumables import BTConsumables
 from Py4GWCoreLib.routines_src.behaviourtrees_src.shared import BTShared
 from Sources.ApoSource.ApoBottingLib import wrappers as BT
 from Widgets.System.Messaging import (
@@ -104,7 +105,6 @@ INVENTORY_BAG_IDS = frozenset((1, 2, 3, 4))
 ID_KIT_MODEL_IDS = (int(ModelID.Superior_Identification_Kit.value),)
 SALVAGE_KIT_MODEL_IDS = (int(ModelID.Superior_Salvage_Kit.value),)
 MERCHANT_RULES_WIDGET_NAME = 'MerchantRules'
-INVENTORY_PLUS_WIDGET_NAME = 'InventoryPlus'
 
 INVENTORY_TRAVEL_REGION = 2
 INVENTORY_TRAVEL_DISTRICT = 1
@@ -2044,20 +2044,8 @@ def _return_all_accounts_to_umbral(attempt_key: str) -> BehaviorTree:
     )
 
 
-def _restore_inventoryplus_after_merchant(
-    attempt_key: str,
-) -> BehaviorTree:
-    return BT.Sequence(
-        name='Restore InventoryPlus After MerchantRules',
-        children=[
-            _send_widget_state(
-                INVENTORY_PLUS_WIDGET_NAME,
-                enabled=True,
-                refs_key=f'{attempt_key}_enable_inventoryplus_refs',
-            ),
-            _set_local_auto_inventory_handler(True),
-        ],
-    )
+def _restore_local_auto_inventory_after_merchant(_attempt_key: str) -> BehaviorTree:
+    return _set_local_auto_inventory_handler(True)
 
 
 def _merchant_stock_request_spec() -> str:
@@ -2108,19 +2096,19 @@ def _run_merchant_rules(attempt_key: str) -> BehaviorTree:
             log=True,
         )
         return BT.Selector(
-            name='Execute MerchantRules And Restore InventoryPlus',
+            name='Execute MerchantRules And Restore Local Auto Inventory Handler',
             children=[
                 BT.Sequence(
                     name='MerchantRules Completed',
                     children=[
                         execute,
-                        _restore_inventoryplus_after_merchant(attempt_key),
+                        _restore_local_auto_inventory_after_merchant(attempt_key),
                     ],
                 ),
                 BT.Sequence(
-                    name='Restore InventoryPlus After MerchantRules Failure',
+                    name='Restore Local Auto Inventory Handler After MerchantRules Failure',
                     children=[
-                        _restore_inventoryplus_after_merchant(
+                        _restore_local_auto_inventory_after_merchant(
                             f'{attempt_key}_failure'
                         ),
                         BehaviorTree(
@@ -2149,11 +2137,6 @@ def _inventory_maintenance_attempt(attempt_number: int) -> BehaviorTree:
                 module_name=MODULE_NAME,
             ),
             _set_local_auto_inventory_handler(False),
-            _send_widget_state(
-                INVENTORY_PLUS_WIDGET_NAME,
-                enabled=False,
-                refs_key=f'{attempt_key}_disable_inventoryplus_refs',
-            ),
             _send_widget_state(
                 MERCHANT_RULES_WIDGET_NAME,
                 enabled=True,
@@ -2205,21 +2188,6 @@ def _stop_for_inventory_failure_node() -> BehaviorTree:
                         function(True)
                     except Exception:
                         pass
-
-            sender_email = str(Player.GetAccountEmail() or '').strip()
-            for account in _inventory_accounts():
-                receiver_email = str(
-                    getattr(account, 'AccountEmail', '') or ''
-                ).strip()
-                if not sender_email or not receiver_email:
-                    continue
-                GLOBAL_CACHE.ShMem.SendMessage(
-                    sender_email,
-                    receiver_email,
-                    SharedCommandType.EnableWidget,
-                    (0.0, 0.0, 0.0, 0.0),
-                    (INVENTORY_PLUS_WIDGET_NAME, '', '', ''),
-                )
 
             if botting_tree is not None:
                 pause = getattr(botting_tree, 'Pause', None)
@@ -2363,7 +2331,7 @@ def _conset() -> BehaviorTree:
     def _build(_node: BehaviorTree.Node) -> BehaviorTree:
         if not (_hard_mode and _use_conset and _consumables_allowed()):
             return BT.Succeeder('Conset Disabled')
-        return BTItems.UseConsumables(
+        return BTConsumables.UseList(
             [(int(model_id), '') for model_id in CONSET_UPKEEPS],
             aftercast_ms=150,
         )
