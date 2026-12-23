@@ -15,7 +15,13 @@ from .player import Player as YieldPlayer
 class Movement:
     @staticmethod
     def StopMovement(log=False):
-        yield from Movement.WalkBackwards(125, log=log)
+        from ...UIManager import UIManager
+
+        # The native keypress pairs its release on the game thread. A timed
+        # Python key hold can be stranded when combat withholds planner ticks.
+        UIManager.Keypress(ControlAction.ControlAction_MoveBackward.value, 0)
+        yield from wait(125)
+        ConsoleLog("StopMovement", "Stopped movement.", Console.MessageType.Info, log=log)
 
     @staticmethod
     def WalkBackwards(duration_ms: int, log=False):
@@ -170,7 +176,7 @@ class Movement:
                 if custom_exit_condition():
                     return False
                 if Utils.Distance(current_pos, (target_x, target_y)) <= tolerance:
-                    Player.Move(*current_pos)
+                    yield from Movement.StopMovement()
                     if progress_callback:
                         progress_callback(1.0)
                     ConsoleLog("FollowPath", "Final target already within tolerance.", Console.MessageType.Success, log=log)
@@ -211,8 +217,14 @@ class Movement:
 
                 if custom_pause_fn:
                     was_paused = False
+                    pause_stop_issued = False
                     while custom_pause_fn():
                         was_paused = True
+                        if not pause_stop_issued:
+                            # Withholding the next waypoint does not cancel
+                            # the click-to-move destination already in flight.
+                            yield from Movement.StopMovement()
+                            pause_stop_issued = True
                         if not _map_still_valid():
                             return _abort_on_map_invalid("Map changed while movement was paused, aborting.")
                         if custom_exit_condition():
@@ -283,7 +295,7 @@ class Movement:
                 # fresh offset move can be queued even after reaching tolerance.
                 if current_distance <= tolerance:
                     if stop_at_tolerance and idx == len(path_points) - 1:
-                        Player.Move(current_x, current_y)
+                        yield from Movement.StopMovement()
                     ConsoleLog("FollowPath", f"Reached target point {idx+1}/{total_points}.", Console.MessageType.Success, log=log)
                     break
 

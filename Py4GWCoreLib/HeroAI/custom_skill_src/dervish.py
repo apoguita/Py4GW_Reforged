@@ -2,9 +2,10 @@
 from Py4GWCoreLib import GLOBAL_CACHE, Range
 from ..types import SkillNature, Skilltarget, SkillType
 from ..custom_skill import CustomSkill
+from .skill_types import EnchantmentOrderPolicy
 
 class DervishSkills:
-    def __init__(self, skill_data):
+    def __init__(self, skill_data: list[CustomSkill]):
         #region MYSTICISM
 
         skill = CustomSkill()
@@ -653,3 +654,19 @@ class DervishSkills:
         skill.TargetAllegiance = Skilltarget.Self.value
         skill.Nature = SkillNature.Buff.value
         skill_data[skill.SkillID] = skill
+
+        # Bar-wide feeder policy: no fixed profession pair or eight-skill template.
+        feeder = GLOBAL_CACHE.Skill.GetID("Pious_Renewal")
+        if 0 < feeder < len(skill_data):
+            skill_data[feeder].EnchantmentOrder = EnchantmentOrderPolicy(
+                feeder, "Dervish", refresh_when_covered=True)
+        for name in (
+            "Eremites_Attack", "Irresistible_Sweep", "Irresistible_Sweep_PvP",
+            "Pious_Assault", "Pious_Assault_PvP", "Reapers_Sweep", "Rending_Sweep",
+            "Twin_Moon_Sweep", "Twin_Moon_Sweep_PvP", "Wearying_Strike",
+            "Wounding_Strike", "Wounding_Strike_PvP", "Pious_Fury", "Pious_Fury_PvP",
+        ):
+            skill_id = GLOBAL_CACHE.Skill.GetID(name)
+            if 0 < skill_id < len(skill_data):
+                skill_data[skill_id].EnchantmentOrder = EnchantmentOrderPolicy(
+                    feeder, "Dervish", require_newest=True, allow_ooc_when_newest=True)

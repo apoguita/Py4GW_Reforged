@@ -223,7 +223,10 @@ def _tool_list() -> list[dict[str, Any]]:
         },
         {
             "name": "get_widget_status",
-            "description": "Report one widget's enabled state and the state of its botting tree.",
+            "description": (
+                "Report one widget's enabled state and the state of its botting tree, including "
+                "its current named planner step and the available step names."
+            ),
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -293,6 +296,34 @@ def _tool_list() -> list[dict[str, Any]]:
                     },
                 },
                 "required": ["name"],
+                "additionalProperties": False,
+            },
+        },
+        {
+            "name": "start_widget_at_step",
+            "description": (
+                "Rebuild and start the botting tree a widget owns at a named planner step, with "
+                "the same effect as selecting that step in the widget's own Start At control. "
+                "The widget must be enabled and own a botting tree; a map load refuses the call. "
+                "An unknown step answers validation_step with the valid values."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    **target_schema["properties"],
+                    "name": {
+                        "type": "string",
+                        "description": "Plain name of the widget: the script file stem, e.g. PyQuishAI_BT.",
+                    },
+                    "step": {
+                        "type": "string",
+                        "description": (
+                            "Exact name of the named planner step to start from, as listed in "
+                            "get_widget_status's botting_tree.steps."
+                        ),
+                    },
+                },
+                "required": ["name", "step"],
                 "additionalProperties": False,
             },
         },
@@ -462,6 +493,7 @@ class Py4GWMcpServer:
             "enable_widget",
             "disable_widget",
             "start_widget",
+            "start_widget_at_step",
             "stop_widget",
             "reload_widgets",
             "get_widget_config",
@@ -473,6 +505,7 @@ class Py4GWMcpServer:
                 "enable_widget": "widgets.enable",
                 "disable_widget": "widgets.disable",
                 "start_widget": "widgets.start",
+                "start_widget_at_step": "widgets.start_at_step",
                 "stop_widget": "widgets.stop",
                 "reload_widgets": "widgets.reload",
                 "get_widget_config": "widgets.config.get",
@@ -490,6 +523,11 @@ class Py4GWMcpServer:
                 if not isinstance(values, dict) or not values:
                     raise ValueError("values must be a non-empty object")
                 payload_params["values"] = values
+            if name == "start_widget_at_step":
+                step = str(arguments.get("step") or "").strip()
+                if not step:
+                    raise ValueError("step is required")
+                payload_params["step"] = step
             params["payload"] = {"command": command_map[name], "params": payload_params}
             return _daemon_request(
                 self.daemon_host,
