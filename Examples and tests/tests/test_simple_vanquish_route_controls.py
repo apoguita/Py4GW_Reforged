@@ -38,17 +38,11 @@ class SimpleVanquishRouteControlTests(unittest.TestCase):
     def test_literal_paths_are_reversible_and_supply_recovery_start(self) -> None:
         functions: list[ast.stmt] = [
             self._function("_get_first_path_coord"),
+            self._function("_is_norn_blessing"),
             self._function("_build_reversed_path"),
         ]
         namespace: dict[str, Any] = {
             "Mapping": Mapping,
-            "ROUTE_BLESSING_KEYS": frozenset({
-                "bless",
-                "vanguard_blessing",
-                "norn_blessing",
-                "asuran_blessing",
-                "faction_blessing",
-            }),
         }
         module = ast.fix_missing_locations(ast.Module(body=functions, type_ignores=[]))
         exec(compile(module, str(WIDGET), "exec"), namespace)

@@ -816,14 +816,26 @@ def is_active_summoning_stone_ally(
         return False
 
 
-def has_active_party_summon(others: Iterable[int] | None = None) -> bool:
+def has_active_party_summon(
+    others: Iterable[int] | None = None,
+    *,
+    excluded_npc_names: Iterable[str] = (),
+) -> bool:
     """Return True when any living summoning-item ally exists in the instance.
 
     ``others`` is kept only for backward compatibility with existing callers.
     Detection intentionally scans the full agent array because different
     summoning items are exposed in different client arrays.
+
+    ``excluded_npc_names`` skips party allies with those names, for escort NPCs
+    that look like summons to the structural check (e.g. Tekks in Bogroot).
     """
+    from .Agent import Agent
     from .AgentArray import AgentArray
+
+    excluded_names = frozenset(
+        str(name).strip().casefold() for name in excluded_npc_names if str(name).strip()
+    )
 
     try:
         agent_ids = AgentArray.GetAgentArray() or []
@@ -835,8 +847,16 @@ def has_active_party_summon(others: Iterable[int] | None = None) -> bool:
             agent_id = int(raw_agent_id or 0)
         except Exception:
             continue
-        if agent_id > 0 and is_active_summoning_stone_ally(agent_id):
-            return True
+        if agent_id <= 0 or not is_active_summoning_stone_ally(agent_id):
+            continue
+        if excluded_names:
+            npc_name = str(Agent.GetNameByID(agent_id) or "").strip().casefold()
+            if npc_name in excluded_names or any(
+                npc_name.startswith(excluded_name + " ")
+                for excluded_name in excluded_names
+            ):
+                continue
+        return True
 
     return False
 

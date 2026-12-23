@@ -8,6 +8,7 @@ import math
 import PySystem
 import PyImGui
 from Py4GWCoreLib.BottingTree import BottingTree
+from Py4GWCoreLib.py4gwcorelib_src.system_settings.name_obfuscation import display_account_name
 from Py4GWCoreLib.ImGui_src.types import Alignment
 from Py4GWCoreLib.py4gwcorelib_src.Color import Color
 from Py4GWCoreLib.py4gwcorelib_src.Settings import Settings
@@ -253,7 +254,6 @@ _char_names: dict[str, str] = {}
 _session_runs = 0
 _session_froggy: dict[str, int] = {}
 _session_gb: dict[str, int] = {}
-_scramble_accounts = False
 
 # Active and latest completed timing values.
 _t_run_start = 0.0
@@ -699,6 +699,7 @@ def _configure_runtime_upkeeps(enabled: bool | None = None) -> None:
         attempt_interval_ms=5_000,
         retry_cycle_delay_ms=15_000,
         log=True,
+        excluded_summon_npc_names=("Tekks",),
     )
     _configured_consumable_upkeeps = enabled_consumables
 
@@ -943,11 +944,7 @@ def _known_account_keys() -> list[str]:
 
 
 def _account_label(key: str) -> str:
-    if not _scramble_accounts:
-        return _char_names.get(key) or _display_email(key)
-    keys = _known_account_keys()
-    index = keys.index(key) + 1 if key in keys else 0
-    return f"Player {index}"
+    return display_account_name(_char_names.get(key), _display_email(key))
 
 
 def _shared_accounts() -> list[object]:
@@ -994,10 +991,9 @@ def _inventory_accounts() -> list[object]:
 
 def _shared_account_label(account: object) -> str:
     agent_data = getattr(account, "AgentData", None)
-    character_name = str(getattr(agent_data, 'CharacterName', '') or '').strip()
-    if character_name:
-        return character_name
-    return str(getattr(account, "AccountEmail", "") or "Unknown account")
+    character_name = str(getattr(agent_data, "CharacterName", "") or "").strip()
+    fallback = str(getattr(account, "AccountEmail", "") or "Unknown account")
+    return display_account_name(character_name, fallback)
 
 
 def _shared_account_map_id(account: object) -> int:
@@ -1058,7 +1054,7 @@ def _inventory_target_accounts() -> list[tuple[str, str]]:
     local_email = str(Player.GetAccountEmail() or "").strip()
     if local_email and local_email not in seen:
         local_name = str(Player.GetName() or "").strip()
-        targets.append((local_email, local_name or local_email))
+        targets.append((local_email, display_account_name(local_name, local_email)))
 
     return targets
 
@@ -1901,7 +1897,6 @@ def _inventory_statistics_node(*, after_chest: bool) -> BehaviorTree:
 def _draw_statistics() -> None:
     import PyImGui
     from Py4GWCoreLib import Color
-    global _scramble_accounts
     _load_statistics()
     if _refresh_character_names(): _save_statistics()
     gold = Color(255, 210, 80, 255).to_tuple_normalized()
@@ -1924,7 +1919,6 @@ def _draw_statistics() -> None:
         PyImGui.table_next_row(0, row_height); PyImGui.table_set_bg_color(2, header_color, -1)
         for i, label in enumerate(labels): PyImGui.table_set_column_index(i); PyImGui.text(label)
     PyImGui.text_colored("Frog Scepter Statistics", gold); PyImGui.separator(); PyImGui.spacing()
-    _scramble_accounts = PyImGui.checkbox("Hide Account Names", _scramble_accounts)
     session_froggy=sum(_session_froggy.values()); session_gb=sum(_session_gb.values()); total_froggy=sum(_froggy_drops.values()); total_gb=sum(_gb_drops.values())
     PyImGui.text_colored("Session Overview", cyan)
     if PyImGui.begin_table("##froggy_bt_session", 3, flags):
@@ -1992,6 +1986,7 @@ def _configure_botting_tree(tree: BottingTree) -> None:
         attempt_interval_ms=5_000,
         retry_cycle_delay_ms=15_000,
         log=True,
+        excluded_summon_npc_names=("Tekks",),
     )
 
 

@@ -17,6 +17,7 @@ from Py4GWCoreLib.py4gwcorelib_src.BehaviorTree import BehaviorTree
 from Py4GWCoreLib.enums_src.Player_enums import PlayerStatus
 from Py4GWCoreLib.routines_src.behaviourtrees_src.constants.lists import CONSET_UPKEEPS, CONSUMABLE_UPKEEPS as ALL_CONSUMABLE_UPKEEPS
 from Py4GWCoreLib.routines_src.behaviourtrees_src.items import BTItems
+from Py4GWCoreLib.routines_src.behaviourtrees_src.consumables import BTConsumables
 from Sources.ApoSource.ApoBottingLib import wrappers as BT
 from Widgets.System.Messaging import get_inventory_count, reset_inventory_count
 
@@ -436,7 +437,7 @@ def _enabled_consumable_upkeeps() -> tuple[int, ...]:
     Return the consumables that must be continuously maintained.
 
     Summoning stones are excluded because they are one-shot items and must not
-    be handled by ConsumableService.
+    be handled by BTConsumables.Upkeep.
     """
     enabled: list[int] = []
 
@@ -1588,7 +1589,7 @@ def UseAvailableSummoningStone() -> BehaviorTree:
     return BT.Selector(
         name="Use Available Summoning Stone",
         children=[
-            BTItems.UseConsumable(
+            BTConsumables.Use(
                 int(model_id),
             )
             for model_id in SUMMON_MODEL_IDS

@@ -32,6 +32,7 @@ import os
 import time
 import math
 from Py4GWCoreLib.Listeners import Listeners
+from Py4GWCoreLib.py4gwcorelib_src.system_settings.name_obfuscation import display_account_name
 import PySystem
 from Py4GWCoreLib.BottingTree import BottingTree
 from Py4GWCoreLib.ImGui_src.types import Alignment
@@ -51,7 +52,7 @@ from Py4GWCoreLib.routines_src.behaviourtrees_src.constants.lists import (
     CONSET_UPKEEPS,
     CONSUMABLE_UPKEEPS as ALL_CONSUMABLE_UPKEEPS,
 )
-from Py4GWCoreLib.routines_src.behaviourtrees_src.shared import BTShared
+from Py4GWCoreLib.routines_src.behaviourtrees_src.shared import BTShared, acquire_hero_ai_lease, release_hero_ai_lease
 from Py4GWCoreLib.Pathing import AutoPathing
 from Sources.Sky.DungeonParty import DungeonPartyConfig
 from Sources.Sky.ConsumableRestockUI import draw_restock_group_grid
@@ -320,7 +321,6 @@ _char_names: dict[str, str] = {}
 _session_runs = 0
 _session_bds: dict[str, int] = {}
 _session_gb: dict[str, int] = {}
-_scramble_accounts = False
 _statistics_reset_pending = False
 
 # Active and most recently completed timings.
@@ -1314,12 +1314,7 @@ def _known_account_keys() -> list[str]:
 
 
 def _account_label(key: str) -> str:
-    if not _scramble_accounts:
-        return _char_names.get(key) or _display_email(key)
-
-    keys = _known_account_keys()
-    index = keys.index(key) + 1 if key in keys else 0
-    return f"Player {index}"
+    return display_account_name(_char_names.get(key), _display_email(key))
 
 
 def _shared_accounts() -> list[object]:
@@ -1367,10 +1362,9 @@ def _inventory_accounts() -> list[object]:
 
 def _shared_account_label(account: object) -> str:
     agent_data = getattr(account, "AgentData", None)
-    character_name = str(getattr(agent_data, 'CharacterName', '') or '').strip()
-    if character_name:
-        return character_name
-    return str(getattr(account, "AccountEmail", "") or "Unknown account")
+    character_name = str(getattr(agent_data, "CharacterName", "") or "").strip()
+    fallback = str(getattr(account, "AccountEmail", "") or "Unknown account")
+    return display_account_name(character_name, fallback)
 
 
 def _shared_account_map_id(account: object) -> int:
@@ -1436,7 +1430,7 @@ def _inventory_target_accounts() -> list[tuple[str, str]]:
     local_email = str(Player.GetAccountEmail() or "").strip()
     if local_email and local_email not in seen:
         local_name = str(Player.GetName() or "").strip()
-        targets.append((local_email, local_name or local_email))
+        targets.append((local_email, display_account_name(local_name, local_email)))
 
     return targets
 
@@ -2656,7 +2650,7 @@ def _draw_statistics() -> None:
     import PyImGui
     from Py4GWCoreLib import Color, ImGui
 
-    global _scramble_accounts, _statistics_reset_pending
+    global _statistics_reset_pending
 
     _load_statistics()
     if _refresh_character_names():
@@ -2699,7 +2693,6 @@ def _draw_statistics() -> None:
     PyImGui.separator()
     PyImGui.spacing()
 
-    _scramble_accounts = PyImGui.checkbox('Hide Account Names', _scramble_accounts)
 
     session_bds = sum(_session_bds.values())
     session_gb = sum(_session_gb.values())
@@ -6490,18 +6483,6 @@ def _shards_flame_warning(key: str, message: str) -> None:
         PySystem.Console.Log(MODULE_NAME, message, PySystem.Console.MessageType.Warning)
 
 
-def _shards_messaging_pause_api():
-    """Use the ACTIVE Messaging widget's snapshot owner, not a second import."""
-    from Py4GWCoreLib.py4gwcorelib_src.WidgetManager import get_widget_handler
-    widget = get_widget_handler().get_widget_info('System/Messaging.py')
-    if widget is None:
-        widget = get_widget_handler().get_widget_info('Messaging')
-    module = widget.module if widget is not None else None
-    if module is None or not callable(getattr(module, 'AcquireHeroAIPause', None)) or not callable(getattr(module, 'ReleaseHeroAIPause', None)):
-        return None
-    return module
-
-
 class _ShardsFollowerFlameHold:
     """Per-client GID 8143 latch; no shared HeroAI runtime hook."""
 
@@ -6515,11 +6496,7 @@ class _ShardsFollowerFlameHold:
     def release(self) -> None:
         if self._lease_requested:
             try:
-                module = _shards_messaging_pause_api()
-                if module is not None:
-                    module.ReleaseHeroAIPause(_SHARDS_FLAME_OWNER)
-                else:
-                    _shards_flame_warning('release', '[FlameHold] Messaging unavailable; pause lease will expire automatically.')
+                release_hero_ai_lease(str(Player.GetAccountEmail() or ''), _SHARDS_FLAME_OWNER)
             except Exception as exc:
                 _shards_flame_warning('release', f'[FlameHold] Release failed; lease will expire: {exc}')
         if self._agent_id:
@@ -6577,12 +6554,10 @@ class _ShardsFollowerFlameHold:
                 self._agent_id = int(nearest['agent_id'])
                 PySystem.Console.Log(MODULE_NAME, f'[FlameHold] GID 8143 ON at {distance:.0f}u; requesting local pause.', PySystem.Console.MessageType.Info)
 
-            module = _shards_messaging_pause_api()
-            if module is None:
-                _shards_flame_warning('api', '[FlameHold] Scoped Messaging pause API is unavailable; follower hold cannot be applied.')
-                return
-            if not module.AcquireHeroAIPause(_SHARDS_FLAME_OWNER, lease_ms=2000):
-                _shards_flame_warning('busy', '[FlameHold] Messaging is busy or local options unavailable; retrying pause.')
+            try:
+                acquire_hero_ai_lease(str(Player.GetAccountEmail() or ''), _SHARDS_FLAME_OWNER, 2000)
+            except Exception as exc:
+                _shards_flame_warning('api', f'[FlameHold] HeroAI lease unavailable; retrying pause: {exc}')
                 return
             if not self._lease_requested:
                 PySystem.Console.Log(MODULE_NAME, '[FlameHold] Local HeroAI paused through Messaging.', PySystem.Console.MessageType.Info)
