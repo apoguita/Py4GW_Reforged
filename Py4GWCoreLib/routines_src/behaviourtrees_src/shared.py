@@ -1307,3 +1307,28 @@ class BTShared:
 
         invite_tree.root.reset = _reset_single_state
         return invite_tree
+
+
+def _hero_ai_hold_owner():
+    """Messaging owns the HeroAI snapshot; return its module or raise if it is not loaded."""
+    from Py4GWCoreLib.py4gwcorelib_src.WidgetManager import get_widget_handler
+
+    widget = get_widget_handler().get_widget_info("Messaging")
+    owner = widget.module if widget is not None else None
+    if owner is None or not callable(getattr(owner, "AcquireHeroAIHold", None)):
+        raise RuntimeError("Messaging's HeroAI hold owner is unavailable")
+    return owner
+
+
+def acquire_hero_ai_lease(account_email: str, owner: str, lease_ms: int) -> None:
+    """Switch HeroAI off for ``account_email`` until released or until the lease runs out.
+
+    Call it again with the same ``owner`` to renew. If the holder stops renewing (script
+    toggled off, crash, missed reset), Messaging restores HeroAI once ``lease_ms`` passes.
+    """
+    _hero_ai_hold_owner().AcquireHeroAIHold(account_email, owner, int(lease_ms))
+
+
+def release_hero_ai_lease(account_email: str, owner: str) -> None:
+    """Release a lease taken with ``acquire_hero_ai_lease`` and restore HeroAI."""
+    _hero_ai_hold_owner().ReleaseHeroAIHold(account_email, owner)

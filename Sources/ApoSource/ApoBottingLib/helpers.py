@@ -46,6 +46,8 @@ def _save_headless_heroai_state() -> BehaviorTree:
         if not started['value']:
             ActionQueueManager().ResetAllQueues()
             node.blackboard[_HEROAI_GUARD_KEY] = bool(node.blackboard.get('headless_heroai_enabled', True))
+            # Use the documented Core request option for a local-only pause.
+            node.blackboard['headless_heroai_sync_followers_request'] = False
             node.blackboard['headless_heroai_enabled_request'] = False
             node.blackboard['headless_heroai_reset_runtime_request'] = True
             started['value'] = True
@@ -72,6 +74,8 @@ def _save_headless_heroai_state() -> BehaviorTree:
 def _restore_headless_heroai_state() -> BehaviorTree:
     def _restore(node: BehaviorTree.Node) -> BehaviorTree.NodeState:
         restore_enabled = bool(node.blackboard.pop(_HEROAI_GUARD_KEY, node.blackboard.get('headless_heroai_enabled', True)))
+        # Restore only this client's headless HeroAI state.
+        node.blackboard['headless_heroai_sync_followers_request'] = False
         node.blackboard['headless_heroai_enabled_request'] = restore_enabled
         node.blackboard['headless_heroai_reset_runtime_request'] = True
         return BehaviorTree.NodeState.SUCCESS
@@ -234,7 +238,7 @@ def _restore_shared_heroai_state(guard_key: str) -> BehaviorTree:
     )
 
 
-def _pause_heroai_for_action(action_tree: BehaviorTree, suspend_shared_options: bool = False) -> BehaviorTree:
+def _pause_heroai_for_action(action_tree: BehaviorTree, suspend_shared_options: bool = False, *, restore_on_reset: bool = False) -> BehaviorTree:
     global _heroai_pause_counter
     _heroai_pause_counter += 1
     name = f'HeroAIPausedAction_{_heroai_pause_counter}'
@@ -272,8 +276,22 @@ def _pause_heroai_for_action(action_tree: BehaviorTree, suspend_shared_options: 
         BehaviorTree(BehaviorTree.FailerNode(name=f'{name}Failed')),
         name=f'{name}RestoreAfterFailure',
     )
+    class _PausedActionSelector(BehaviorTree.SelectorNode):
+        blackboard: dict[str, object]
+        def reset(self) -> None:
+            super().reset()
+            if restore_on_reset:
+                if shared_guard_key in self.blackboard:
+                    restore_shared = _restore_shared_heroai_state(shared_guard_key)
+                    restore_shared.blackboard = self.blackboard
+                    restore_shared.tick()
+                if _HEROAI_GUARD_KEY in self.blackboard:
+                    restore_headless = _restore_headless_heroai_state()
+                    restore_headless.blackboard = self.blackboard
+                    restore_headless.tick()
+
     return BehaviorTree(
-        BehaviorTree.SelectorNode(
+        _PausedActionSelector(
             name=name,
             children=[
                 BehaviorTree.SubtreeNode(
@@ -373,7 +391,7 @@ def _send_multibox_dialog_to_target(
                     0.0,
                     0.0,
                 ),
-                timeout_ms=10000,
+                timeout_ms=20000,
                 poll_interval_ms=100,
                 log=log,
                 aftercast_ms=aftercast_ms,
@@ -400,7 +418,7 @@ def _send_multibox_take_dialog_with_target(
                     0.0,
                     0.0,
                 ),
-                timeout_ms=10000,
+                timeout_ms=20000,
                 poll_interval_ms=100,
                 log=log,
                 aftercast_ms=aftercast_ms,
@@ -436,7 +454,7 @@ def _send_multibox_get_blessing_with_target(
                     0.0,
                 ),
                 extra_data=('auto', buttons_csv, '', ''),
-                timeout_ms=10000,
+                timeout_ms=max(20_000, 15_000 + 4_000 * len(resolved_buttons)),
                 poll_interval_ms=100,
                 log=log,
                 aftercast_ms=aftercast_ms,
