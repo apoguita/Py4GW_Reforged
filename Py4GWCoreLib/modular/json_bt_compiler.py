@@ -891,25 +891,21 @@ def _behavior_action(step: dict[str, Any], action: str) -> BehaviorTree.NodeStat
 
 def _use_consumables(step: dict[str, Any]) -> BehaviorTree.NodeState:
     from Py4GWCoreLib import GLOBAL_CACHE
-    from Py4GWCoreLib.routines_src.behaviourtrees_src.botting_consumables import consumable_specs
-    from Py4GWCoreLib.routines_src.behaviourtrees_src.botting_consumables import normalize_consumable_mode
-    from Py4GWCoreLib.routines_src.behaviourtrees_src.botting_consumables import send_consumable_to_accounts
-    from Py4GWCoreLib.routines_src.behaviourtrees_src.botting_consumables import should_skip_local_consumable_for_non_leader
-    from Py4GWCoreLib.routines_src.behaviourtrees_src.botting_consumables import use_local_consumable
+    from Py4GWCoreLib.routines_src.behaviourtrees_src.consumables import BTConsumables
 
-    mode = normalize_consumable_mode(step.get("mode"), default="all")
+    mode = BTConsumables.normalize_consumable_mode(step.get("mode"), default="all")
     if not mode:
         return BehaviorTree.NodeState.FAILURE
 
     multibox = _bool(step.get("multibox"), False)
     leader_only = _bool(step.get("leader_only"), True)
-    skip_local = should_skip_local_consumable_for_non_leader(leader_only=leader_only)
-    for model_id, effect_name in consumable_specs(mode):
+    skip_local = BTConsumables.should_skip_local_consumable_for_non_leader(leader_only=leader_only)
+    for model_id, effect_name in BTConsumables.consumable_specs(mode):
         effect_id = int(GLOBAL_CACHE.Skill.GetID(effect_name) or 0)
         if not skip_local:
-            use_local_consumable(int(model_id), effect_id)
+            BTConsumables.use_local_consumable(int(model_id), effect_id)
         if multibox:
-            send_consumable_to_accounts(int(model_id), effect_id)
+            BTConsumables.send_consumable_to_accounts(int(model_id), effect_id)
     return BehaviorTree.NodeState.SUCCESS
 
 

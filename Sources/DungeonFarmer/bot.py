@@ -78,7 +78,7 @@ class DungeonBot:
 
     def _conset_service(self, model_id: int) -> BehaviorTree:
         """Conset upkeep limited to dungeon levels, so none is burnt on the walk there."""
-        service = CoreBT.Upkeepers.ConsumableService(model_id)
+        service = CoreBT.Consumables.Upkeep(model_id)
 
         def _tick(node: BehaviorTree.Node) -> BehaviorTree.NodeState:
             if self.options.use_consets and int(Map.GetMapID() or 0) in self.dungeon.dungeon_map_ids:

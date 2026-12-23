@@ -8,6 +8,11 @@ from ..Routines import Routines
 from ..py4gwcorelib_src.BehaviorTree import BehaviorTree
 import PySystem
 
+
+# Lock target shared by every summoning stone (any positive id works; this one is a summon item).
+_SUMMON_LOCK_MODEL_ID = 37810  # ModelID.Legionnaire_Summoning_Crystal
+
+
 class _PartyMemberRecoveryState(TypedDict):
     target_id: int
     target_xy: tuple[float, float] | None
@@ -566,15 +571,26 @@ class BottingTreeServicesMixin:
         attempt_interval_ms: float = 5000.0,
         retry_cycle_delay_ms: float = 15000.0,
         log: bool = True,
+        only_emails: Sequence[str] | None = None,
+        model_ids: Sequence[int] | Callable[[], Sequence[int]] | None = None,
+        excluded_summon_npc_names: Sequence[str] = (),
     ) -> BehaviorTree:
         """Keep one summoning-stone ally active for a multibox party.
 
-        The service does not choose an item itself. It asks active accounts in the
-        local party, one at a time, through ``SharedCommandType.UseSummoningStone``.
-        The receiver-side Messaging handler owns inventory priority, Summoning
-        Sickness checks and the final item use. Once an active summon is observed,
-        requests stop; if that summon disappears, a new account-by-account cycle
-        begins.
+        The service asks active accounts in the local party, one at a time, through
+        ``SharedCommandType.UseSummoningStone``. The receiver-side Messaging handler
+        owns Summoning Sickness checks and the final item use. Once an active summon
+        is observed, requests stop; if that summon disappears, a new
+        account-by-account cycle begins.
+
+        ``only_emails`` narrows the accounts asked to that list; None means every
+        party account. ``model_ids`` (or a callable returning them) limits the stones
+        to that list in that order: only accounts carrying one are asked, and the
+        first one they carry is sent as the stone to use. None leaves the choice to
+        the receiver's priority. Requests take the whiteboard consumable-use lock, so
+        several accounts running this service do not summon at the same moment.
+        ``excluded_summon_npc_names`` names party allies that are not summons (escort
+        NPCs such as Tekks); they are ignored here and by the receiving account.
         """
         state: _SummoningStoneServiceState = {
             "map_id": 0,
@@ -586,6 +602,29 @@ class BottingTreeServicesMixin:
             "next_attempt_ms": 0.0,
         }
         allowed_maps = {int(map_id) for map_id in (map_ids or ()) if int(map_id) > 0}
+        excluded_names = tuple(str(name).strip() for name in excluded_summon_npc_names if str(name).strip())
+        excluded_names_csv = ",".join(excluded_names)
+        wanted_emails = (
+            {str(email or "").strip() for email in only_emails}
+            if only_emails is not None
+            else None
+        )
+
+        def _wanted_models() -> list[int] | None:
+            if model_ids is None:
+                return None
+            raw = model_ids() if callable(model_ids) else model_ids
+            return [int(model_id) for model_id in raw if int(model_id or 0) > 0]
+
+        def _stone_for(email: str) -> int | None:
+            """The stone to send: 0 = receiver's choice, None = this account carries none of the list."""
+            wanted = _wanted_models()
+            if wanted is None:
+                return 0
+            for model_id in wanted:
+                if GLOBAL_CACHE.ShMem.AccountHasInventoryModel(email, model_id):
+                    return model_id
+            return None
 
         def _log(message: str, message_type=PySystem.Console.MessageType.Info) -> None:
             if not log:
@@ -638,6 +677,8 @@ class BottingTreeServicesMixin:
             targets: list[tuple[str, str]] = []
 
             for email in emails:
+                if wanted_emails is not None and email not in wanted_emails:
+                    continue
                 account = GLOBAL_CACHE.ShMem.GetAccountDataFromEmail(email)
 
                 if email == sender_email:
@@ -685,7 +726,7 @@ class BottingTreeServicesMixin:
             if Routines.Checks.Party.IsPartyWiped():
                 return BehaviorTree.NodeState.RUNNING
 
-            summon_alive = has_active_party_summon()
+            summon_alive = has_active_party_summon(excluded_npc_names=excluded_names)
 
             if summon_alive:
                 if bool(state["recovering"]):
@@ -743,6 +784,22 @@ class BottingTreeServicesMixin:
                 return BehaviorTree.NodeState.RUNNING
 
             receiver_email, label = targets[target_index]
+            stone_model_id = _stone_for(receiver_email)
+            if stone_model_id is None:
+                state["target_index"] = target_index + 1
+                return BehaviorTree.NodeState.RUNNING
+
+            from ..GlobalCache.WhiteboardLocks import claim_consumable_use
+
+            # Every summon shares one lock: one summoning request in the party at a time.
+            if not claim_consumable_use(
+                _SUMMON_LOCK_MODEL_ID,
+                int(GLOBAL_CACHE.Party.GetPartyID() or 0),
+                int(max(250.0, float(attempt_interval_ms))) + 1000,
+            ):
+                state["next_attempt_ms"] = now_ms + max(250.0, float(attempt_interval_ms))
+                return BehaviorTree.NodeState.RUNNING
+
             state["target_index"] = target_index + 1
             state["next_attempt_ms"] = now_ms + max(250.0, float(attempt_interval_ms))
             try:
@@ -750,7 +807,8 @@ class BottingTreeServicesMixin:
                     sender_email,
                     receiver_email,
                     SharedCommandType.UseSummoningStone,
-                    (0.0, 0.0, 0.0, 0.0),
+                    (float(stone_model_id), 0.0, 0.0, 0.0),
+                    (excluded_names_csv, "", "", ""),
                 )
                 _log(
                     f"Asking {label} to try a summoning stone ({target_index + 1}/{len(targets)})."

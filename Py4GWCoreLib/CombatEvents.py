@@ -1,144 +1,76 @@
 """
-CombatEventQueue - raw combat event access plus higher-level combat state APIs.
+CombatEvents - combat state and triggers built from the native agent events.
 
-The low-level queue facade stays close to the C++ `PyCombatEvents` binding.
-Higher-level combat-state helpers remain segmented under
-`CombatEventQueue_src.helpers`, while this module serves as the single public
-surface for both layers.
+The native ``agent_events`` listener (``PyAgentEvents``) only buffers the
+server's per-agent packets. ``CombatEvents`` registers one per-frame callback
+that drains that buffer, keeps per-agent combat state (casts, attacks,
+knockdowns, stances, recharges) and fires the triggers registered with the
+``On*`` methods. State lives in `CombatEventQueue_src.helpers`; this module is
+the public surface.
+
+Every trigger receives the native capture timestamp as its last argument, on
+the ``PySystem.get_tick_count64()`` clock.
 """
 
 from __future__ import annotations
 
 from typing import Callable, List, Optional, Tuple
 
-import PySystem
 import PyAgentEvents
+import PyCallback
+import PySystem
 
 from .CombatEventQueue_src import helpers
+from .CombatEventQueue_src.helpers import CastInfo
 from .enums import EventType
 
 
-_queue = None
-_initialized = False
-
-
-def _ensure_init():
-    """Initialize the native combat event queue on first use."""
-    global _queue, _initialized
-    if _initialized:
-        return
-    _queue = PyCombatEvents.GetCombatEventQueue()
-    if not _queue.IsInitialized():
-        _queue.Initialize()
-    _initialized = True
-
 #region CombatEventQueue
 class CombatEventQueue:
+    """Read-only view of the native capture buffer.
+
+    The buffer is drained by `CombatEvents` every frame; nothing else may drain
+    it. Turning the capture on or off belongs to `Listeners` ("agent_events").
     """
-    Raw combat event queue facade.
-
-    Use this class when you want direct access to the native combat-event
-    stream without any interpreted combat-state logic.
-    """
 
     @staticmethod
-    def GetQueue():
-        _ensure_init()
-        return _queue
-
-    @staticmethod
-    def Initialize():
-        _ensure_init()
-        if _queue and not _queue.IsInitialized():
-            _queue.Initialize()
-
-    @staticmethod
-    def Terminate():
-        _ensure_init()
-        if _queue and _queue.IsInitialized():
-            _queue.Terminate()
-
-    @staticmethod
-    def IsInitialized() -> bool:
-        _ensure_init()
-        return bool(_queue and _queue.IsInitialized())
-
-    @staticmethod
-    def GetAndClearEvents():
-        _ensure_init()
-        if not _queue:
-            return []
-        return _queue.GetAndClearEvents()
-
-    @staticmethod
-    def PeekEvents():
-        _ensure_init()
-        if not _queue:
-            return []
-        return _queue.PeekEvents()
-
-    @staticmethod
-    def GetAndClearEventTuples() -> List[Tuple[int, int, int, int, int, float]]:
-        return [event.as_tuple() for event in CombatEventQueue.GetAndClearEvents()]
+    def IsEnabled() -> bool:
+        return bool(PyAgentEvents.is_enabled())
 
     @staticmethod
     def PeekEventTuples() -> List[Tuple[int, int, int, int, int, float]]:
-        return [event.as_tuple() for event in CombatEventQueue.PeekEvents()]
-
-    @staticmethod
-    def SetMaxEvents(count: int):
-        _ensure_init()
-        if _queue:
-            _queue.SetMaxEvents(count)
-
-    @staticmethod
-    def GetMaxEvents() -> int:
-        _ensure_init()
-        if not _queue:
-            return 0
-        return _queue.GetMaxEvents()
+        return [event.as_tuple() for event in PyAgentEvents.peek_events()]
 
     @staticmethod
     def GetQueueSize() -> int:
-        _ensure_init()
-        if not _queue:
-            return 0
-        return _queue.GetQueueSize()
-    
+        return int(PyAgentEvents.get_event_count())
+
+    @staticmethod
+    def GetCapacity() -> int:
+        return int(PyAgentEvents.get_capacity())
+
+
 #region CombatEvents
 class CombatEvents:
-    """
-    Public combat-events manager API.
-
-    Raw event ingestion, state mining, and callback dispatch helpers live in
-    `CombatEventQueue_src.helpers`. This class intentionally exposes only the
-    external API used by the rest of the codebase.
-    """
+    """Public combat-state queries and triggers."""
 
     _callback_name = "CombatEvents.Update"
+    _callback_id = 0
 
+    # --- History ------------------------------------------------------------
 
     @staticmethod
     def GetEvents() -> List[Tuple[int, int, int, int, int, float]]:
-        if not helpers._is_callback_active():
-            return []
-        return list(helpers._events)
+        """Recent events as (timestamp, type, agent, value, target, float_value)."""
+        return helpers._get_events()
 
     @staticmethod
-    def ClearEvents():
-        helpers._events.clear()
+    def ClearEvents() -> None:
+        helpers._clear_events()
 
     @staticmethod
     def GetRecentDamage(count: int = 20) -> List[Tuple[int, int, int, float, int, bool]]:
-        if not helpers._is_callback_active():
-            return []
-        result = []
-        for ts, etype, agent, val, target, fval in reversed(list(helpers._events)):
-            if etype in (helpers.EventType.DAMAGE, helpers.EventType.CRITICAL, helpers.EventType.ARMOR_IGNORING):
-                result.append((ts, agent, target, fval, val, etype == helpers.EventType.CRITICAL))
-                if len(result) >= count:
-                    break
-        return list(reversed(result))
+        return helpers._get_recent_damage(count)
 
     @staticmethod
     def GetRecentHealing(count: int = 20) -> List[Tuple[int, int, int, float, int]]:
@@ -150,109 +82,136 @@ class CombatEvents:
 
     @staticmethod
     def GetRecentSkills(count: int = 20) -> List[Tuple[int, int, int, int, int]]:
-        if not helpers._is_callback_active():
-            return []
-        skill_types = {
-            helpers.EventType.SKILL_ACTIVATED,
-            helpers.EventType.ATTACK_SKILL_ACTIVATED,
-            helpers.EventType.SKILL_FINISHED,
-            helpers.EventType.ATTACK_SKILL_FINISHED,
-            helpers.EventType.INTERRUPTED,
-            helpers.EventType.INSTANT_SKILL_ACTIVATED,
-        }
-        result = []
-        for ts, etype, agent, val, target, _ in reversed(list(helpers._events)):
-            if etype in skill_types:
-                result.append((ts, agent, val, target, etype))
-                if len(result) >= count:
-                    break
-        return list(reversed(result))
+        return helpers._get_recent_skills(count)
+
+    # --- State ----------------------------------------------------------------
 
     @staticmethod
-    def OnSkillActivated(cb: Callable[[int, int, int], None]):
-        helpers._callbacks.setdefault("skill_activated", []).append(cb)
+    def GetCast(agent_id: int) -> Optional[CastInfo]:
+        """The agent's current cast, or None. ``duration_ms`` is 0 when the server
+        sent no cast-time packet for it."""
+        return helpers._find_cast(agent_id)
 
     @staticmethod
-    def OnSkillFinished(cb: Callable[[int, int], None]):
-        helpers._callbacks.setdefault("skill_finished", []).append(cb)
+    def GetCastProgress(agent_id: int) -> float:
+        """0.0-1.0 through the current cast, 1.0 if its duration is unknown, -1.0 if not casting."""
+        return helpers._cast_progress(agent_id)
 
     @staticmethod
-    def OnSkillInterrupted(cb: Callable[[int, int], None]):
-        helpers._callbacks.setdefault("skill_interrupted", []).append(cb)
-
-    @staticmethod
-    def OnAttackStarted(cb: Callable[[int, int], None]):
-        helpers._callbacks.setdefault("attack_started", []).append(cb)
-
-    @staticmethod
-    def OnKnockdown(cb: Callable[[int, float], None]):
-        helpers._callbacks.setdefault("knockdown", []).append(cb)
-
-    @staticmethod
-    def OnDamage(cb: Callable[[int, int, float, int], None]):
-        helpers._callbacks.setdefault("damage", []).append(cb)
-
-    @staticmethod
-    def OnHealing(cb: Callable[[int, int, float, int], None]):
-        helpers._callbacks.setdefault("healing", []).append(cb)
-
-    @staticmethod
-    def OnEffectRenewed(cb: Callable[[int, int], None]):
-        helpers._callbacks.setdefault("effect_renewed", []).append(cb)
-
-    @staticmethod
-    def OnAftercastEnded(cb: Callable[[int], None]):
-        helpers._callbacks.setdefault("aftercast_ended", []).append(cb)
-
-    @staticmethod
-    def OnSkillRechargeStarted(cb: Callable[[int, int, int], None]):
-        helpers._callbacks.setdefault("skill_recharge_started", []).append(cb)
-
-    @staticmethod
-    def OnSkillRecharged(cb: Callable[[int, int], None]):
-        helpers._callbacks.setdefault("skill_recharged", []).append(cb)
-
-    @staticmethod
-    def ClearCallbacks():
-        helpers._callbacks.clear()
-
-    @staticmethod
-    def ClearRechargeData(agent_id: int):
+    def ClearRechargeData(agent_id: int) -> None:
         helpers._recharges.pop(agent_id, None)
 
-    @staticmethod
-    def Update():
-        helpers._process_pending_events(CombatEventQueue)
+    # --- Triggers -------------------------------------------------------------
+    # Each On* returns a handle for RemoveCallback.
 
     @staticmethod
-    def Enable():
-        #deactivated by design
-        helpers._set_callback_active(False)
-        import PyCallback
-        PyCallback.PyCallback.Register(
-             CombatEvents._callback_name,
-             PyCallback.Phase.Data,
-             CombatEvents.Update,
-             priority=7,
-             context=PyCallback.Context.Draw
-         )
+    def OnSkillActivated(cb: Callable[[int, int, int, int], None]) -> int:
+        """cb(agent_id, skill_id, target_id, timestamp)"""
+        return helpers._add_trigger("skill_activated", cb)
 
     @staticmethod
-    def Disable():
-        helpers._set_callback_active(False)
-        try:
-            import PyCallback
+    def OnSkillFinished(cb: Callable[[int, int, int], None]) -> int:
+        """cb(agent_id, skill_id, timestamp)"""
+        return helpers._add_trigger("skill_finished", cb)
 
-            PyCallback.PyCallback.RemoveByName(CombatEvents._callback_name)
-        except Exception:
-            pass
+    @staticmethod
+    def OnSkillInterrupted(cb: Callable[[int, int, int], None]) -> int:
+        """cb(agent_id, skill_id, timestamp)"""
+        return helpers._add_trigger("skill_interrupted", cb)
+
+    @staticmethod
+    def OnAttackStarted(cb: Callable[[int, int, int], None]) -> int:
+        """cb(agent_id, target_id, timestamp)"""
+        return helpers._add_trigger("attack_started", cb)
+
+    @staticmethod
+    def OnKnockdown(cb: Callable[[int, float, int], None]) -> int:
+        """cb(agent_id, duration_seconds, timestamp)"""
+        return helpers._add_trigger("knockdown", cb)
+
+    @staticmethod
+    def OnDamage(cb: Callable[[int, int, float, int, int], None]) -> int:
+        """cb(target_id, source_id, fraction_of_max_hp, source_skill_id, timestamp)"""
+        return helpers._add_trigger("damage", cb)
+
+    @staticmethod
+    def OnHealing(cb: Callable[[int, int, float, int, int], None]) -> int:
+        """cb(target_id, source_id, fraction_of_max_hp, source_skill_id, timestamp)"""
+        return helpers._add_trigger("healing", cb)
+
+    @staticmethod
+    def OnEffectRenewed(cb: Callable[[int, int, int], None]) -> int:
+        """cb(agent_id, effect_id, timestamp)"""
+        return helpers._add_trigger("effect_renewed", cb)
+
+    @staticmethod
+    def OnAftercastEnded(cb: Callable[[int, int], None]) -> int:
+        """cb(agent_id, timestamp)"""
+        return helpers._add_trigger("aftercast_ended", cb)
+
+    @staticmethod
+    def OnSkillRechargeStarted(cb: Callable[[int, int, int, int], None]) -> int:
+        """cb(agent_id, skill_id, recharge_ms, timestamp)"""
+        return helpers._add_trigger("skill_recharge_started", cb)
+
+    @staticmethod
+    def OnSkillRecharged(cb: Callable[[int, int, int], None]) -> int:
+        """cb(agent_id, skill_id, timestamp)"""
+        return helpers._add_trigger("skill_recharged", cb)
+
+    @staticmethod
+    def RemoveCallback(handle: int) -> bool:
+        """Unregister one trigger by the handle its On* call returned."""
+        return helpers._remove_trigger(handle)
+
+    @staticmethod
+    def ClearCallbacks() -> None:
+        """Unregister every trigger, including other scripts' ones."""
+        helpers._clear_triggers()
+
+    # --- Lifecycle ------------------------------------------------------------
+
+    @staticmethod
+    def Update() -> None:
+        helpers._update()
+
+    @staticmethod
+    def IsEnabled() -> bool:
+        return helpers._is_active()
+
+    @staticmethod
+    def Enable() -> None:
+        """Start draining the native buffer every frame. Safe to call again."""
+        if CombatEvents._callback_id and PyCallback.PyCallback.IsRegistered(CombatEvents._callback_id):
+            helpers._set_active(True)
+            return
+        helpers._set_active(True)
+        # A fresh import of this module forgets the id; drop a leftover by name
+        # so the buffer is never drained by two callbacks.
+        PyCallback.PyCallback.RemoveByName(CombatEvents._callback_name)
+        CombatEvents._callback_id = PyCallback.PyCallback.Register(
+            CombatEvents._callback_name,
+            PyCallback.Phase.Data,
+            CombatEvents.Update,
+            priority=7,
+            context=PyCallback.Context.Draw,
+        )
+
+    @staticmethod
+    def Disable() -> None:
+        """Stop draining and forget all state. Registered triggers are kept."""
+        helpers._set_active(False)
+        if CombatEvents._callback_id:
+            PyCallback.PyCallback.RemoveById(CombatEvents._callback_id)
+            CombatEvents._callback_id = 0
+
 
 COMBAT_EVENTS = CombatEvents()
 
 try:
     CombatEvents.Enable()
-except Exception as e:
-    PySystem.Console.Log("CombatEvents", f"Module init error: {e}", PySystem.Console.MessageType.Error)
+except Exception as exc:
+    PySystem.Console.Log("CombatEvents", f"Enable failed: {exc!r}", PySystem.Console.MessageType.Error)
 
 
 EventTypes = EventType

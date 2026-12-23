@@ -632,6 +632,7 @@ These are explicitly implemented and useful for common tasks.
 - `widgets.enable`
 - `widgets.disable`
 - `widgets.start`
+- `widgets.start_at_step`
 - `widgets.stop`
 - `widgets.reload`
 - `widgets.config.get`
@@ -646,7 +647,11 @@ goes through `widgets.*`:
 
 - `widgets.list` — every widget the manager knows, with its enabled state and the
   state of the botting tree it owns.
-- `widgets.status` — the same record for one widget.
+- `widgets.status` — the same record for one widget. Its `botting_tree` also
+  reports `current_step` (the named planner step marked by the latest tick, or
+  null before one is marked) and `steps` (the named planner steps available for
+  the Start At control). `widgets.list` deliberately omits the per-widget
+  `steps` arrays so the all-widget listing stays small.
 - `widgets.enable` / `widgets.disable` — what ticking the box in the widget
   manager does. Enabling loads the module and registers its callbacks;
   disabling pauses them and runs the widget's `on_disable` hook, which is how a
@@ -660,6 +665,12 @@ goes through `widgets.*`:
   starting took over (widget states, account isolation, the HeroAI hand-off).
   A widget without a botting tree answers `widget_has_no_botting_tree`, and one
   whose module is not loaded answers `widget_module_missing`.
+- `widgets.start_at_step` — rebuild the planner from a named step and start it,
+  the same effect as choosing that step in the widget's Start At control. It
+  requires `name` and `step`; the widget must be enabled, own a botting tree and
+  not be loading a map. A missing or unknown step answers `validation_step`
+  with the valid names (also listed in `widgets.status` under
+  `botting_tree.steps`).
 - `widgets.reload` — the manager's own "reload widgets" action: every enabled
   widget is disabled, its file re-imported, and it is enabled again if it was
   enabled before. It refuses while a map is loading, and a botting tree that was
@@ -686,9 +697,9 @@ call per client, and enabling a widget on the main says nothing about the alts.
 ### What a remote caller is allowed to change, and how it is reached
 
 The write commands (`widgets.enable`, `widgets.disable`, `widgets.start`,
-`widgets.stop`, `widgets.reload`, `widgets.config.set`) are the same actions the
-widget manager's own window performs. The bridge grants no privilege of its own;
-what gates them is reachability and per-call guards:
+`widgets.start_at_step`, `widgets.stop`, `widgets.reload`, `widgets.config.set`)
+are the same actions the widget manager's own window performs. The bridge grants
+no privilege of its own; what gates them is reachability and per-call guards:
 
 - The control API binds `127.0.0.1` only (`--control-host` defaults to it), so
   nothing off the machine can call it. **It has no authentication of its own**: a
@@ -696,20 +707,26 @@ what gates them is reachability and per-call guards:
   these commands. The `--token` handshake protects the widget ingress, not the
   control API. Do not point `--control-host` at a routable address or forward the
   port.
-- `widgets.enable`, `widgets.start` and `widgets.reload` refuse while a map is
-  loading, because the module would run its first frame against a half-loaded map.
+- `widgets.enable`, `widgets.start`, `widgets.start_at_step` and `widgets.reload`
+  refuse while a map is loading, because the module would run its first frame
+  against a half-loaded map.
 - `widgets.start` requires the widget to be enabled and to own a botting tree;
+  `widgets.start_at_step` has the same requirement plus an exact named step;
   `widgets.stop` restores what starting took over.
 - `widgets.config.set` only reaches a widget that declares `bridge_config_set`,
   and the widget itself may refuse a value in a state its own window forbids.
 
 `widgets.status` reports `botting_tree: null` until the widget has built its tree,
 which a freshly enabled widget does on its first frame. Reading status never
-creates one.
+creates one. Once a tree exists, single-widget responses carry
+`botting_tree.current_step` and `botting_tree.steps`; `current_step` mirrors the
+step the UI's Current line shows and advances on the planner's next tick.
 
 The MCP server exposes them as `list_widgets`, `get_widget_status`,
-`enable_widget`, `disable_widget`, `start_widget` and `stop_widget`, each taking
-the usual `hwnd`/`pid` plus `name`; `reload_widgets` takes only `hwnd`/`pid`.
+`enable_widget`, `disable_widget`, `start_widget`, `start_widget_at_step` and
+`stop_widget`, each taking the usual `hwnd`/`pid` plus `name`;
+`start_widget_at_step` also takes `step`; `reload_widgets` takes only
+`hwnd`/`pid`.
 
 ### Reloading widgets to pick up code changes
 
