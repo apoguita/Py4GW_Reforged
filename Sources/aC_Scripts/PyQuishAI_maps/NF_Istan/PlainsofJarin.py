@@ -1,4 +1,7 @@
 PlainsofJarin = [
+    {'path': [(18527.68, -312.14), (18514.02, 188.21), (18489.96, 688.15), (18472.92, 1005.07)]},
+    {'bless': (18462.61, 1011.69)},
+    {'path': [(18472.92, 1005.07), (18489.96, 688.15), (18514.02, 188.21), (18527.68, -312.14)]},
     {
         "path": [
             (15474.0, 855.0),
@@ -143,3 +146,25 @@ PlainsofJarin_ids = {
     "outpost_id": 449,
     "map_id": 430
 }
+
+# ROUTE-20261108-092346-127; temporary agent IDs are deliberately excluded.
+PlainsofJarin_departure_setup = {'name': 'Prepare eight-member departure through Dajkah Inlet',
+ 'prepare_map_id': 554,
+ 'player_count': 1,
+ 'hero_count': 3,
+ 'path': [(-2529.16, -2201.58),
+          (-2498.3, -2705.5),
+          (-2395.23, -3197.03),
+          (-2280.19, -3688.01),
+          (-2514.83, -4134.22),
+          (-2727.67, -4442.58)],
+ 'henchmen': ('\\x8101\\x3927\\x9DE9\\xA0BD\\x72C3',
+              '\\x8101\\x393D\\xAE65\\xA9D2\\x7239',
+              '\\x8101\\x3953\\x922E\\xEBC7\\x1383',
+              '\\x8101\\x49A1\\xC8EB\\xA607\\x3239'),
+ 'map_entry': {'name': 'Sail to Kamadan with Dockmaster Dimedeh',
+               'encoded_name': '\\x8101\\x3CC9\\x8EE1\\xA9E3\\x67C3',
+               'button_positions': (0,),
+               'source_map_id': 554,
+               'expected_map_id': 449,
+               'timeout_ms': 120000}}
