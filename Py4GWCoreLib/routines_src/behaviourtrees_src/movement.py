@@ -86,6 +86,10 @@ def _fail_log(source: str, message: str, message_type=Console.MessageType.Warnin
 
 
 DEFAULT_MOVE_TOLERANCE = 150.0
+# Path points are at most 500 apart: farther than this after a pause, the player has left the path.
+REPATH_DISTANCE = 1000.0
+# A followed target gets a new move order once it is this far from the last one.
+DESTINATION_SHIFT = 50.0
 
 # Clock jitter allowed when matching a saved path record to the current map visit.
 _RESUME_VISIT_TOLERANCE_MS = 2000
@@ -179,6 +183,7 @@ class BTMovement:
         avoidance_logged_ignored_target_ids: set[int]
         combat_release_pending: bool
         combat_release_started_ms: int | None
+        deadline_started_ms: int | None
         
     #region Move
     @staticmethod
@@ -213,6 +218,10 @@ class BTMovement:
         progress_timeout: bool = False,
         progress_hard_timeout_ms: int | None = None,
         pause_on_combat_stance: bool = False,
+        deadline_ms: int = 0,
+        waypoint_jitter: float = 10.0,
+        stop_when: Callable[[BehaviorTree.Node], bool] | None = None,
+        destination: Callable[[], Point2D | None] | None = None,
     ) -> BehaviorTree:
         """
         Build a tree that moves the player to target coordinates using autopathing, proactive local avoidance, and runtime recovery logic.
@@ -228,6 +237,14 @@ class BTMovement:
         count toward either budget. pause_on_combat_stance optionally extends
         the existing combat gate to attacking and combat stance.
 
+        A positive deadline_ms fails the whole move that long after it started.
+        Unlike timeout_ms it also applies with pause_on_combat=False, and time
+        spent paused or dead counts. waypoint_jitter is how far a repeated order
+        may land from the waypoint. stop_when ends the move with success as soon
+        as it returns True; it is checked on every tick, pauses included.
+        destination follows a moving target and needs path_points_override,
+        whose points it replaces; None keeps the last one.
+
         Meta:
             Expose: true
             Audience: advanced
@@ -236,6 +253,9 @@ class BTMovement:
             UserDescription: Use this when you want a robust movement routine that can steer around nearby agents and collidable gadget candidates, pause, recover, and report progress through the blackboard.
             Notes: Writes movement and avoidance state to the blackboard and uses a parallel runtime with move, timeout, and map-transition watchers. Interaction composites may independently ignore NPCs or gadgets near the final destination during a bounded approach while retaining avoidance for all other obstacles.
         """
+        if destination is not None and path_points_override is None:
+            raise ValueError("Move follows a moving destination in a straight line: supply path_points_override.")
+
         resolved_destination_obstacle_position: Point2D = (
             (
                 float(destination_obstacle_position[0]),
@@ -286,6 +306,7 @@ class BTMovement:
             "avoidance_logged_ignored_target_ids": set(),
             "combat_release_pending": bool(pause_on_combat and int(combat_release_delay_ms) > 0),
             "combat_release_started_ms": None,
+            "deadline_started_ms": None,
         }
 
         def _reset_runtime() -> None:
@@ -338,6 +359,7 @@ class BTMovement:
             state["avoidance_logged_ignored_target_ids"] = set()
             state["combat_release_pending"] = bool(pause_on_combat and int(combat_release_delay_ms) > 0)
             state["combat_release_started_ms"] = None
+            state["deadline_started_ms"] = None
 
         def _reset_result() -> None:
             """
@@ -555,9 +577,9 @@ class BTMovement:
             last_move_point: Point2D | None = state["last_move_point"]
             if allow_jitter and allow_waypoint_jitter and last_move_point is not None:
                 last_x, last_y = last_move_point
-                if abs(move_x - last_x) <= 10 and abs(move_y - last_y) <= 10:
-                    move_x += random.uniform(-10.0, 10.0)
-                    move_y += random.uniform(-10.0, 10.0)
+                if abs(move_x - last_x) <= waypoint_jitter and abs(move_y - last_y) <= waypoint_jitter:
+                    move_x += random.uniform(-waypoint_jitter, waypoint_jitter)
+                    move_y += random.uniform(-waypoint_jitter, waypoint_jitter)
             Player.Move(move_x, move_y)
             if flag_heroes_to_waypoint and Map.IsExplorable() and Party.IsPartyLeader():
                 flag_x, flag_y = flag_target or (target_x, target_y)
@@ -1099,6 +1121,10 @@ class BTMovement:
                     _log("Move", f"Movement already failed ({state['result_reason']}).", message_type=Console.MessageType.Warning, log=log)
                 return BehaviorTree.NodeState.FAILURE
 
+            if stop_when is not None and stop_when(node):
+                _finalize_move(node, "finished", "stop_condition")
+                return BehaviorTree.NodeState.SUCCESS
+
             if state["path_gen"] is None and state["path_points"] is None:
                 _reset_result()
                 state["initial_map_id"] = Map.GetMapID()
@@ -1244,6 +1270,22 @@ class BTMovement:
                 state["last_distance"] = None
                 state["last_progress_ms"] = now
                 state["last_move_point"] = None
+                # A fight can drag the player behind a wall, where the old path leads straight into it.
+                if path_points_override is None and state["path_points"] and state["path_index"] < len(state["path_points"]):
+                    if Utils.Distance(Player.GetXY(), state["path_points"][state["path_index"]]) > REPATH_DISTANCE:
+                        state["path_points"] = None
+                        state["path_index"] = 0
+                        _set_blackboard(node, "running", "repathing_after_pause")
+                        return BehaviorTree.NodeState.RUNNING
+
+            new_destination = destination() if destination is not None else None
+            if new_destination is not None:
+                followed = state["path_points"][-1] if state["path_points"] else None
+                if followed is None or Utils.Distance(followed, new_destination) > DESTINATION_SHIFT:
+                    state["path_points"] = [(float(new_destination[0]), float(new_destination[1]))]
+                    state["path_index"] = 0
+                    state["move_issued"] = False
+                    state["last_distance"] = None
 
             if state["path_points"] is None or state["path_index"] >= len(state["path_points"]):
                 if log:
@@ -1689,7 +1731,21 @@ class BTMovement:
 
             return BehaviorTree.NodeState.RUNNING
 
+        def _deadline_passed() -> bool:
+            from ...Py4GWcorelib import Utils
+
+            if deadline_ms <= 0 or state["completed"]:
+                return False
+            now: int = Utils.GetBaseTimestamp()
+            if state["deadline_started_ms"] is None:
+                state["deadline_started_ms"] = now
+            return now - state["deadline_started_ms"] >= deadline_ms
+
         def _timeout(node: BehaviorTree.Node) -> BehaviorTree.NodeState:
+            if _deadline_passed():
+                _finalize_move(node, "failed", "deadline")
+                _reset_timeout()
+                return BehaviorTree.NodeState.FAILURE
             if progress_timeout:
                 return _timeout_progress(node)
             return _timeout_legacy(node)
@@ -1833,6 +1889,30 @@ class BTMovement:
     ) -> BehaviorTree:
         from .agents import BTAgents
 
+        def _return_to_waypoint(direct: bool) -> BehaviorTree:
+            return BTMovement.Move(
+                x=coords.x,
+                y=coords.y,
+                tolerance=400.0,
+                pause_on_combat=pause_on_combat,
+                flag_heroes_to_waypoint=flag_heroes_to_waypoint,
+                avoid_obstacles=avoid_obstacles,
+                log=log,
+                combat_release_delay_ms=500,
+                pause_on_nearby_enemy_range=min(float(clear_area_radius), float(Range.Spellcast.value)),
+                path_points_override=[(float(coords.x), float(coords.y))] if direct else None,
+            )
+
+        def _is_inside_cleared_area(node: BehaviorTree.Node) -> BehaviorTree.NodeState:
+            from ...Py4GWcorelib import Utils
+
+            # A fight going on outside the area can still drag the player away.
+            if pause_on_combat and bool(node.blackboard.get("COMBAT_ACTIVE", False)):
+                return BehaviorTree.NodeState.RUNNING
+            if Utils.Distance(Player.GetXY(), (coords.x, coords.y)) <= clear_area_radius:
+                return BehaviorTree.NodeState.SUCCESS
+            return BehaviorTree.NodeState.FAILURE
+
         return BTComposite.Sequence(    
             # Déplacement normal vers le waypoint.
             BTMovement.Move(
@@ -1857,19 +1937,25 @@ class BTMovement:
             # Revenir au waypoint après 500 ms continues sans combat.
             # Si HeroAI réengage pendant le retour, la même fenêtre de stabilité est
             # réarmée avant toute nouvelle commande de mouvement.
-            BTMovement.Move(
-                x=coords.x,
-                y=coords.y,
-                tolerance=400.0,
-                pause_on_combat=pause_on_combat,
-                flag_heroes_to_waypoint=flag_heroes_to_waypoint,
-                avoid_obstacles=avoid_obstacles,
-                log=log,
-                combat_release_delay_ms=500,
-                pause_on_nearby_enemy_range=min(float(clear_area_radius), float(Range.Spellcast.value)),
-                path_points_override=[
-                    (float(coords.x), float(coords.y)),
-                ],
+            # Outside the cleared area, or when a wall blocks the straight way back, look for a path.
+            BehaviorTree(
+                BehaviorTree.SelectorNode(
+                    name="ReturnToWaypoint",
+                    children=[
+                        BTComposite.Sequence(
+                            # An action node: the check stays RUNNING while a fight is on.
+                            BehaviorTree(
+                                BehaviorTree.ActionNode(
+                                    name="IsInsideClearedArea",
+                                    action_fn=_is_inside_cleared_area,
+                                )
+                            ),
+                            _return_to_waypoint(direct=True),
+                            name="ReturnStraight",
+                        ),
+                        _return_to_waypoint(direct=False),
+                    ],
+                )
             ),
 
             name="MoveAndKill",

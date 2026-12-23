@@ -12,6 +12,10 @@ class AgentModelID(IntEnum):
     SENSALI_CLAW = 3944 + 51
     SENSALI_CUTTER = 3948 + 51
     SPINED_ALOE = 1734
+    OUTRUNNER_REMLOK = 6233
+    CRYSTAL_ETTIN = 6871
+    BUDGER_BLACKPOWDER = 6230 # in Heart of the Shiverpeaks
+    COMMANDER_HIXX = 6756
     
 class GadgetModelID(IntEnum):
     CHEST_HIDDEN_STASH = 9 #ID for Hidden Stash (Pre-Searing)
@@ -24,9 +28,25 @@ class GadgetModelID(IntEnum):
     CHEST_DUNGEON_SECRET_LAIR_OF_THE_SNOWMAN = 9274 #ID for Secret Lair of the Snowman
     CHEST_DUNGEON_BOGROOT_GROWTHS = 8932 #ID for Bogroot Growths
     CHEST_DUNGEON_SLAVERS_EXILE_JUSTICIAR_THOMMIS_ROOM = 9284 #ID for Slavers Exile (Justiciar Thommis room)
+    CHEST_DUNGEON_SEPULCHRE_OF_DRAGRIMMAR = 8927 #ID for Sepulchre of Dragrimmar
+    CHEST_DUNGEON_CATHEDRAL_OF_FLAMES = 8923 #ID for Cathedral of Flames
+    CHEST_DUNGEON_BLOODSTONE_CAVES = 8933 #ID for Bloodstone Caves
+    CHEST_DUNGEON_DARKRIME_DELVES = 8925 #ID for Darkrime Delves
+    CHEST_DUNGEON_HEART_OF_THE_SHIVERPEAKS = 8931 #ID for Heart of the Shiverpeaks
+    CHEST_DUNGEON_VLOXEN_EXCAVATIONS = 8930 #ID for Vloxen Excavations
+    CHEST_DUNGEON_ARACHNIS_HAUNT = 8936 #ID for Arachni's Haunt
 
     BURIED_TREASURE_THE_MIRROR_OF_LYSS = 7465
     BURIED_TREASURE_NIGHTFALLEN_JAHAI_AND_DOMAIN_OF_PAIN_AND_KODLONU_HAMLET = 7466
+
+    LOCK_DUNGEON_KEY_ROOM = 8727 #ID for boss key room lock (Cathedral of Flames) and Level 1 gates (Darkrime Delves, Arachni's Haunt and Oola's Lab)
+    LOCK_DUNGEON = 8728 #ID for locks opened with a Dungeon Key
+    LOCK_DUNGEON_BOSS_BOGROOT_GROWTHS = 8729 #ID for boss locks of Bogroot Growths and Vloxen Excavations
+    LOCK_DUNGEON_BOSS_CATHEDRAL_OF_FLAMES = 8730 #ID for boss locks of Cathedral of Flames and Darkrime Delves
+
+    DWARVEN_POWDER_KEG_DARKRIME_DELVES = 8608 #ID for the powder keg stands of Darkrime Delves and Vloxen Excavations
+    LEVER_DUNGEON_DARKRIME_DELVES = 9095 #ID for the ice spout lever of Darkrime Delves
+    GEARBOX_VLOXEN_EXCAVATIONS = 8550 #ID for the gearboxes of Vloxen Excavations, opened with a Master Gear
     
 SPIRIT_OFFSET = 51
 class SpiritModelID(IntEnum):
@@ -929,6 +949,7 @@ class ModelID(IntEnum):
     Ascalonian_Key = 5966
     Assassin_Elite_Tome = 21786
     Assassin_Tome = 21796
+    Asura_Flame_Staff = 24350
     Asura_Mini = 22189
     Augmented_Flesh = 826
     Aureate_Blade = 2124
@@ -1475,6 +1496,7 @@ class ModelID(IntEnum):
     Massive_Jawbone = 452
     Master_Dungeon_Guide = 26603
     Master_Dungeon_Guide_Hard_Mode = 26897
+    Master_Gear = 5717
     Medal_Of_Honor = 35122
     Merchant_Summon = 21154
     Mergoyle_Skull = 436
