@@ -86,7 +86,7 @@ class PVESkills:
         skill.SkillID = GLOBAL_CACHE.Skill.GetID("Over_the_Limit")
         skill.SkillType = SkillType.Enchantment.value
         skill.TargetAllegiance = Skilltarget.Self.value
-        skill.Nature = SkillNature.Buff.value
+        skill.Nature = SkillNature.CustomC.value
         skill.Conditions.IsOutOfCombat = True
         skill_data[skill.SkillID] = skill
 
@@ -94,7 +94,7 @@ class PVESkills:
         skill.SkillID = GLOBAL_CACHE.Skill.GetID("Seven_Weapon_Stance")
         skill.SkillType = SkillType.Stance.value
         skill.TargetAllegiance = Skilltarget.Self.value
-        skill.Nature = SkillNature.Buff.value
+        skill.Nature = SkillNature.CustomC.value
         skill_data[skill.SkillID] = skill
 
         skill = CustomSkill()

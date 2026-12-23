@@ -1,42 +1,34 @@
 from __future__ import annotations
+from typing import Any
+from typing import cast
 
 import importlib
-import math
 import os
-import random
 import time
 from collections.abc import Callable
 from collections.abc import Mapping
 from collections.abc import Sequence
-from typing import NamedTuple
 from typing import TypeAlias
 
 import PyImGui
 import PySystem
 
 from Py4GWCoreLib import GLOBAL_CACHE
-from Py4GWCoreLib.Agent import Agent
-from Py4GWCoreLib.AgentArray import AgentArray
 from Py4GWCoreLib.BottingTree import BottingTree
 from Py4GWCoreLib.Map import Map
-from Py4GWCoreLib.Player import Player
 from Py4GWCoreLib.enums import Range
-from Py4GWCoreLib.enums import SharedCommandType
 from Py4GWCoreLib.enums_src.Model_enums import ModelID
-from Py4GWCoreLib.enums_src.Region_enums import District
 from Py4GWCoreLib.py4gwcorelib_src.BehaviorTree import BehaviorTree
 from Py4GWCoreLib.py4gwcorelib_src.Settings import Settings
 from Py4GWCoreLib.routines_src.behaviourtrees_src.constants.lists import (
     CONSET_UPKEEPS,
     CONSUMABLE_UPKEEPS,
 )
-from Py4GWCoreLib.routines_src.Checks import Checks
-from Py4GWCoreLib.routines_src.BehaviourTrees import BT as RoutinesBT
 from Sources.ApoSource.ApoBottingLib import wrappers as BT
 
 
 MODULE_NAME = 'PyQuishAI BT'
-MODULE_ICON = 'Assets/Textures/Module_Icons/PyQuishAI.png'
+MODULE_ICON = 'Textures\\Module_Icons\\PyQuishAI.png'
 MODULE_CATEGORY = 'Automation'
 MODULE_TAGS = ['Bot', 'Vanquish', 'BehaviorTree']
 
@@ -51,59 +43,6 @@ TEXTURE = os.path.join(
     'VQ_Helmet.png',
 )
 
-# Vanquish staging: Embark Beach is where the vanquish signposts live. In an
-# outpost the followers do not walk after the leader, so the dialog fan-out is
-# what moves them. Travel itself stays local: a formed party travels with its
-# leader.
-EMBARK_BEACH_MAP_ID = 857
-GREAT_TEMPLE_MAP_ID = 248
-# Anchor for the vanquish signpost in Embark Beach. It ranks the named signposts
-# and doubles as the fallback point when the name cannot be resolved.
-VANQUISH_SIGNPOST: tuple[float, float] = (-428.0, -3439.0)
-# Embark Beach holds several signposts, so the target is resolved by name and
-# then narrowed to the one nearest the player instead of using a fixed spot.
-ZQUEST_SIGNPOST_NAME = 'vanquish'
-# The quest reward NPC in the Great Temple of Balthazar is "Zehnchu [Zaishen
-# Challenge]". Its agent id changes between maps and sessions and it stands among
-# other NPCs, so it is resolved by that unique name; the coordinate is kept only
-# as the fallback point for the point-based node.
-ZQUEST_REWARD_NPC: tuple[float, float] = (-5019.0, -5496.0)
-ZQUEST_REWARD_NPC_NAME = 'zehnchu'
-# Staging district. Pick one at random per travel so the party is spread over
-# the low-traffic channels instead of piling into a single one. Only the district
-# channel is used; the instance number stays at 0.
-STAGING_DISTRICTS: tuple[int, ...] = (
-    District.EuropeItalian.value,
-    District.EuropeSpanish.value,
-    District.EuropePolish.value,
-    District.EuropeRussian.value,
-)
-# 0-based button pressed on the signpost dialog; the vanquish selector may need
-# another entry once the real list is known.
-ZQUEST_DIALOG_BUTTON = 0
-# Acknowledgement budget for the shared-message commands; a healthy client
-# answers in well under a second.
-ZQUEST_MESSAGE_TIMEOUT_MS = 10_000
-# Time allowed for the signpost to show up in the agent array before falling
-# back to the leader-first approach.
-ZQUEST_AGENT_WAIT_MS = 5_000
-# Every account walks to the signpost on its own; this only bounds a wedged one.
-ZQUEST_DIALOG_TIMEOUT_MS = 100_000
-# Settle after the dialog before the next step travels: a map change cancels an
-# open dialog, and the handler marks its message finished as soon as it presses.
-ZQUEST_DIALOG_SETTLE_MS = 500
-# Automatic ZQuest handling names the area from the quest the signpost hands
-# over, so its text has to be requested and polled for.
-ZQUEST_QUEST_RESOLVE_TIMEOUT_MS = 20_000
-ZQUEST_QUEST_TEXT_POLL_MS = 500
-# `BT.Resign` raises `party_wipe_recovery_suppressed` while it works, and the core
-# recovery service that the planner installs unconditionally reads it. This widget
-# keeps that flag raised for the whole session (so the core service never acts) and
-# uses its own key to mark the resign, which is what its own recovery honours. The
-# cap clears the key left behind by a reset in the middle of a resign.
-RECOVERY_SUPPRESS_TIMEOUT_MS = 90_000
-_RESIGNING_KEY = 'zquest_resigning'
-
 # Consumable upkeep. The core list already separates the conset trio from the
 # plain pcons, so the same split the Reputation Farmer uses is reused here
 # rather than hard-coding model IDs a second time.
@@ -112,13 +51,6 @@ PCON_UPKEEPS: tuple[int, ...] = tuple(
 )
 
 CONSET_MODEL_IDS: tuple[int, ...] = tuple(int(model_id) for model_id in CONSET_UPKEEPS)
-
-# Built once: `_display_name` runs for every consumable row on every frame, and
-# a linear scan over the ~2.4k ModelID members per call is real UI cost.
-_MODEL_DISPLAY_NAMES: dict[int, str] = {
-    int(member.value): member.name.replace('_', ' ').replace(' Of ', ' of ')
-    for member in ModelID
-}
 
 
 def _display_name(model_id: int) -> str:
@@ -129,7 +61,10 @@ def _display_name(model_id: int) -> str:
     it cannot answer a reverse lookup without rebuilding an index the core
     already declines to expose.
     """
-    return _MODEL_DISPLAY_NAMES.get(int(model_id), f'Model {model_id}')
+    for member in ModelID:
+        if int(member.value) == int(model_id):
+            return member.name.replace('_', ' ').replace(' Of ', ' of ')
+    return f'Model {model_id}'
 
 
 # Selection state, populated by `_load_settings`. Defaults mirror the previous
@@ -150,25 +85,14 @@ PARTY_MORALE_MODEL_IDS: frozenset[int] = frozenset(
 # on at the tree level, so an item the player simply does not own is skipped
 # instead of failing the run.
 CONSUMABLE_RESTOCK_QUANTITY = 10
-SCROLL_OF_RESURRECTION_RESTOCK_QUANTITY = 25
 RESTOCK_SETTLE_MS = 750
-REMOTE_RESTOCK_TIMEOUT_MS = 15000
-# Party forming at the start of a run: disband, summon the group to the leader's
-# map and invite. Summon and invite share this budget per account batch.
-REMOTE_PARTY_TIMEOUT_MS = 15_000
-# Character gold kept on every account during the Prepare step. The shared
-# command reused here equalizes in both directions: it deposits the excess and
-# pulls from storage when the character is short.
-KEEP_GOLD_AMOUNT = 10_000
-REMOTE_KEEP_GOLD_TIMEOUT_MS = 15_000
-# Outpost exit and intermediate travels share the same budget.
-TRANSIT_TIMEOUT_MS = 45_000
 CONSUMABLE_RESTOCK_ITEMS: tuple[tuple[int, int], ...] = tuple(
-    (int(model_id), CONSUMABLE_RESTOCK_QUANTITY)
-    for model_id in CONSUMABLE_UPKEEPS
-) + (
-    (int(ModelID.Scroll_Of_Resurrection.value), SCROLL_OF_RESURRECTION_RESTOCK_QUANTITY),
+    (int(model_id), CONSUMABLE_RESTOCK_QUANTITY) for model_id in CONSUMABLE_UPKEEPS
 )
+
+# Party forming budget: how long each account gets to answer the summon and the
+# invite before the step moves on.
+REMOTE_PARTY_TIMEOUT_MS = 15_000
 
 _SETTINGS_SECTION = 'Settings'
 _KEY_RESTOCK_CONSET = 'RestockConset'
@@ -177,12 +101,13 @@ _KEY_RESTOCK_PCONS = 'RestockPcons'
 _KEY_ACTIVATE_PCONS = 'ActivatePcons'
 _KEY_SELECTED_CONSET = 'SelectedConsets'
 _KEY_SELECTED_PCONS = 'SelectedPcons'
-_KEY_RESTOCK_SCROLL_OF_RESURRECTION = 'RestockScrollOfResurrection'
-_KEY_RESTOCK_MULTI_ACCOUNT = 'RestockMultiAccount'
-_KEY_KEEP_GOLD_ON_ACCOUNTS = 'KeepGoldOnAccounts'
-_KEY_AUTOMATIC_ZQUEST = 'AutomaticZQuestHandling'
 _KEY_QUEUE_ITEMS = 'VanquishQueue'
 
+Coordinate: TypeAlias = tuple[float, float]
+
+
+# Static discovery avoids scanning the source tree every frame. The map modules remain
+# the source of truth for paths and map identifiers.
 MAP_ROOT = os.path.join(
     PySystem.Console.get_projects_path(),
     'Sources',
@@ -230,8 +155,6 @@ def _scan_map_catalog() -> dict[str, tuple[str, ...]]:
 # is only the discovery layer the UI walks.
 MAP_CATALOG: dict[str, tuple[str, ...]] = _scan_map_catalog()
 
-Coordinate: TypeAlias = tuple[float, float]
-
 
 class VanquishDefinition:
     """Immutable-by-convention data loaded from one PyQuish map module.
@@ -254,6 +177,9 @@ class VanquishDefinition:
         'vanquish_path',
         'transit_ids',
         'transit_paths',
+        'reverse_cleanup_passes',
+        'outpost_exit_timeout_ms',
+        'departure_setup',
     )
 
     def __init__(
@@ -266,6 +192,9 @@ class VanquishDefinition:
         vanquish_path: Sequence[object],
         transit_ids: Sequence[int],
         transit_paths: Sequence[Sequence[object]],
+        reverse_cleanup_passes: int = 2,
+        outpost_exit_timeout_ms: int | None = None,
+        departure_setup: Mapping[str, object] | None = None,
     ) -> None:
         self.region = region
         self.map_name = map_name
@@ -275,6 +204,11 @@ class VanquishDefinition:
         self.vanquish_path: list[object] = list(vanquish_path)
         self.transit_ids: tuple[int, ...] = tuple(transit_ids)
         self.transit_paths: tuple[list[object], ...] = tuple(list(path) for path in transit_paths)
+        self.reverse_cleanup_passes = max(0, min(2, int(reverse_cleanup_passes)))
+        if outpost_exit_timeout_ms is not None and outpost_exit_timeout_ms <= 0:
+            raise ValueError("outpost_exit_timeout_ms must be positive")
+        self.outpost_exit_timeout_ms = outpost_exit_timeout_ms
+        self.departure_setup = departure_setup
 
     @property
     def display_name(self) -> str:
@@ -331,30 +265,14 @@ map_index = 0
 loaded_region_index = 0
 loaded_map_index = 0
 loop_runs = False
-# Looting is not a choice in this widget: a vanquish leaves drops along the whole
-# route, and turning it off only leaves them on the ground.
-AUTO_LOOT = True
-# Taking the signpost quest only makes sense together with automatic handling, so
-# this is derived from it by `_sync_take_zquest` and has no switch of its own.
-take_zquest = True
-# Automatic ZQuest handling: the map is the one the signpost quest names, so the
-# plan is built from the quest text read after the dialog instead of from the
-# combo. `_auto_definition` holds the definition resolved this run and
-# `_pending_planner_swap` asks the widget loop to replace the discovery steps.
-automatic_zquest = False
-_auto_definition: VanquishDefinition | None = None
-_pending_planner_swap = False
+# Vanquish queue: (region, map name) entries walked one after another. Every entry
+# repeats Prepare, route, sweeps and completion; a filled queue owns the plan shape and
+# an empty one runs the map selected in the combos.
+vanquish_queue: list[tuple[str, str]] = []
+auto_loot = True
 forward_clear_radius = 3000
 reverse_clear_radius_1 = 10000
 reverse_clear_radius_2 = 10000
-# and switched on from Config. Off means nothing is sampled and nothing is written.
-# Vanquish queue: a list of (region, map name) walked one after another. Form
-# Party runs once, then every entry repeats Prepare, route, sweeps and Complete
-# with its resign, so the party lands in an outpost and travels to the next map.
-# There is no separate switch: a queue with maps in it is a queue run, and an
-# empty queue runs the map selected in the combos. Because the queue owns the plan
-# shape, the signpost flows are disabled whenever it has entries.
-vanquish_queue: list[tuple[str, str]] = []
 
 # Consumable upkeep state (persisted per account, same keys as the other BTs).
 _settings = Settings(f'{INI_PATH}/{INI_FILENAME}', 'account')
@@ -363,15 +281,11 @@ _restock_conset = True
 _activate_conset = True
 _restock_pcons = True
 _activate_pcons = True
-_restock_scroll_of_resurrection = True
-_restock_multi_account = True
-_keep_gold_on_accounts = True
 
 initialized = False
 ini_key = ''
 botting_tree: BottingTree | None = None
 pending_rebuild = False
-_stop_after_sweeps = False
 last_load_error = ''
 stats = SessionStats()
 
@@ -404,65 +318,32 @@ def _serialize_model_id_list(model_ids: set[int]) -> str:
 def _parse_queue(raw: str) -> list[tuple[str, str]]:
     """Queue entries from their stored form, dropping anything the pack cannot load.
 
-    The INI is user-editable and the map pack changes, so an entry that no longer
-    resolves is dropped here instead of failing the whole plan at build time.
+    Entries are stored as `region|map;region|map`. The INI is user-editable and the map
+    pack changes, so an entry that no longer resolves is dropped instead of breaking
+    widget init or producing a plan step nobody can walk.
     """
     entries: list[tuple[str, str]] = []
     for chunk in str(raw or '').split(';'):
-        region, _, map_name = chunk.strip().partition('/')
-        if not region or not map_name:
+        region, separator, map_name = chunk.partition('|')
+        region = region.strip()
+        map_name = map_name.strip()
+        if not separator or not region or not map_name:
             continue
         if map_name not in MAP_CATALOG.get(region, ()):
-            continue
-        if (region, map_name) in entries:
             continue
         entries.append((region, map_name))
     return entries
 
 
 def _serialize_queue(entries: Sequence[tuple[str, str]]) -> str:
-    return ';'.join(f'{region}/{map_name}' for region, map_name in entries)
-
-
-def _append_region_to_queue(region: str) -> int:
-    """Append every map of a region to the queue, in catalog order.
-
-    Returns how many entries were added. A region already queued contributes
-    nothing, so the button can tell a no-op click from a real change and skip the
-    save and the tree rebuild. The catalog order is the combo order, so the plan
-    walks the region the way the list reads.
-    """
-    added = 0
-    for map_name in MAP_CATALOG.get(region, ()):
-        entry = (region, map_name)
-        if entry in vanquish_queue:
-            continue
-        vanquish_queue.append(entry)
-        added += 1
-    return added
-
-
-def _sync_take_zquest() -> None:
-    """Taking the signpost quest only makes sense with automatic handling.
-
-    The map comes from the quest the signpost hands over, so taking it without
-    reading it would stage the party for a quest the plan is not going to walk.
-    A queued run picks its maps from the list, so it never takes one either.
-    """
-    global take_zquest
-    take_zquest = automatic_zquest and not vanquish_queue
+    return ';'.join(f'{region}|{map_name}' for region, map_name in entries)
 
 
 def _load_settings() -> None:
     global _settings_loaded
     global _restock_conset, _activate_conset
     global _restock_pcons, _activate_pcons
-    global _restock_scroll_of_resurrection
-    global _restock_multi_account
-    global _keep_gold_on_accounts
     global _selected_conset, _selected_pcons
-    global automatic_zquest
-    global take_zquest, loop_runs
     global vanquish_queue
 
     if _settings_loaded:
@@ -471,23 +352,6 @@ def _load_settings() -> None:
     _activate_conset = _settings.get_bool(_SETTINGS_SECTION, _KEY_ACTIVATE_CONSET, True)
     _restock_pcons = _settings.get_bool(_SETTINGS_SECTION, _KEY_RESTOCK_PCONS, True)
     _activate_pcons = _settings.get_bool(_SETTINGS_SECTION, _KEY_ACTIVATE_PCONS, True)
-    _restock_scroll_of_resurrection = _settings.get_bool(_SETTINGS_SECTION, _KEY_RESTOCK_SCROLL_OF_RESURRECTION, True)
-    _restock_multi_account = _settings.get_bool(_SETTINGS_SECTION, _KEY_RESTOCK_MULTI_ACCOUNT, True)
-    _keep_gold_on_accounts = _settings.get_bool(_SETTINGS_SECTION, _KEY_KEEP_GOLD_ON_ACCOUNTS, True)
-    automatic_zquest = _settings.get_bool(_SETTINGS_SECTION, _KEY_AUTOMATIC_ZQUEST, False)
-    vanquish_queue = _parse_queue(_settings.get_str(_SETTINGS_SECTION, _KEY_QUEUE_ITEMS, ''))
-    if vanquish_queue:
-        # A queued run owns the plan shape, so the signpost flows cannot run with
-        # it: every entry has to be a map the party travels to, not the one the
-        # signpost happens to hand over. A stored combination from before the
-        # queue existed is corrected here instead of being trusted.
-        automatic_zquest = False
-    if automatic_zquest:
-        # A stored combination from an older build has to respect the rule the UI
-        # enforces: the signpost feeds the resolution and a loop would have
-        # nothing left to accept on its second pass.
-        loop_runs = False
-    _sync_take_zquest()
 
     stored_conset = _settings.get_str(_SETTINGS_SECTION, _KEY_SELECTED_CONSET, '')
     if stored_conset.strip():
@@ -497,6 +361,8 @@ def _load_settings() -> None:
     if stored_pcons.strip():
         _selected_pcons = _parse_model_id_list(stored_pcons, PCON_UPKEEPS)
 
+    vanquish_queue = _parse_queue(_settings.get_str(_SETTINGS_SECTION, _KEY_QUEUE_ITEMS, ''))
+
     _settings_loaded = True
 
 
@@ -505,13 +371,9 @@ def _save_settings() -> None:
     _settings.set(_SETTINGS_SECTION, _KEY_ACTIVATE_CONSET, _activate_conset)
     _settings.set(_SETTINGS_SECTION, _KEY_RESTOCK_PCONS, _restock_pcons)
     _settings.set(_SETTINGS_SECTION, _KEY_ACTIVATE_PCONS, _activate_pcons)
-    _settings.set(_SETTINGS_SECTION, _KEY_RESTOCK_SCROLL_OF_RESURRECTION, _restock_scroll_of_resurrection)
-    _settings.set(_SETTINGS_SECTION, _KEY_RESTOCK_MULTI_ACCOUNT, _restock_multi_account)
-    _settings.set(_SETTINGS_SECTION, _KEY_KEEP_GOLD_ON_ACCOUNTS, _keep_gold_on_accounts)
-    _settings.set(_SETTINGS_SECTION, _KEY_AUTOMATIC_ZQUEST, automatic_zquest)
-    _settings.set(_SETTINGS_SECTION, _KEY_QUEUE_ITEMS, _serialize_queue(vanquish_queue))
     _settings.set(_SETTINGS_SECTION, _KEY_SELECTED_CONSET, _serialize_model_id_list(_selected_conset))
     _settings.set(_SETTINGS_SECTION, _KEY_SELECTED_PCONS, _serialize_model_id_list(_selected_pcons))
+    _settings.set(_SETTINGS_SECTION, _KEY_QUEUE_ITEMS, _serialize_queue(vanquish_queue))
 
 
 def _enabled_consumable_upkeeps() -> tuple[int, ...]:
@@ -536,8 +398,6 @@ def _consumable_restock_items() -> tuple[tuple[int, int], ...]:
         wanted.update(model_id for model_id in CONSET_MODEL_IDS if model_id in _selected_conset)
     if _restock_pcons:
         wanted.update(model_id for model_id in PCON_UPKEEPS if model_id in _selected_pcons)
-    if _restock_scroll_of_resurrection:
-        wanted.add(int(ModelID.Scroll_Of_Resurrection.value))
     return tuple(
         (model_id, quantity)
         for model_id, quantity in CONSUMABLE_RESTOCK_ITEMS
@@ -633,267 +493,151 @@ def _restock_retry_guard() -> BehaviorTree:
     )
 
 
-def _remote_account_emails() -> list[str]:
-    """Emails of the other clients in the shared-memory group, self excluded.
-
-    Each receiver resolves the command through its own Messaging widget. The
-    sender is skipped because its bags are already handled by the local nodes.
-    """
-    try:
-        sender_email = str(Player.GetAccountEmail() or '')
-        accounts = GLOBAL_CACHE.ShMem.GetAllAccountData() or []
-    except Exception:
-        return []
-
-    recipients: list[str] = []
-    for account in accounts:
-        email = str(getattr(account, 'AccountEmail', '') or '').strip()
-        if not email or email == sender_email or email in recipients:
-            continue
-        recipients.append(email)
-    return recipients
-
-
-def _summon_map_tuple(account: object) -> tuple[int, int, int, int]:
-    """The four fields `SummonAllAccounts` compares between accounts.
-
-    Copied from `routines_src/behaviourtrees_src/shared.py:_account_map_tuple` so
-    the census reports exactly what the summon step decides on: map, region,
-    district and language. Region and language are part of that comparison even
-    though no travel can change them, which is why they are printed here.
-    """
-    map_obj = getattr(getattr(account, 'AgentData', None), 'Map', None)
-    return (
-        int(getattr(account, 'MapID', 0) or getattr(map_obj, 'MapID', 0) or 0),
-        int(getattr(account, 'MapRegion', 0) or getattr(map_obj, 'Region', 0) or 0),
-        int(getattr(account, 'MapDistrict', 0) or getattr(map_obj, 'District', 0) or 0),
-        int(getattr(account, 'MapLanguage', 0) or getattr(map_obj, 'Language', 0) or 0),
-    )
-
-
-def _live_map_tuple() -> tuple[int, int, int, int]:
-    """This client's map identity straight from the live API."""
-    try:
-        return (
-            int(Map.GetMapID() or 0),
-            int(Map.GetRegion()[0] or 0),
-            int(Map.GetDistrict() or 0),
-            int(Map.GetLanguage()[0] or 0),
-        )
-    except Exception:
-        return (0, 0, 0, 0)
-
-
-def _shared_memory_census(include_isolated: bool = True) -> list[str]:
-    """One line per account the account mirror shows right now.
-
-    The mirror is written by the native multibox module: one slot per client, a
-    full push every frame from each client's `DrawLoop`, and this side only reads
-    it. So an alt missing from this list is not being hidden by a stale reader —
-    it either is not publishing (client not injected, still logging in, or stuck
-    on a loading screen) or it lost a slot claim to another client. Neither is
-    something this widget can refresh; the census exists to tell the two apart
-    from "the alt is there but somewhere else".
-
-    `match` compares each account's map tuple against the leader's the same way
-    the summon step does, so a run log shows who that step would target and why.
-
-    `include_isolated` is on because isolation hides accounts from every normal
-    query, and a hidden alt looks exactly like a missing one in the logs.
-    """
-    try:
-        accounts = list(GLOBAL_CACHE.ShMem.GetAllAccountData(include_isolated=include_isolated) or [])
-    except Exception as error:
-        return [f'shared memory unavailable: {error}']
-
-    local_email = str(Player.GetAccountEmail() or '').strip()
-    local_account = None
-    for account in accounts:
-        if str(getattr(account, 'AccountEmail', '') or '').strip() == local_email:
-            local_account = account
-            break
-    if local_account is not None:
-        local_tuple = _summon_map_tuple(local_account)
-        local_source = 'mirror'
-    else:
-        local_tuple = _live_map_tuple()
-        local_source = 'live map'
-
-    now = int(PySystem.get_tick_count64())
-    lines = [
-        f'{len(accounts)} account slot(s) visible',
-        f'  local {local_email or "<no email>"} tuple={local_tuple} from {local_source}',
-    ]
-    for account in accounts:
-        email = str(getattr(account, 'AccountEmail', '') or '').strip() or '<no email>'
-        map_id, region, district, language = _summon_map_tuple(account)
-        is_account = 'yes' if bool(getattr(account, 'IsAccount', False)) else 'no'
-        isolated = ' isolated' if bool(getattr(account, 'IsIsolated', False)) else ''
-        matches_leader = 'yes' if (map_id, region, district, language) == local_tuple else 'no'
-        # LastUpdated is a 32-bit truncation of the frame clock. A value ahead of
-        # ours (publishers run a frame or two later) would otherwise read as a
-        # 49-day-old slot, so the top half of the range is treated as "just now".
-        age_ms = (now - int(getattr(account, 'LastUpdated', 0) or 0)) % (1 << 32)
-        if age_ms > 0x80000000:
-            age_ms = 0
-        lines.append(
-            f'  slot {int(getattr(account, "SlotNumber", 0) or 0)} {email} '
-            f'map={map_id} region={region} district={district} language={language} '
-            f'account={is_account} match={matches_leader} age={age_ms}ms{isolated}'
-        )
-    return lines
-
-
-def _log_shared_memory_census() -> BehaviorTree.NodeState:
-    """Write the census to the console before anyone is gathered."""
-    for line in _shared_memory_census():
-        PySystem.Console.Log(MODULE_NAME, line, PySystem.Console.MessageType.Info)
-    return BehaviorTree.NodeState.SUCCESS
-
-
-def _remote_restock_commands() -> tuple[tuple[SharedCommandType, int], ...]:
-    """Shared restock commands for the enabled groups, one quantity each.
-
-    The shared command surface is aggregate: `RestockConset` and
-    `RestockAllPcons` restock a fixed model list with a single quantity, so the
-    per-item checklist cannot travel over the bus. Quantities, however, mirror
-    the local target: `RestockAllPcons` runs at the pcon quantity and the scroll,
-    which that handler also moves, is topped up to its own target afterwards.
-    """
-    items = _consumable_restock_items()
-    if not items:
-        return ()
-
-    conset_ids = {int(model_id) for model_id in CONSET_MODEL_IDS}
-    pcon_ids = {int(model_id) for model_id in PCON_UPKEEPS}
-    scroll_id = int(ModelID.Scroll_Of_Resurrection.value)
-
-    def _highest_quantity(model_ids: set[int]) -> int:
-        quantities = [int(quantity) for model_id, quantity in items if int(model_id) in model_ids]
-        return max(quantities) if quantities else 0
-
-    commands: list[tuple[SharedCommandType, int]] = []
-
-    conset_quantity = _highest_quantity(conset_ids)
-    if conset_quantity > 0:
-        commands.append((SharedCommandType.RestockConset, conset_quantity))
-
-    pcon_quantity = _highest_quantity(pcon_ids)
-    if pcon_quantity > 0:
-        commands.append((SharedCommandType.RestockAllPcons, pcon_quantity))
-
-    scroll_quantity = _highest_quantity({scroll_id})
-    if scroll_quantity > 0:
-        # RestockAllPcons already pulled the scroll up to the pcon quantity; this
-        # pass raises it to its own, higher target.
-        commands.append((SharedCommandType.RestockResurrectionScroll, scroll_quantity))
-
-    return tuple(commands)
-
-
-def _remote_restock_node() -> BehaviorTree:
-    """Restock the other accounts in the group through the shared command bus.
-
-    Requires the `Messaging` widget on every receiver: without it the message is
-    never consumed and the dispatch wait runs into its timeout. Recipients and
-    commands are resolved when the step ticks, so toggles and party changes apply
-    to the next run without a plan rebuild.
-    """
-
-    def _build(_node: BehaviorTree.Node) -> BehaviorTree:
-        if not _restock_multi_account:
-            return BT.Succeeder('Remote Restock Disabled')
-        recipients = _remote_account_emails()
-        if not recipients:
-            return BT.Succeeder('Remote Restock No Recipients')
-        commands = _remote_restock_commands()
-        if not commands:
-            return BT.Succeeder('Remote Restock Disabled')
-        return BT.Sequence(
-            name='Restock Other Accounts',
-            children=[
-                RoutinesBT.Shared.SendAndWait(
-                    command=command,
-                    params=(float(quantity), 0.0, 0.0, 0.0),
-                    recipients=recipients,
-                    refs_blackboard_key=f'__remote_restock_refs_{int(command)}',
-                    timeout_ms=REMOTE_RESTOCK_TIMEOUT_MS,
-                    poll_interval_ms=100,
-                    log=True,
-                    aftercast_ms=100,
-                )
-                for command, quantity in commands
-            ],
-        )
-
-    return BT.Subtree(name='Restock Other Accounts', subtree_fn=_build)
-
-
-def _keep_gold_node() -> BehaviorTree:
-    """Leave `KEEP_GOLD_AMOUNT` on every account during the preparation.
-
-    Reuses the existing `WithdrawGold` shared command, which equalizes in both
-    directions: it deposits the excess over the target and withdraws from storage
-    when the character is short. Recipients resolve it through their own
-    `Messaging` widget, so that widget has to be running on every client.
-    """
-
-    def _build(_node: BehaviorTree.Node) -> BehaviorTree:
-        if not _keep_gold_on_accounts:
-            return BT.Succeeder('Keep Gold Disabled')
-
-        children: list[BehaviorTree] = [
-            BT.EqualizeGold(target_gold=KEEP_GOLD_AMOUNT),
-        ]
-
-        recipients = _remote_account_emails()
-        if recipients:
-            children.append(
-                RoutinesBT.Shared.SendAndWait(
-                    command=SharedCommandType.WithdrawGold,
-                    params=(float(KEEP_GOLD_AMOUNT), 1.0, 0.0, 0.0),
-                    recipients=recipients,
-                    refs_blackboard_key='__keep_gold_refs',
-                    timeout_ms=REMOTE_KEEP_GOLD_TIMEOUT_MS,
-                    poll_interval_ms=100,
-                    log=True,
-                    aftercast_ms=100,
-                )
-            )
-
-        return BT.Sequence(name='Keep Gold On Accounts', children=children)
-
-    return BT.Subtree(name='Keep Gold On Accounts', subtree_fn=_build)
-
-
 def _selected_region() -> str:
-    if not REGIONS:
-        return ''
     return REGIONS[max(0, min(region_index, len(REGIONS) - 1))]
 
 
 def _selected_maps() -> tuple[str, ...]:
-    return MAP_CATALOG.get(_selected_region(), ())
+    return MAP_CATALOG[_selected_region()]
 
 
 def _selected_map() -> str:
     maps = _selected_maps()
-    if not maps:
-        return ''
     return maps[max(0, min(map_index, len(maps) - 1))]
 
 
-def _load_transit_data(
-    module: object, map_name: str, ids: Mapping
-) -> tuple[tuple[int, ...], tuple[list[object], ...]]:
-    """Transit legs in walking order: the map each one exits into, and its path.
+# ---- Bridge config surface ---------------------------------------------------
+# The bridge resolves these two by name, the same way it resolves
+# `ensure_botting_tree`, so a caller never has to poke module globals: a write goes
+# through the same path the Config tab uses, including the rebuild request, and is
+# refused while a run is in progress for the same reason the tab disables its panel.
+_BRIDGE_CONFIG_WRITABLE: tuple[str, ...] = (
+    'region',
+    'map',
+    'loop_runs',
+    'auto_loot',
+    'forward_clear_radius',
+    'reverse_clear_radius_1',
+    'reverse_clear_radius_2',
+)
 
-    `ids` is the dictionary the caller already resolved. Reading it by name again
-    here would lose the transit ids of a legacy map file whose ID dictionary has an
-    unrelated variable name, while still finding its `<map>_transit_path`: the legs
-    stay but point at the final map, and the outpost exit can never reach the first
-    transit map.
+
+def _config_error(code: str, message: str) -> dict[str, Any]:
+    return {'error': {'code': code, 'message': message}}
+
+
+def _config_locked() -> dict[str, Any] | None:
+    """The condition the Config tab uses to disable its whole panel."""
+    tree = botting_tree
+    if tree is not None and tree.IsStarted():
+        return _config_error(
+            'locked',
+            'a run is in progress; stop the bot before changing its configuration',
+        )
+    return None
+
+
+def bridge_config_get() -> dict[str, Any]:
+    """Report the configuration a bridge caller may read, and what it may write."""
+    tree = botting_tree
+    locked = bool(tree is not None and tree.IsStarted())
+    return {
+        'region': _selected_region(),
+        'map': _selected_map(),
+        'loop_runs': bool(loop_runs),
+        'auto_loot': bool(auto_loot),
+        'forward_clear_radius': int(forward_clear_radius),
+        'reverse_clear_radius_1': int(reverse_clear_radius_1),
+        'reverse_clear_radius_2': int(reverse_clear_radius_2),
+        'regions': list(REGIONS),
+        'maps': list(_selected_maps()),
+        'locked': locked,
+        'writable': not locked,
+        'writable_keys': list(_BRIDGE_CONFIG_WRITABLE),
+    }
+
+
+def bridge_config_set(values: dict[str, Any] | None) -> dict[str, Any]:
+    """Apply a subset of the writable keys, or refuse with a reason.
+
+    Every value is validated before anything is applied, so a call that names an
+    unknown region leaves the configuration untouched instead of half-written. The
+    order mirrors the Config tab: a region change resets the map to the first one,
+    and anything that alters the plan asks for a rebuild.
     """
+    global region_index
+    global map_index
+    global loop_runs
+    global auto_loot
+    global forward_clear_radius
+    global reverse_clear_radius_1
+    global reverse_clear_radius_2
+
+    changes = dict(values or {})
+    unknown = sorted(key for key in changes if key not in _BRIDGE_CONFIG_WRITABLE)
+    if unknown:
+        return _config_error(
+            'unknown_key',
+            f"not writable: {', '.join(unknown)}; writable: {', '.join(_BRIDGE_CONFIG_WRITABLE)}",
+        )
+
+    refused = _config_locked()
+    if refused is not None:
+        return refused
+
+    current_region = _selected_region()
+    region = str(changes.get('region', current_region) or '')
+    if region not in REGIONS:
+        return _config_error(
+            'unknown_region',
+            f"{region!r} is not a region; regions: {', '.join(REGIONS)}",
+        )
+
+    maps = list(MAP_CATALOG.get(region, ()))
+    if 'map' in changes:
+        map_name = str(changes.get('map') or '')
+    elif region == current_region:
+        map_name = _selected_map()
+    else:
+        map_name = maps[0] if maps else ''
+    if map_name and map_name not in maps:
+        return _config_error(
+            'unknown_map',
+            f"{map_name!r} is not in {region}; maps: {', '.join(maps)}",
+        )
+
+    radii: dict[str, int] = {}
+    for key in ('forward_clear_radius', 'reverse_clear_radius_1', 'reverse_clear_radius_2'):
+        if key not in changes:
+            continue
+        try:
+            radii[key] = max(1200, min(10000, int(changes[key])))
+        except (TypeError, ValueError):
+            return _config_error('invalid_value', f'{key} must be an integer')
+
+    if 'region' in changes:
+        region_index = REGIONS.index(region)
+        map_index = 0
+    if map_name:
+        map_index = maps.index(map_name)
+    if 'loop_runs' in changes:
+        loop_runs = bool(changes['loop_runs'])
+    if 'auto_loot' in changes:
+        auto_loot = bool(changes['auto_loot'])
+    for key, value in radii.items():
+        if key == 'forward_clear_radius':
+            forward_clear_radius = value
+        elif key == 'reverse_clear_radius_1':
+            reverse_clear_radius_1 = value
+        else:
+            reverse_clear_radius_2 = value
+
+    _request_rebuild()
+    return bridge_config_get()
+
+
+def _load_transit_data(module: object, map_name: str) -> tuple[tuple[int, ...], tuple[list[object], ...]]:
+    ids = getattr(module, f'{map_name}_ids', {})
     transit_ids: list[int] = []
     transit_paths: list[list[object]] = []
 
@@ -914,26 +658,13 @@ def _load_transit_data(
     return tuple(transit_ids), tuple(transit_paths)
 
 
-def load_selected_definition() -> VanquishDefinition:
-    region = _selected_region()
-    map_name = _selected_map()
-    if not region or not map_name:
-        raise ValueError(
-            f'No PyQuish map found under {MAP_ROOT}. Select a region and a map in Config.'
-        )
-    return load_definition(region, map_name)
-
-
 def load_definition(region: str, map_name: str) -> VanquishDefinition:
-    """Load one map module by region and name, whoever picked it.
+    """Load one map module by name, whoever picked it.
 
-    Split out of `load_selected_definition` so the automatic ZQuest handling can
-    load the area it read from the quest without touching the combos.
+    Split out of `load_selected_definition` so the queue can load every entry it holds
+    without moving the combos in the Config tab.
     """
     module_name = f'{MAP_PACKAGE}.{region}.{map_name}'
-    # The map pack is data, so drop the cached copy and re-read the file: a live
-    # edit is picked up on the next tree build after a widget reload.
-    importlib.invalidate_caches()
     try:
         module = importlib.import_module(module_name)
     except ModuleNotFoundError as error:
@@ -947,7 +678,6 @@ def load_definition(region: str, map_name: str) -> VanquishDefinition:
                 f'Copy the NF_Desolation map pack into {MAP_PACKAGE.replace(".", "/")}.'
             ) from error
         raise
-    module = importlib.reload(module)
 
     ids = getattr(module, f'{map_name}_ids', None)
     if not isinstance(ids, Mapping):
@@ -967,7 +697,10 @@ def load_definition(region: str, map_name: str) -> VanquishDefinition:
     explorable_id = int(ids.get('map_id', 0) or 0)
     outpost_path = list(getattr(module, f'{map_name}_outpost_path', ()) or ())
     vanquish_path = list(getattr(module, map_name, ()) or ())
-    transit_ids, transit_paths = _load_transit_data(module, map_name, ids)
+    transit_ids, transit_paths = _load_transit_data(module, map_name)
+    departure_setup = getattr(module, f'{map_name}_departure_setup', None)
+    if departure_setup is not None and not isinstance(departure_setup, Mapping):
+        raise ValueError(f'{map_name}_departure_setup must be a mapping.')
 
     if outpost_id <= 0:
         raise ValueError(f'Invalid outpost ID for {region}/{map_name}.')
@@ -983,171 +716,14 @@ def load_definition(region: str, map_name: str) -> VanquishDefinition:
         vanquish_path=vanquish_path,
         transit_ids=transit_ids,
         transit_paths=transit_paths,
+        reverse_cleanup_passes=_integer(cast(Mapping[str, object], ids).get('reverse_cleanup_passes', 2), 'reverse_cleanup_passes'),
+        outpost_exit_timeout_ms=_integer(cast(Mapping[str, object], ids)['outpost_exit_timeout_ms'], 'outpost_exit_timeout_ms') if 'outpost_exit_timeout_ms' in ids else None,
+        departure_setup=cast(Mapping[str, object] | None, departure_setup),
     )
 
 
-def _active_map_name() -> str:
-    """Map the UI reports: the resolved one in automatic mode."""
-    if automatic_zquest and _auto_definition is not None:
-        return _auto_definition.map_name
-    return _selected_map()
-
-
-def _strip_quest_markup(text: str) -> str:
-    """Quest text without the client's markup and control characters.
-
-    Two kinds of noise show up in the strings the client returns: colour tags like
-    `<c=@Quest>` and unresolved substitution markers like the `{s}` the vanquish
-    objective can carry at the very start. Both are dropped, otherwise the text
-    never begins with the verb the parser looks for.
-    """
-    plain: list[str] = []
-    angle = 0
-    brace = 0
-    for character in text:
-        if character == '<':
-            angle += 1
-            continue
-        if character == '>' and angle:
-            angle -= 1
-            continue
-        if character == '{':
-            brace += 1
-            continue
-        if character == '}' and brace:
-            brace -= 1
-            continue
-        if angle or brace:
-            continue
-        plain.append(character if character.isprintable() else ' ')
-    return ' '.join(''.join(plain).split())
-
-
-def _objective_area(objectives: str) -> tuple[str, str]:
-    """(area, location) named by a vanquish objective.
-
-    Objectives read `Clear <area> near <outpost> of all enemies in hard mode.` or
-    `Clear <area> in <region> of all enemies in hard mode.`. The area is what is
-    left after the verb, once the mode clause and the location clause are cut
-    away: `Clear the Floodplain of Mahnkelon in Kourna of all enemies in hard
-    mode.` yields (`the Floodplain of Mahnkelon`, `Kourna`). Returns two empty
-    strings when the text is not a vanquish objective.
-    """
-    text = _strip_quest_markup(objectives or '')
-    lowered = text.lower()
-    for verb in ('clear ', 'vanquish '):
-        if lowered.startswith(verb):
-            rest = text[len(verb):]
-            rest_lowered = lowered[len(verb):]
-            break
-    else:
-        return '', ''
-
-    # The mode clause sits at the end and must go first: `in hard mode` is also a
-    # location-looking phrase and would otherwise be taken as the area's location.
-    for marker in (' of all enemies', ' in hard mode', ' in normal mode'):
-        position = rest_lowered.find(marker)
-        if position >= 0:
-            rest = rest[:position]
-            rest_lowered = rest_lowered[:position]
-
-    area = rest
-    location = ''
-    for marker in (' near ', ' in '):
-        position = rest_lowered.find(marker)
-        if position >= 0:
-            area = rest[:position]
-            location = rest[position + len(marker):]
-            break
-    return area.strip(), location.strip()
-
-
-def _area_key(text: str) -> str:
-    """Comparison key for an area or region name.
-
-    Map files are named without spaces (`PongmeiValley`, `TheAlkaliPan`) while the
-    objective has them and often carries a leading article, so the key drops
-    everything but letters and digits and then the article.
-    """
-    key = ''.join(character for character in text.lower() if character.isalnum())
-    if key.startswith('the'):
-        key = key[3:]
-    return key
-
-
-def _region_matches_hint(region: str, location: str) -> bool:
-    """Whether a catalog region answers the location clause of the objective."""
-    hint = _area_key(location)
-    if not hint:
-        return False
-    region_key = _area_key(region.replace('_', ' '))
-    return hint in region_key or region_key in hint
-
-
-# Map files whose name differs from the in-game area name. The wiki and the
-# client both spell this one `Tahnnakai Temple`; the file drops an `a`, so the
-# day it comes up the area would never match.
-_MAP_FILE_ALIASES: dict[str, tuple[str, str]] = {
-    'tahnnakaitemple': ('Factions_KainengCity', 'TahnnakiTemple'),
-}
-
-
-def _match_map_key(area_key: str, location: str = '') -> tuple[str, str]:
-    """Catalog (region, map) whose name matches the area, most specific first.
-
-    Tiers: equality, map name ending with the area, area ending with the map name,
-    containment. A tier that names several maps is narrowed by the location
-    clause when the objective has one, which is what separates the two
-    `DeldrimorBowl` entries. Anything still ambiguous is reported as no match:
-    guessing would run the wrong route.
-    """
-    if not area_key:
-        return '', ''
-    alias = _MAP_FILE_ALIASES.get(area_key)
-    if alias and alias[1] in MAP_CATALOG.get(alias[0], ()):
-        return alias
-    pairs = [
-        (region, map_name)
-        for region, maps in MAP_CATALOG.items()
-        for map_name in maps
-    ]
-    tiers: tuple[Callable[[str], bool], ...] = (
-        lambda key: key == area_key,
-        lambda key: key.endswith(area_key),
-        lambda key: area_key.endswith(key),
-        lambda key: area_key in key or key in area_key,
-    )
-    for matches in tiers:
-        found = [pair for pair in pairs if matches(_area_key(pair[1]))]
-        if len(found) == 1:
-            return found[0]
-        if len(found) > 1:
-            hinted = [pair for pair in found if _region_matches_hint(pair[0], location)]
-            if len(hinted) == 1:
-                return hinted[0]
-            # The map pack can hold one area twice under different region folders
-            # (`DeldrimorBowl`). Those entries describe the same area, so the first
-            # one wins instead of stopping the run over a data duplication.
-            if len({pair[1] for pair in found}) == 1:
-                return sorted(found)[0]
-            return '', ''
-    return '', ''
-
-
-def _resolve_map_from_text(text: str) -> tuple[str, str]:
-    """Catalog (region, map) named by a vanquish objective or description."""
-    area, location = _objective_area(text)
-    if not area:
-        return '', ''
-    return _match_map_key(_area_key(area), location)
-
-
-def _resolve_map_from_quest_name(name: str) -> tuple[str, str]:
-    """Catalog (region, map) named by a quest title, the last fallback source."""
-    text = _strip_quest_markup(name or '')
-    if ':' in text:
-        text = text.rsplit(':', 1)[-1]
-    return _match_map_key(_area_key(_objective_area(text)[0] or text))
+def load_selected_definition() -> VanquishDefinition:
+    return load_definition(_selected_region(), _selected_map())
 
 
 def _condition(name: str, condition_fn: Callable[[], bool]) -> BehaviorTree:
@@ -1159,26 +735,7 @@ def _condition(name: str, condition_fn: Callable[[], bool]) -> BehaviorTree:
     )
 
 
-def _as_int(value: object, default: int = 0) -> int:
-    """Coerce a value coming out of a dict, a widget or shared memory to int."""
-    try:
-        return int(float(str(value)))
-    except Exception:
-        return default
-
-
-def _as_float(value: object, default: float = 0.0) -> float:
-    """Coerce a value coming out of a dict or shared memory to float."""
-    try:
-        return float(str(value))
-    except Exception:
-        return default
-
-
-def _action(
-    name: str,
-    action_fn: Callable[..., BehaviorTree.NodeState],
-) -> BehaviorTree:
+def _action(name: str, action_fn: Callable[[], BehaviorTree.NodeState]) -> BehaviorTree:
     return BehaviorTree(
         BehaviorTree.ActionNode(
             name=name,
@@ -1233,6 +790,29 @@ def _blessing_parameters(region: str) -> tuple[str | None, int]:
     return None, 0x86
 
 
+def _norn_blessing(record: Mapping[str, object], field_name: str) -> BehaviorTree:
+    """Build the library Norn-challenge blessing from a baked route record."""
+    mode = str(record.get('interaction_mode', '')).strip().lower()
+    if mode != 'norn_challenge':
+        raise ValueError(f'{field_name}: unsupported interaction_mode {mode!r}.')
+    approach = record.get('player_approach_xy', record.get('target_xy'))
+    model_id = record.get('model_id')
+    effect_ids = record.get('effect_ids')
+    return BT.TakeBlessing(
+        pos=_coordinate(approach, f'{field_name}.player_approach_xy'),
+        norn_challenge=True,
+        target_xy=_coordinate(record.get('target_xy'), f'{field_name}.target_xy'),
+        encoded_name=str(record.get('encoded_name') or '') or None,
+        model_id=model_id if isinstance(model_id, int) else None,
+        effect_ids=(
+            tuple(int(effect_id) for effect_id in effect_ids)
+            if isinstance(effect_ids, Sequence)
+            else BT.NORN_HUNTING_PARTY_EFFECT_IDS
+        ),
+        log=True,
+    )
+
+
 def _coordinate(value: object, field_name: str) -> Coordinate:
     if not isinstance(value, (tuple, list)) or len(value) < 2:
         raise ValueError(f'{field_name} must be a coordinate, got {value!r}.')
@@ -1279,6 +859,12 @@ def _follow_model_parameters(value: object) -> tuple[int | str, float, int]:
     return model_id, float(follow_range), _integer(timeout_ms, 'followmodel timeout')
 
 
+def _route_number(value: object, field_name: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f'{field_name} must be numeric.')
+    return float(value)
+
+
 def _build_keyword_action(
     definition: VanquishDefinition,
     key: str,
@@ -1307,37 +893,39 @@ def _build_keyword_action(
             children.append(BT.Move(path, pause_on_combat=True, log=False))
         return children
 
-    if key == 'bless':
+    if key == 'literal_path':
+        path = _coordinate_path(value, 'literal_path')
+        if not path:
+            return children
+        child = BT.MoveDirect(path, pause_on_combat=True, strict_path=True, log=False)
+    elif key in ('face_hold', 'boundary_face_hold'):
+        if not isinstance(value, Mapping):
+            raise ValueError(f'{key} requires a mapping.')
+        data = cast(Mapping[str, object], value)
+        position = _coordinate(data.get('xy'), f'{key}.xy')
+        hold_ms = _integer(data.get('hold_ms', 1000), f'{key}.hold_ms')
+        position_tolerance = _route_number(data.get('position_tolerance', 25.0), f'{key}.position_tolerance')
+        angle_tolerance = _route_number(data.get('angle_tolerance', 0.08), f'{key}.angle_tolerance')
+        child = BT.FaceAndHold(
+            position,
+            facing_angle=_route_number(data.get('facing_angle'), 'face_hold.facing_angle') if key == 'face_hold' else None,
+            facing_move_position=_coordinate(data.get('facing_move_xy'), 'boundary_face_hold.facing_move_xy') if key == 'boundary_face_hold' else None,
+            hold_ms=hold_ms, position_tolerance=position_tolerance,
+            angle_tolerance=angle_tolerance,
+        )
+    elif key == 'vanquish_status':
+        child = _action(f'VanquishStatus:{value}', lambda: _log_vanquish_status(value))
+    elif key in ('bless', 'norn_blessing') and isinstance(value, Mapping):
+        child = _norn_blessing(cast(Mapping[str, object], value), key)
+    elif key == 'bless':
         faction, dialog_id = _blessing_parameters(definition.region)
-        pos = _coordinate(value, 'bless')
-        if faction:
-            child = BT.TakeBlessing(
-                pos=pos,
-                faction=faction,
-                blessing_dialog_id=dialog_id,
-                multi_account=True,
-                log=True,
-            )
-        else:
-            # BT.TakeBlessing's no-faction multibox fan-out sends
-            # SharedCommandType.GetBlessing, whose ProcessMessages case is a
-            # no-op in Widgets/System/Messaging.py. The followers never receive
-            # the dialog, and the unconsumed message wedges their inbox, so
-            # later commands (restock, travel, resign) are never dispatched.
-            # Take the shrine through the fan-out commands whose receivers ARE
-            # wired instead, mirroring Reputation Farmer Multibox BT.
-            child = BT.Sequence(
-                name='BlessShrine',
-                children=[
-                    BT.Move(pos, tolerance=150.0, log=True),
-                    BT.TargetNearestAndAutoDialog(
-                        pos,
-                        buttons=0,
-                        multi_account=True,
-                        log=True,
-                    ),
-                ],
-            )
+        child = BT.TakeBlessing(
+            pos=_coordinate(value, 'bless'),
+            faction=faction,
+            blessing_dialog_id=dialog_id,
+            multi_account=True,
+            log=True,
+        )
     elif key == 'gadget':
         child = BT.MoveAndInteractWithGadget(
             pos=_coordinate(value, 'gadget'),
@@ -1356,7 +944,7 @@ def _build_keyword_action(
     elif key == 'wait':
         child = BT.Wait(duration_ms=_integer(value, 'wait'), log=False)
     elif key == 'map':
-        child = BT.WaitForMapLoad(map_id=_integer(value, 'map'), timeout_ms=TRANSIT_TIMEOUT_MS)
+        child = BT.WaitForMapLoad(map_id=_integer(value, 'map'), timeout_ms=45_000)
     elif key == 'dropbundle':
         child = BT.DropBundle(log=True)
     elif key == 'followmodel':
@@ -1443,6 +1031,10 @@ def _build_path_tree(
     return BT.Sequence(name=name, children=children)
 
 
+def _hold_is_forward_only(key: str, value: object) -> bool:
+    return key in ('face_hold', 'boundary_face_hold') and isinstance(value, Mapping) and bool(cast(Mapping[str, object], value).get('forward_only', False))
+
+
 def _reverse_path(path: Sequence[object]) -> list[object]:
     if _is_plain_path(path):
         return list(reversed(path))
@@ -1451,33 +1043,72 @@ def _reverse_path(path: Sequence[object]) -> list[object]:
     for segment in reversed(path):
         items = list(reversed(_iter_segment_items(segment)))
         reversed_items = [
-            (key, list(reversed(value)) if key == 'path' and isinstance(value, Sequence) else value)
+            (key, list(reversed(value)) if key in ('path', 'literal_path') and isinstance(value, Sequence) else value)
             for key, value in items
+            if not _hold_is_forward_only(key, value)
         ]
         reversed_segments.append(reversed_items)
     return reversed_segments
 
 
-def _build_outpost_exit(definition: VanquishDefinition) -> BehaviorTree:
-    """Walk out of the outpost into the first map of the vanquish."""
-    first_target = definition.explorable_id
-    if definition.transit_ids and definition.transit_ids[0] > 0:
-        first_target = definition.transit_ids[0]
-    if first_target <= 0:
-        raise ValueError(f'No target map ID for the outpost exit of {definition.display_name}.')
-    return BT.MoveAndExitMap(
-        definition.outpost_path,
-        target_map_id=first_target,
-        timeout_ms=TRANSIT_TIMEOUT_MS,
-        log=True,
-    )
+def _build_transit_tree(definition: VanquishDefinition) -> BehaviorTree:
+    children: list[BehaviorTree] = []
+
+    if definition.outpost_path:
+        first_target = definition.explorable_id
+        if definition.transit_ids and definition.transit_ids[0] > 0:
+            first_target = definition.transit_ids[0]
+        if first_target <= 0:
+            raise ValueError(f'No target map ID for the outpost exit of {definition.display_name}.')
+        children.append(
+            BT.MoveAndExitMap(
+                definition.outpost_path,
+                target_map_id=first_target,
+                timeout_ms=definition.outpost_exit_timeout_ms if definition.outpost_exit_timeout_ms is not None else 45_000,
+                log=True,
+            )
+        )
+
+    for index, transit_path in enumerate(definition.transit_paths):
+        next_map_id = definition.explorable_id
+        if index + 1 < len(definition.transit_ids) and definition.transit_ids[index + 1] > 0:
+            next_map_id = definition.transit_ids[index + 1]
+
+        if _is_plain_path(transit_path) and next_map_id > 0:
+            transit_move_path = _coordinate_path(transit_path, f'transit path {index + 1}')
+            children.append(
+                BT.MoveAndExitMap(
+                    transit_move_path,
+                    target_map_id=next_map_id,
+                    timeout_ms=45_000,
+                    log=True,
+                )
+            )
+            continue
+
+        children.append(
+            _build_path_tree(
+                definition,
+                transit_path,
+                name=f'TransitPath:{index + 1}',
+                clear_radius=0.0,
+                combat_path=False,
+                skip_when_completed=False,
+            )
+        )
+        if next_map_id > 0:
+            children.append(BT.WaitForMapLoad(map_id=next_map_id, timeout_ms=45_000))
+
+    if not children:
+        return BT.Succeeder(name='NoTransitRequired')
+    return BT.Sequence(name='TravelToVanquishMap', children=children)
 
 
-def _mark_run_started(definition: VanquishDefinition) -> BehaviorTree.NodeState:
+def _mark_run_started() -> BehaviorTree.NodeState:
     stats.start_run()
     PySystem.Console.Log(
         MODULE_NAME,
-        f'Starting vanquish: {definition.region}/{definition.map_name}.',
+        f'Starting vanquish: {_selected_region()}/{_selected_map()}.',
         PySystem.Console.MessageType.Info,
     )
     return BehaviorTree.NodeState.SUCCESS
@@ -1494,674 +1125,175 @@ def _mark_run_completed() -> BehaviorTree.NodeState:
 
 
 def _build_completion_fallback() -> BehaviorTree:
-    """Stop the bot when the vanquish is still incomplete after both sweeps."""
     return BT.Sequence(
         name='VanquishIncomplete',
         children=[
             BT.LogMessage(
                 message=(
-                    'The vanquish is still incomplete after both cleanup sweeps. '
-                    'Stopping the bot.'
+                    'The vanquish is still incomplete after the configured cleanup sweeps. '
+                    'Restarting the cleanup step from the current map.'
                 ),
                 module_name=MODULE_NAME,
             ),
-            _action('RequestBotStop', _request_bot_stop),
+            BT.Failer(name='RetryCleanupSweeps'),
         ],
     )
 
 
-def _build_resign_if_in_explorable(definition: VanquishDefinition) -> BehaviorTree:
-    """Return to the outpost when the run starts inside an explorable.
+def _departure_error(message: str) -> BehaviorTree:
+    PySystem.Console.Log(MODULE_NAME, message, PySystem.Console.MessageType.Error)
+    return BT.Failer(name='DepartureFailed')
 
-    A queue's last entry no longer resigns, so the party is left standing in the
-    map it cleared. Map travel only works from an outpost, so without this the
-    first travel of the next run would wait for a map load that never comes.
+
+def _party_henchman_names() -> set[str]:
+    from Py4GWCoreLib import Agent, Party
+
+    return {
+        Agent.GetEncNameStrByID(member.agent_id, literal=True)
+        for member in Party.GetHenchmen()
+    }
+
+
+def _build_departure_tree(setup: Mapping[str, object]) -> BehaviorTree:
+    """Prepare a route-supplied departure party before the normal transit.
+
+    Some maps need a party that can only be built elsewhere (Plains of Jarin:
+    eight members prepared in Dajkah Inlet). The route's ``<map>_departure_setup``
+    names the preparation outpost, the expected players/heroes, the captured
+    henchmen, a walk path and the NPC whose dialog takes the party onward. This
+    travels there, hires the missing henchmen, walks to the NPC, takes its
+    dialog and checks the party arrived intact.
     """
+    from Py4GWCoreLib import Agent, AgentArray, Party
 
-    def _build(_node: BehaviorTree.Node) -> BehaviorTree:
-        if not Map.IsExplorable():
-            return BT.Succeeder('AbleToTravel')
-        return BT.Resign(
-            wait_for_map_load=True,
-            target_map_id=definition.outpost_id,
-            multi_account=True,
-            log=True,
+    name = str(setup.get('name') or 'Departure')
+    prepare_map_id = _integer(setup.get('prepare_map_id'), 'departure_setup.prepare_map_id')
+    player_count = _integer(setup.get('player_count'), 'departure_setup.player_count')
+    hero_count = _integer(setup.get('hero_count'), 'departure_setup.hero_count')
+    path = _coordinate_path(setup.get('path'), 'departure_setup.path')
+    raw_henchmen = setup.get('henchmen')
+    if not isinstance(raw_henchmen, Sequence) or isinstance(raw_henchmen, (str, bytes)):
+        raise ValueError('departure_setup.henchmen must be a sequence of encoded names.')
+    henchmen = tuple(str(identity) for identity in raw_henchmen)
+    if not henchmen or len(set(henchmen)) != len(henchmen):
+        raise ValueError('departure_setup.henchmen must be non-empty and unique.')
+    entry = setup.get('map_entry')
+    if not isinstance(entry, Mapping):
+        raise ValueError('departure_setup.map_entry must be a mapping.')
+    entry = cast(Mapping[str, object], entry)
+    npc_name = str(entry.get('encoded_name') or '')
+    if not npc_name:
+        raise ValueError('departure_setup.map_entry.encoded_name is required.')
+    positions = entry.get('button_positions', (0,))
+    if not isinstance(positions, Sequence) or len(positions) != 1:
+        raise ValueError('departure_setup.map_entry.button_positions must hold one button.')
+    button = _integer(positions[0], 'departure_setup.map_entry.button_positions[0]')
+    expected_map_id = _integer(entry.get('expected_map_id'), 'departure_setup.map_entry.expected_map_id')
+    timeout_ms = _integer(entry.get('timeout_ms', 120_000), 'departure_setup.map_entry.timeout_ms')
+    if prepare_map_id <= 0 or expected_map_id <= 0 or player_count <= 0 or hero_count < 0 or button < 0:
+        raise ValueError('departure_setup has invalid map ids, party counts or button.')
+
+    def party_matches() -> bool:
+        return bool(
+            Party.IsPartyLoaded()
+            and Party.GetPlayerCount() == player_count
+            and Party.GetHeroCount() == hero_count
+            and Party.GetHenchmanCount() == len(henchmen)
+            and _party_henchman_names() == set(henchmen)
         )
 
-    return BT.Subtree(name='ResignIfInExplorable', subtree_fn=_build)
+    def require_party(map_id: int, label: str) -> BehaviorTree.NodeState:
+        if Map.GetMapID() == map_id and party_matches():
+            return BehaviorTree.NodeState.SUCCESS
+        PySystem.Console.Log(
+            MODULE_NAME,
+            f'{name}: {label}: party is not the expected {player_count} player(s), '
+            f'{hero_count} hero(es) and {len(henchmen)} captured henchmen in map {map_id}.',
+            PySystem.Console.MessageType.Error,
+        )
+        return BehaviorTree.NodeState.FAILURE
+
+    def hire_tree(_node: BehaviorTree.Node) -> BehaviorTree:
+        if (
+            Map.GetMapID() != prepare_map_id
+            or Party.GetPlayerCount() != player_count
+            or Party.GetHeroCount() != hero_count
+        ):
+            return _departure_error(f'{name}: preparation map or starting party is incorrect.')
+        existing = _party_henchman_names()
+        if not existing <= set(henchmen):
+            return _departure_error(f'{name}: remove unrelated henchmen before departure.')
+        children: list[BehaviorTree] = []
+        for identity in henchmen:
+            if identity in existing:
+                continue
+            matches = [
+                agent_id
+                for agent_id in AgentArray.GetAgentArray()
+                if Agent.GetEncNameStrByID(agent_id, literal=True) == identity
+            ]
+            if len(matches) != 1:
+                return _departure_error(f'{name}: a required henchman was not found exactly once.')
+
+            def hire(agent_id: int = matches[0]) -> BehaviorTree.NodeState:
+                Party.Henchmen.AddHenchman(agent_id)
+                return BehaviorTree.NodeState.SUCCESS
+
+            children.extend([_action('HireHenchman', hire), BT.Wait(duration_ms=250)])
+        children.append(
+            BehaviorTree(
+                BehaviorTree.WaitUntilNode(
+                    condition_fn=party_matches,
+                    throttle_interval_ms=100,
+                    timeout_ms=10_000,
+                    name='WaitForDepartureParty',
+                )
+            )
+        )
+        return BT.Sequence(name=f'{name}: hire', children=children)
+
+    return BT.Sequence(
+        name=name,
+        children=[
+            BT.Travel(target_map_id=prepare_map_id),
+            BT.WaitForMapLoad(map_id=prepare_map_id),
+            BT.Subtree(name=f'{name}: hire party', subtree_fn=hire_tree),
+            BT.MoveDirect(path, pause_on_combat=False),
+            _action('VerifyPartyBeforeDeparture', lambda: require_party(prepare_map_id, 'before departure')),
+            BT.MoveAndAutoDialogByModelID(modelID_or_encStr=npc_name, button_number=button, log=True),
+            BT.WaitForMapLoad(map_id=expected_map_id, timeout_ms=timeout_ms),
+            _action('VerifyPartyAfterDeparture', lambda: require_party(expected_map_id, 'after departure')),
+        ],
+    )
 
 
 def _build_run_preparation(definition: VanquishDefinition) -> BehaviorTree:
     children: list[BehaviorTree] = [
-        # A finished queue leaves the party in the map it cleared, so the next run
-        # can start out here: resign first, because travel needs an outpost.
-        _build_resign_if_in_explorable(definition),
-        # The plan's own Form Party step forms in whatever outpost the run
-        # started in; this dissolves that group so every account reaches the
-        # vanquish outpost alone and nothing is left to travel together.
-        BT.LeaveParty(),
-        # Travel first, with the same helper the staging and reward steps use, so
-        # the outpost approach also picks a randomised low-traffic district. The
-        # hard-mode switch that `BT.Sequence(map_id_or_name=...)` used to apply
-        # after its own travel now rides along explicitly.
-        _build_travel_to_map(definition.outpost_id, 'Outpost'),
-        # The shared travel helper only waits for the map, while the outpost
-        # approach also has to wait for the party to finish loading before the
-        # restock and the exit start touching the outpost.
-        RoutinesBT.Party.WaitForPartyLoaded(
-            timeout_ms=REMOTE_PARTY_TIMEOUT_MS,
-            log=True,
-        ),
-        BT.SetHardMode(hard_mode=True),
         ensure_botting_tree().Config.Aggressive(
+            # `AggressiveTree` resolves isolation as `not multi_account`, so the flag has
+            # to stay True here and in every node that acts on the whole party: with
+            # `multi_account=False` Account Isolation turns on, the shared-memory gate
+            # drops the party traffic and `_build_form_party` skips itself, leaving the
+            # run working the map with the leader alone.
             multi_account=True,
-            auto_loot=AUTO_LOOT,
-            resurrection_scroll=True,
+            auto_loot=auto_loot,
+            resurrection_scroll=False,
         ),
     ]
 
-    if _restock_conset or _restock_pcons or _restock_scroll_of_resurrection:
+    if _restock_conset or _restock_pcons:
         children.append(_runtime_restock_node())
-        if _restock_multi_account:
-            children.append(_remote_restock_node())
 
-    children.append(_keep_gold_node())
     children.append(_action('RecordRunStart', _mark_run_started))
-
-    # The outpost exit belongs to the preparation; the intermediate travels are
-    # their own named step and only exist when the map really has transit paths.
-    if definition.outpost_path:
-        children.append(_build_outpost_exit(definition))
+    if definition.departure_setup is not None:
+        children.append(_build_departure_tree(definition.departure_setup))
+    children.append(_build_transit_tree(definition))
 
     return BT.Sequence(
         name=f'Prepare:{definition.map_name}',
+        map_id_or_name=definition.outpost_id,
+        hard_mode=True,
         children=children,
-    )
-
-
-class RouteItem(NamedTuple):
-    """One planner step of a walking leg.
-
-    The map is carried with the point, and in the step name, because transit legs
-    and the vanquish route use their own coordinate spaces: reading a point from
-    one map against a position from another paths into a wall, and the console
-    cannot tell the two apart without the id in the name.
-
-    `combat` selects the flavour: the forward route vanquishes each point with its
-    clear radius, while a transit leg only walks it.
-    """
-
-    kind: str  # 'point' | 'exit' | 'action' | 'wait_map'
-    step_name: str
-    map_id: int
-    point: Coordinate | None = None
-    key: str = ''
-    value: object = None
-    number: int = 0
-    combat: bool = False
-
-
-def _iter_path_items(path: Sequence[object]) -> list[tuple[str, object]]:
-    """Flatten a route path into (keyword, value) items in walking order."""
-
-    if _is_plain_path(path):
-        return [('path', path)]
-
-    items: list[tuple[str, object]] = []
-    for segment in path:
-        items.extend(_iter_segment_items(segment))
-    return items
-
-
-def _transit_leg_map_id(definition: VanquishDefinition, index: int) -> int:
-    """Map one transit leg walks in: its own target, not the final map."""
-    if 0 <= index < len(definition.transit_ids) and definition.transit_ids[index] > 0:
-        return int(definition.transit_ids[index])
-    return int(definition.explorable_id or definition.outpost_id)
-
-
-def _transit_next_map_id(definition: VanquishDefinition, index: int) -> int:
-    if index + 1 < len(definition.transit_ids) and definition.transit_ids[index + 1] > 0:
-        return int(definition.transit_ids[index + 1])
-    return int(definition.explorable_id)
-
-
-def _vanquish_route_map_id(definition: VanquishDefinition) -> int:
-    return int(definition.explorable_id or definition.outpost_id)
-
-
-def _vanquish_route_items(definition: VanquishDefinition) -> list[RouteItem]:
-    """Every walking step in planner order, split by point and by keyword.
-
-    Transit legs are expanded by the same code as the vanquish route, so the
-    Navigation list shows one step per waypoint for both and every step name
-    carries the map it walks in. The reverse sweeps stay one step: they re-walk
-    the whole path, not a single waypoint.
-    """
-
-    items: list[RouteItem] = []
-    point_number = 0
-    action_number = 0
-
-    def _add_point(map_id: int, point: Coordinate, *, combat: bool, exit_target: int = 0) -> None:
-        nonlocal point_number
-        point_number += 1
-        items.append(
-            RouteItem(
-                kind='exit' if exit_target > 0 else 'point',
-                step_name=f'Point {point_number} (map {map_id})',
-                map_id=map_id,
-                point=point,
-                value=exit_target if exit_target > 0 else None,
-                number=point_number,
-                combat=combat,
-            )
-        )
-
-    def _add_action(map_id: int, label: str, key: str, value: object, *, combat: bool) -> None:
-        nonlocal action_number
-        action_number += 1
-        items.append(
-            RouteItem(
-                kind='wait_map' if key == 'map' else 'action',
-                step_name=f'Action {action_number}: {label}',
-                map_id=map_id,
-                key=key,
-                value=value,
-                number=action_number,
-                combat=combat,
-            )
-        )
-
-    for index, transit_path in enumerate(definition.transit_paths):
-        map_id = _transit_leg_map_id(definition, index)
-        next_map_id = _transit_next_map_id(definition, index)
-
-        if _is_plain_path(transit_path) and next_map_id > 0:
-            # A plain transit leg used to be one MoveAndExitMap: walked in order and
-            # exited at the portal. Split by point, the exit stays on the last one.
-            points = _coordinate_path(transit_path, f'transit path {index + 1}')
-            for position, point in enumerate(points):
-                is_last = position == len(points) - 1
-                _add_point(map_id, point, combat=False, exit_target=next_map_id if is_last else 0)
-            if not points:
-                _add_action(map_id, f'map {next_map_id}', 'map', next_map_id, combat=False)
-            continue
-
-        for key, value in _iter_path_items(transit_path):
-            if key == 'path':
-                for point in _coordinate_path(value, f'transit path {index + 1}'):
-                    _add_point(map_id, point, combat=False)
-                continue
-            _add_action(map_id, key, key, value, combat=False)
-
-        # The same explicit wait the leg builder appends, so a structured leg also
-        # ends on the map it walks into.
-        if next_map_id > 0 and definition.explorable_id > 0:
-            _add_action(map_id, f'map {next_map_id}', 'map', next_map_id, combat=False)
-
-    route_map_id = _vanquish_route_map_id(definition)
-    for key, value in _iter_path_items(definition.vanquish_path):
-        if key == 'path':
-            for point in _coordinate_path(value, 'vanquish path'):
-                _add_point(route_map_id, point, combat=True)
-            continue
-        _add_action(route_map_id, key, key, value, combat=True)
-
-    return items
-
-
-def _build_route_item(definition: VanquishDefinition, item: RouteItem) -> BehaviorTree:
-    """Build the tree for one route item, labelled with its step name."""
-
-    if item.kind == 'wait_map':
-        return BT.WaitForMapLoad(
-            map_id=_as_int(item.value, 0),
-            timeout_ms=TRANSIT_TIMEOUT_MS,
-        )
-
-    if item.kind == 'action':
-        children = _build_keyword_action(
-            definition,
-            str(item.key),
-            item.value,
-            float(forward_clear_radius) if item.combat else 0.0,
-            item.combat,
-            item.combat,
-        )
-        if not children:
-            return BT.Succeeder(name=f'{item.step_name}:Empty')
-        return BT.Sequence(name=item.step_name, children=children)
-
-    point = item.point
-    if point is None:
-        return BT.Succeeder(name=f'{item.step_name}:Empty')
-
-    if item.kind == 'exit':
-        return BT.MoveAndExitMap(
-            [point],
-            target_map_id=_as_int(item.value, 0),
-            timeout_ms=TRANSIT_TIMEOUT_MS,
-            log=True,
-        )
-
-    if item.combat:
-        return _build_forward_point(definition, point, item.number)
-
-    # A transit waypoint: the same movement the leg builder used before the split
-    # (pause on combat, no clear radius), just walked one point at a time.
-    return BT.Move([point], pause_on_combat=True, log=False)
-
-
-def _recovery_suppression(
-    suppressed: bool,
-    since_ms: float,
-    now_ms: float,
-) -> tuple[bool, float, bool]:
-    """Decide whether a resign still blocks recovery.
-
-    Returns `(blocked, suppressed_since_ms, timed_out)`.
-
-    The widget marks its own resign around `BT.Resign`, because the core service
-    that ships with the planner reads `party_wipe_recovery_suppressed` and this
-    widget keeps that flag raised for its whole life. The timeout exists because a
-    tree reset during the resign can leave the marker set, and a stuck marker
-    would silently disable recovery for the rest of the session.
-    """
-
-    if not suppressed:
-        return False, 0.0, False
-    if since_ms <= 0.0:
-        return True, now_ms, False
-    if now_ms - since_ms >= RECOVERY_SUPPRESS_TIMEOUT_MS:
-        return False, 0.0, True
-    return True, since_ms, False
-
-
-def _route_resume_step(
-    definition: VanquishDefinition,
-    map_id: int,
-    position: Coordinate,
-    failed_step_name: str,
-    planner_names: Sequence[str],
-) -> str:
-    """Nearest waypoint to the shrine, ahead or behind, in the map the party is in.
-
-    The rule is geometric: whichever point is closest to the resurrection shrine
-    wins, whether the party had already walked it or not, so the resume walk is as
-    short as the map allows. Transit legs are included, because their points carry
-    the map they walk in.
-
-    One guard remains: the search stops at the next non-point step, so a resume can
-    never land past a blessing, a gadget or a map change that has not run yet.
-    """
-
-    items = _vanquish_route_items(definition)
-    names = list(planner_names)
-
-    points = [
-        item
-        for item in items
-        if item.point is not None and item.map_id == map_id and item.step_name in names
-    ]
-    if not points:
-        return ''
-
-    failed_index = names.index(failed_step_name) if failed_step_name in names else -1
-
-    limit = len(names)
-    for item in items:
-        if item.point is not None or item.step_name not in names:
-            continue
-        index = names.index(item.step_name)
-        if index > failed_index:
-            limit = index
-            break
-
-    eligible = [item for item in points if names.index(item.step_name) < limit]
-    if not eligible:
-        return ''
-
-    def _distance_sq(item: RouteItem) -> float:
-        point = item.point
-        if point is None:
-            return float('inf')
-        return (float(point[0]) - position[0]) ** 2 + (float(point[1]) - position[1]) ** 2
-
-    return min(eligible, key=_distance_sq).step_name
-
-
-def _active_definition(map_id: int) -> VanquishDefinition | None:
-    """Definition whose route is the map the party is standing on.
-
-    Automatic mode resolved a map the combos never selected, and a queue walks
-    several maps in one plan, so the combo is only right in single-map runs.
-    """
-    if automatic_zquest and _auto_definition is not None:
-        return _auto_definition
-    if vanquish_queue:
-        for region, map_name in vanquish_queue:
-            try:
-                candidate = load_definition(region, map_name)
-            except Exception:
-                continue
-            if _vanquish_route_map_id(candidate) == map_id:
-                return candidate
-        return None
-    return load_selected_definition()
-
-
-def _step_name_map_id(step_name: str) -> int:
-    """Map id carried by a `Point N (map M)` / `Action N: label (map M)` name."""
-    start = step_name.rfind('(map ')
-    if start < 0 or not step_name.endswith(')'):
-        return 0
-    raw = step_name[start + 5:-1].strip()
-    return int(raw) if raw.isdigit() else 0
-
-
-# Planner step name of the reverse passes; the phase of every other route step is
-# read from the map id its name carries.
-SWEEP_STEP_NAME = 'Cleanup sweeps'
-
-
-def _map_name_from_step(step_name: str) -> str:
-    """Queue map name carried by a planner step, empty when it carries none."""
-    for prefix in ('Prepare ', f'{SWEEP_STEP_NAME} ', 'Complete and return '):
-        if step_name.startswith(prefix):
-            return step_name[len(prefix):]
-    map_id = _step_name_map_id(step_name)
-    if map_id > 0 and vanquish_queue:
-        for region, map_name in vanquish_queue:
-            try:
-                if _vanquish_route_map_id(load_definition(region, map_name)) == map_id:
-                    return map_name
-            except Exception:
-                continue
-    return ''
-
-
-def ZQuestPartyWipeRecoveryService() -> BehaviorTree:
-    """Resume a party wipe from the nearest waypoint to the shrine.
-
-    The core service restarts the step that was running, which after the per-point
-    split is the waypoint the party died on: correct, but it walks the party back
-    to that spot from the shrine. This one goes further: after a shrine revival it
-    resolves the waypoint nearest to the shrine, ahead or behind the failed step and
-    on the current map, so the party walks the shortest distance back into its
-    route. A party defeat restarts from Prepare, the step that knows how to travel
-    back, because the route coordinates belong to another map.
-
-    The planner installs the core recovery service unconditionally, so this widget
-    holds `party_wipe_recovery_suppressed` raised for its whole life to keep it
-    quiet and honours its own resign marker instead.
-    """
-
-    state: dict[str, object] = {
-        "active": False,
-        "mode": "",
-        "failed_step_name": "",
-        "last_return_ms": 0.0,
-        "player_was_dead": False,
-        "player_dead_pos": None,
-        "suppressed_since_ms": 0.0,
-    }
-
-    def _log(
-        message: str,
-        message_type: PySystem.Console.MessageType = PySystem.Console.MessageType.Info,
-    ) -> None:
-        PySystem.Console.Log("ZQuestWipeRecovery", message, message_type)
-
-    def _current_step(node: BehaviorTree.Node) -> str:
-        step_name = str(node.blackboard.get("current_step_name", "") or "")
-        if step_name:
-            return step_name
-        return str(node.blackboard.get("last_active_planner_step_name", "") or "")
-
-    def _planner_step_names() -> list[str]:
-        if botting_tree is None:
-            return []
-        try:
-            return list(botting_tree.GetNamedPlannerStepNames() or [])
-        except Exception:
-            return []
-
-    def _detect_revive_teleport() -> bool:
-        """Report a move from the death spot to a distant shrine."""
-
-        try:
-            player_id = Player.GetAgentID()
-            if not Agent.IsValid(player_id):
-                return False
-            current_pos = Agent.GetXY(player_id)
-            is_dead = bool(Agent.IsDead(player_id))
-        except Exception:
-            return False
-
-        def _far(death_pos) -> bool:
-            return math.hypot(death_pos[0] - current_pos[0], death_pos[1] - current_pos[1]) > 1200.0
-
-        if is_dead:
-            if not state["player_was_dead"]:
-                state["player_was_dead"] = True
-                state["player_dead_pos"] = current_pos
-                return False
-            death_pos = state["player_dead_pos"]
-            if death_pos and _far(death_pos):
-                # Some revive flows teleport the dead agent before it becomes alive.
-                state["player_was_dead"] = False
-                state["player_dead_pos"] = None
-                return True
-            return False
-
-        if not state["player_was_dead"]:
-            return False
-
-        state["player_was_dead"] = False
-        death_pos = state["player_dead_pos"]
-        state["player_dead_pos"] = None
-        return bool(death_pos) and _far(death_pos)
-
-    def _player_is_alive() -> bool:
-        try:
-            player_id = Player.GetAgentID()
-            return bool(Agent.IsValid(player_id) and not Agent.IsDead(player_id))
-        except Exception:
-            return False
-
-    def _can_resume_in_explorable() -> bool:
-        try:
-            return bool(Map.IsMapReady() and Map.IsExplorable() and _player_is_alive())
-        except Exception:
-            return False
-
-    def _can_resume_from_outpost() -> bool:
-        try:
-            return bool(Map.IsMapReady() and Map.IsOutpost())
-        except Exception:
-            return False
-    def _reset_state(node: BehaviorTree.Node) -> None:
-        state["active"] = False
-        state["mode"] = ""
-        state["failed_step_name"] = ""
-        state["last_return_ms"] = 0.0
-        state["player_was_dead"] = False
-        state["player_dead_pos"] = None
-        node.blackboard["party_wipe_recovery_active"] = False
-        node.blackboard["party_wipe_recovery_mode"] = ""
-        node.blackboard["party_wipe_recovery_step_name"] = ""
-
-    def _begin_recovery(node: BehaviorTree.Node, mode: str) -> None:
-        # Whatever was queued when the party died would otherwise run after the
-        # revive and fight the step the recovery just resumed at. The core service
-        # flushes here for the same reason.
-        from Py4GWCoreLib.py4gwcorelib_src.ActionQueue import ActionQueueManager
-
-        state["active"] = True
-        state["mode"] = mode
-        state["failed_step_name"] = _current_step(node)
-        state["last_return_ms"] = 0.0
-        node.blackboard["party_wipe_recovery_active"] = True
-        node.blackboard["party_wipe_recovery_mode"] = mode
-        node.blackboard["party_wipe_recovery_step_name"] = state["failed_step_name"]
-        ActionQueueManager().ResetAllQueues()
-        detail = (
-            "Returning to the outpost to restart from Prepare."
-            if mode == "defeated"
-            else "Waiting for the shrine revival."
-        )
-        _log(
-            f"Party wipe on '{state['failed_step_name']}'. {detail}",
-            PySystem.Console.MessageType.Warning,
-        )
-
-    def _resolve_restart_step(mode: str) -> str:
-        failed_step_name = str(state["failed_step_name"] or "")
-        names = _planner_step_names()
-
-        if mode == "defeated":
-            # From an outpost the route coordinates belong to another map, so the
-            # only step that can get the party back there is the preparation. A
-            # queue has one preparation per entry, so the failed step names the
-            # map to return to instead of the first Prepare in the plan.
-            if vanquish_queue:
-                map_name = _map_name_from_step(failed_step_name)
-                if map_name and f'Prepare {map_name}' in names:
-                    return f'Prepare {map_name}'
-            for step_name in names:
-                if step_name.startswith("Prepare "):
-                    return step_name
-            return failed_step_name
-
-        try:
-            # Automatic mode resolved a map the combos never selected, so the plan
-            # that is running belongs to `_auto_definition`. A queue walks several
-            # maps, so the one that matters is the map the party is standing on.
-            player_id = Player.GetAgentID()
-            position = Agent.GetXY(player_id)
-            map_id = int(Map.GetMapID() or 0)
-            definition = _active_definition(map_id)
-        except Exception as error:
-            _log(f"Could not resolve the shrine resume point: {error}", PySystem.Console.MessageType.Warning)
-            return failed_step_name
-
-        if definition is None:
-            _log(
-                f"No queued map matches map {map_id}; restarting '{failed_step_name}' instead.",
-                PySystem.Console.MessageType.Warning,
-            )
-            return failed_step_name
-
-        step_name = _route_resume_step(definition, map_id, position, failed_step_name, names)
-        if step_name:
-            _log(
-                f"Shrine at ({position[0]:.0f}, {position[1]:.0f}) on map {map_id}: "
-                f"resuming at '{step_name}'.",
-                PySystem.Console.MessageType.Success,
-            )
-            return step_name
-
-        _log(
-            f"No waypoint on map {map_id}; restarting '{failed_step_name}' instead.",
-            PySystem.Console.MessageType.Warning,
-        )
-        return failed_step_name
-
-    def _request_restart(node: BehaviorTree.Node, mode: str) -> bool:
-        step_name = _resolve_restart_step(mode)
-        if not step_name:
-            _log("Recovery finished but no planner step could be resolved.", PySystem.Console.MessageType.Warning)
-            return False
-
-        node.blackboard["party_wipe_recovery_step_name"] = step_name
-        node.blackboard["current_step_name"] = step_name
-        node.blackboard["last_active_planner_step_name"] = step_name
-        node.blackboard["restart_step_name_request"] = step_name
-        return True
-
-    def _tick(node: BehaviorTree.Node) -> BehaviorTree.NodeState:
-        # The planner installs the core recovery service unconditionally, so the
-        # only way to keep it quiet is to hold its flag raised. The widget's own
-        # resign marker is what this service honours.
-        node.blackboard["party_wipe_recovery_suppressed"] = True
-
-        now = _now_ms()
-        blocked, state["suppressed_since_ms"], timed_out = _recovery_suppression(
-            bool(node.blackboard.get(_RESIGNING_KEY, False)),
-            _as_float(state["suppressed_since_ms"]),
-            now,
-        )
-        if timed_out:
-            node.blackboard[_RESIGNING_KEY] = False
-            _log(
-                "The resign marker never cleared; recovery re-armed.",
-                PySystem.Console.MessageType.Warning,
-            )
-        if blocked:
-            # The party dying here is a resign we asked for, not a wipe.
-            _reset_state(node)
-            return BehaviorTree.NodeState.RUNNING
-
-        revived_at_shrine = _detect_revive_teleport()
-        try:
-            party_wiped = bool(Checks.Party.IsPartyWiped())
-            party_defeated = bool(GLOBAL_CACHE.Party.IsPartyDefeated())
-        except Exception:
-            party_wiped = False
-            party_defeated = False
-
-        if not bool(state["active"]):
-            if not (party_wiped or party_defeated or revived_at_shrine):
-                node.blackboard["party_wipe_recovery_active"] = False
-                return BehaviorTree.NodeState.RUNNING
-
-            mode = "defeated" if party_defeated else "shrine"
-            _begin_recovery(node, mode)
-
-            if mode == "shrine" and revived_at_shrine and _can_resume_in_explorable():
-                restarted = _request_restart(node, mode)
-                _reset_state(node)
-                return BehaviorTree.NodeState.SUCCESS if restarted else BehaviorTree.NodeState.FAILURE
-            return BehaviorTree.NodeState.RUNNING
-
-        if party_defeated and state["mode"] != "defeated":
-            state["mode"] = "defeated"
-            _log("The shrine recovery became a party defeat; switching to outpost recovery.")
-
-        node.blackboard["party_wipe_recovery_active"] = True
-        node.blackboard["party_wipe_recovery_mode"] = state["mode"]
-
-        if state["mode"] == "shrine":
-            if _can_resume_from_outpost():
-                state["mode"] = "defeated"
-                _log("The party returned to an outpost during shrine recovery; switching to outpost recovery.")
-            else:
-                if revived_at_shrine or (not party_wiped and _can_resume_in_explorable()):
-                    restarted = _request_restart(node, "shrine")
-                    _reset_state(node)
-                    return BehaviorTree.NodeState.SUCCESS if restarted else BehaviorTree.NodeState.FAILURE
-                return BehaviorTree.NodeState.RUNNING
-
-        if _can_resume_from_outpost():
-            restarted = _request_restart(node, "defeated")
-            _reset_state(node)
-            return BehaviorTree.NodeState.SUCCESS if restarted else BehaviorTree.NodeState.FAILURE
-
-        if now - _as_float(state["last_return_ms"]) >= 1000.0:
-            state["last_return_ms"] = now
-            try:
-                GLOBAL_CACHE.Party.ReturnToOutpost()
-            except Exception as error:
-                _log(f"ReturnToOutpost failed: {error}", PySystem.Console.MessageType.Warning)
-        return BehaviorTree.NodeState.RUNNING
-
-    return BehaviorTree(
-        BehaviorTree.ActionNode(
-            name='ZQuestPartyWipeRecovery',
-            action_fn=_tick,
-            aftercast_ms=0,
-        )
     )
 
 
@@ -2180,66 +1312,62 @@ def _build_forward_point(
     return _skip_if_completed(child, f'ForwardPoint:{point_number}')
 
 
+def _build_forward_action(
+    definition: VanquishDefinition,
+    key: str,
+    value: object,
+    action_number: int,
+) -> BehaviorTree:
+    children = _build_keyword_action(
+        definition,
+        key,
+        value,
+        clear_radius=float(forward_clear_radius),
+        combat_path=True,
+        skip_when_completed=True,
+    )
+    if not children:
+        return BT.Succeeder(name=f'ForwardAction:{action_number}:Empty')
+    return BT.Sequence(
+        name=f'ForwardAction:{action_number}:{key}',
+        children=children,
+    )
+
+
+def _log_vanquish_status(label: object) -> BehaviorTree.NodeState:
+    PySystem.Console.Log(
+        MODULE_NAME,
+        f'VQ_CLEANUP_CHECKPOINT label={str(label)!r}; '
+        f'foes_killed={int(Map.GetFoesKilled() or 0)}; '
+        f'foes_remaining={int(Map.GetFoesToKill() or 0)}',
+        PySystem.Console.MessageType.Info,
+    )
+    return BehaviorTree.NodeState.SUCCESS
+
+
 def _build_cleanup_sweeps(definition: VanquishDefinition) -> BehaviorTree:
+    children: list[BehaviorTree] = [_completed_condition('CompletedAfterForwardPass')]
     reverse_path = _reverse_path(definition.vanquish_path)
-    reverse_1 = _build_path_tree(
-        definition,
-        reverse_path,
-        name='ReverseVanquishPass1',
-        clear_radius=float(reverse_clear_radius_1),
-        combat_path=True,
-        skip_when_completed=True,
-    )
-    reverse_2 = _build_path_tree(
-        definition,
-        reverse_path,
-        name='ReverseVanquishPass2',
-        clear_radius=float(reverse_clear_radius_2),
-        combat_path=True,
-        skip_when_completed=True,
-    )
-
-    completion = BT.Selector(
-        name='CompleteOrSweepAgain',
-        children=[
-            _completed_condition('CompletedAfterForwardPass'),
-            BT.Sequence(
-                name='FirstReverseSweep',
-                children=[
-                    reverse_1,
-                    _completed_condition('CompletedAfterReversePass1'),
-                ],
-            ),
-            BT.Sequence(
-                name='SecondReverseSweep',
-                children=[
-                    reverse_2,
-                    BT.Selector(
-                        name='ValidateFinalSweep',
-                        children=[
-                            _completed_condition('CompletedAfterReversePass2'),
-                            _build_completion_fallback(),
-                        ],
-                    ),
-                ],
-            ),
-        ],
-    )
-    return completion
-
-
-def _mark_recovery_suppression(value: bool) -> BehaviorTree:
-    """Set or clear the widget's own resign marker.
-
-    Kept separate from `party_wipe_recovery_suppressed`, which this widget holds
-    raised so the core recovery service never acts.
-    """
-
-    def _set(node: BehaviorTree.Node) -> BehaviorTree.NodeState:
-        node.blackboard[_RESIGNING_KEY] = bool(value)
-        return BehaviorTree.NodeState.SUCCESS
-
-    return _action(f'MarkResigning:{value}', _set)
+    radii = (reverse_clear_radius_1, reverse_clear_radius_2)
+    for index in range(definition.reverse_cleanup_passes):
+        number = index + 1
+        sweep = _build_path_tree(
+            definition, reverse_path, name=f'ReverseVanquishPass{number}',
+            clear_radius=float(radii[index]), combat_path=True,
+            skip_when_completed=True,
+        )
+        result = _completed_condition(f'CompletedAfterReversePass{number}')
+        if number == definition.reverse_cleanup_passes:
+            result = BT.Selector(
+                name='ValidateFinalSweep',
+                children=[result, _build_completion_fallback()],
+            )
+        children.append(BT.Sequence(
+            name=f'ReverseSweep{number}', children=[sweep, result],
+        ))
+    if definition.reverse_cleanup_passes == 0:
+        children.append(_build_completion_fallback())
+    return BT.Selector(name='CompleteOrSweepAgain', children=children)
 
 
 def _build_run_completion(
@@ -2248,22 +1376,16 @@ def _build_run_completion(
 ) -> BehaviorTree:
     """Record the run and resign only when the party still has to be in an outpost.
 
-    The trip back is needed by the repeat loop, which restarts from an outpost;
-    by the staging flow, whose reward step is claimed in the Great Temple and can
-    only map-travel from an outpost; and by every queue entry whose next Prepare
-    still has to travel.
-
-    The last entry of a queue is the exception: with nothing left to walk, the
-    party stays in the map it just cleared instead of being dragged back. The loop
-    keeps its resign even there, because its next pass starts from an outpost.
+    A single-map run keeps its trip back. A queue needs it between entries, because the
+    next Prepare has to travel from an outpost, and only keeps it on the last entry when
+    the loop repeats; otherwise the party stays in the map it just cleared.
     """
     children: list[BehaviorTree] = [_action('RecordRunCompletion', _mark_run_completed)]
-
-    # A queue needs the outpost only while another entry follows; the loop and the
-    # signpost flow need it every time.
-    needs_outpost = bool(loop_runs or take_zquest or (vanquish_queue and not is_last_queue_entry))
+    if vanquish_queue:
+        needs_outpost = bool(loop_runs or not is_last_queue_entry)
+    else:
+        needs_outpost = True
     if needs_outpost:
-        children.append(_mark_recovery_suppression(True))
         children.append(
             BT.Resign(
                 wait_for_map_load=True,
@@ -2272,8 +1394,6 @@ def _build_run_completion(
                 log=True,
             )
         )
-        children.append(_mark_recovery_suppression(False))
-
     return BT.Sequence(
         name=f'Complete:{definition.map_name}',
         children=children,
@@ -2307,9 +1427,6 @@ def _build_form_party() -> BehaviorTree:
     first step means every run starts from a known party state instead of
     inheriting whatever the previous run left behind.
 
-    The shared-memory census runs first, so the log records who this client could
-    see at the moment it asked for a party.
-
     Skipped when `Account Isolation` is enabled: the shared-memory gate refuses
     messages between accounts that are not in the same party or isolation group,
     so with no party yet the summon and invite would be dropped (each refusal
@@ -2318,78 +1435,84 @@ def _build_form_party() -> BehaviorTree:
     """
 
     def _build(_node: BehaviorTree.Node) -> BehaviorTree:
-        # The census runs even when the step is skipped: it is the record of who
-        # this client could see when the run asked for a party, and that is what
-        # tells a missing account apart from a hidden or misplaced one.
-        census = _action('LogSharedMemoryCensus', _log_shared_memory_census)
         if _isolation_enabled():
-            return BT.Sequence(
-                name='FormPartyIsolated',
-                children=[
-                    census,
-                    BT.Succeeder('Form Party Skipped: Account Isolation'),
-                ],
-            )
-        return BT.Sequence(
-            name='FormParty',
-            children=[
-                census,
-                BT.CreateParty(
-                    multibox_invite=True,
-                    timeout_ms=REMOTE_PARTY_TIMEOUT_MS,
-                    poll_interval_ms=100,
-                    log=True,
-                ),
-            ],
+            return BT.Succeeder('Form Party Skipped: Account Isolation')
+        return BT.CreateParty(
+            multibox_invite=True,
+            timeout_ms=REMOTE_PARTY_TIMEOUT_MS,
+            poll_interval_ms=100,
+            log=True,
         )
 
     return BT.Subtree(name='Form Party', subtree_fn=_build)
 
 
-def get_execution_steps(definition: VanquishDefinition | None) -> list[tuple[str, Callable[[], BehaviorTree]]]:
-    """Named planner steps for a run.
+def _route_steps(
+    definition: VanquishDefinition,
+    suffix: str = '',
+) -> list[tuple[str, Callable[[], BehaviorTree]]]:
+    """Points and actions of one route, named so a queued plan stays unique.
 
-    `definition=None` is the automatic ZQuest handling before the map is known:
-    the plan stops after the signpost, with a resolver step that reads the
-    accepted quest and asks the widget for the real plan.
+    The planner restarts steps by name, so a queue that repeats the same route steps
+    for several maps has to carry the map in every name. `suffix` is empty for a
+    single-map run, which keeps the names that run has always used.
     """
+    steps: list[tuple[str, Callable[[], BehaviorTree]]] = []
+
+    point_number = 0
+    action_number = 0
+    path_items: list[tuple[str, object]] = []
+    if _is_plain_path(definition.vanquish_path):
+        path_items.append(('path', definition.vanquish_path))
+    else:
+        for segment in definition.vanquish_path:
+            path_items.extend(_iter_segment_items(segment))
+
+    for key, value in path_items:
+        if key == 'path':
+            points = _coordinate_path(value, 'vanquish path')
+            for point in points:
+                point_number += 1
+                current_point_number = point_number
+                steps.append(
+                    (
+                        f'Point {current_point_number}{suffix}',
+                        lambda definition=definition, point=point, point_number=current_point_number: _build_forward_point(
+                            definition,
+                            point,
+                            point_number,
+                        ),
+                    )
+                )
+            continue
+
+        action_number += 1
+        current_action_number = action_number
+        steps.append(
+            (
+                f'Action {current_action_number}: {key}{suffix}',
+                lambda definition=definition, key=key, value=value, action_number=current_action_number: _build_forward_action(
+                    definition,
+                    key,
+                    value,
+                    action_number,
+                ),
+            )
+        )
+
+    return steps
+
+
+def get_execution_steps(definition: VanquishDefinition) -> list[tuple[str, Callable[[], BehaviorTree]]]:
     steps: list[tuple[str, Callable[[], BehaviorTree]]] = [
         # Party first: staging and preparation both assume the group is formed.
         ('Form Party', _build_form_party),
-    ]
-
-    # Staging is its own named step so Navigation shows it and it can be
-    # restarted on its own.
-    if take_zquest:
-        steps.append(
-            (
-                'Take ZQuest',
-                lambda: _build_zquest_staging(),
-            )
-        )
-
-    if definition is None:
-        steps.append(('Resolve ZQuest', _build_auto_zquest_resolver))
-        return steps
-
-    steps.append(
         (
             f'Prepare {definition.map_name}',
             lambda definition=definition: _build_run_preparation(definition),
-        )
-    )
-
-    # Every walking step, one per waypoint and per keyword, transit legs included,
-    # each named with the map it walks in. The outpost exit lives in Prepare, so
-    # maps with just an outpost path still show none.
-    for item in _vanquish_route_items(definition):
-        steps.append(
-            (
-                item.step_name,
-                lambda definition=definition, item=item: _build_route_item(definition, item),
-            )
-        )
-
+        ),
+    ]
+    steps.extend(_route_steps(definition))
     steps.extend(
         [
             (
@@ -2402,31 +1525,21 @@ def get_execution_steps(definition: VanquishDefinition | None) -> list[tuple[str
             ),
         ]
     )
-
-    # Staging flow ends by claiming the reward and dissolving the party, so the
-    # run finishes in the guild hall instead of the temple.
-    if take_zquest:
-        steps.append(
-            (
-                'Take ZQuest Reward',
-                lambda: _build_zquest_reward(),
-            )
-        )
     return steps
 
 
 def _queue_definitions() -> list[VanquishDefinition]:
-    """Definitions for the queue, in order, one per map id.
+    """Definitions for the queue, in order, one per route map.
 
-    Two pack files can describe the same map (`DeldrimorBowl` lives under two
-    region folders), and a repeated map id would produce duplicate planner step
-    names, which is exactly what the restart-by-name logic cannot tell apart.
+    Two pack files can describe the same map, and a repeated route map would produce
+    duplicate planner step names, which is exactly what the restart-by-name logic
+    cannot tell apart.
     """
     definitions: list[VanquishDefinition] = []
     seen: set[int] = set()
     for region, map_name in vanquish_queue:
         definition = load_definition(region, map_name)
-        route_map_id = _vanquish_route_map_id(definition)
+        route_map_id = int(definition.explorable_id or definition.outpost_id)
         if route_map_id in seen:
             continue
         seen.add(route_map_id)
@@ -2442,30 +1555,20 @@ def _queue_entry_steps(
 ) -> list[tuple[str, Callable[[], BehaviorTree]]]:
     """Prepare, walk, sweep and complete one queued map.
 
-    Every entry repeats the same four steps, and the planner restarts steps by
-    name, so the sweep and completion names carry the map name. The route steps
-    already carry theirs as `(map M)`.
-
-    `is_last_queue_entry` only reaches the completion step: the last entry leaves
-    the party in the map it cleared, every other one resigns so the next Prepare
-    can travel.
+    Every step carries the map name: the queue repeats the same four steps per entry
+    and the planner restarts steps by name, so two entries cannot share one.
     """
+    suffix = f' (map {int(definition.explorable_id or definition.outpost_id)})'
     steps: list[tuple[str, Callable[[], BehaviorTree]]] = [
         (
             f'Prepare {definition.map_name}',
             lambda definition=definition: _build_run_preparation(definition),
         )
     ]
-    for item in _vanquish_route_items(definition):
-        steps.append(
-            (
-                item.step_name,
-                lambda definition=definition, item=item: _build_route_item(definition, item),
-            )
-        )
+    steps.extend(_route_steps(definition, suffix))
     steps.append(
         (
-            f'{SWEEP_STEP_NAME} {definition.map_name}',
+            f'Cleanup sweeps {definition.map_name}',
             lambda definition=definition: _build_cleanup_sweeps(definition),
         )
     )
@@ -2484,14 +1587,12 @@ def _queue_entry_steps(
 def get_queue_execution_steps(
     definitions: Sequence[VanquishDefinition],
 ) -> list[tuple[str, Callable[[], BehaviorTree]]]:
-    """One plan for the whole queue: one vanquish per entry, no Form Party.
-
-    A filled queue turns automatic ZQuest handling off (`take_zquest` is
-    `automatic_zquest and not vanquish_queue`), and Form Party exists only as
-    that flow's preparation. Each entry builds its own party inside Prepare, at
-    that map's outpost.
-    """
-    steps: list[tuple[str, Callable[[], BehaviorTree]]] = []
+    """One plan for the whole queue: form the party once, then one vanquish per entry."""
+    steps: list[tuple[str, Callable[[], BehaviorTree]]] = [
+        # Forming the party once is enough: a queue entry only resigns to an outpost,
+        # it never disbands.
+        ('Form Party', _build_form_party),
+    ]
     last_index = len(definitions) - 1
     for index, definition in enumerate(definitions):
         steps.extend(
@@ -2512,19 +1613,13 @@ def _configure_upkeep(tree: BottingTree) -> None:
     and Shards Of Orr BTs use).
     """
     tree.Config.ConfigureUpkeep(
-        looting_enabled=AUTO_LOOT,
-        resurrection_scroll=True,
-        # The widget installs its own recovery service below: it resumes at the
-        # nearest waypoint to the shrine instead of the failed step, and a party
-        # defeat goes back through Prepare, which is the step that can travel.
-        enable_party_wipe_recovery=False,
+        looting_enabled=auto_loot,
+        resurrection_scroll=False,
+        enable_party_wipe_recovery=True,
         heroai_state_logging=True,
         heroai_state_log_interval_ms=5000,
         consumable_upkeeps=_enabled_consumable_upkeeps(),
     )
-    # ConfigureUpkeep replaces every service tree, so this has to be re-added on
-    # each call, not only at creation.
-    tree.AddServiceTree('ZQuestPartyWipeRecoveryService', ZQuestPartyWipeRecoveryService)
 
 
 def ensure_botting_tree() -> BottingTree:
@@ -2534,24 +1629,20 @@ def ensure_botting_tree() -> BottingTree:
     global loaded_map_index
 
     if botting_tree is None:
-        # Automatic mode starts from the discovery plan: the map is unknown until
-        # the signpost quest has been accepted and read. The queue replaces both
-        # with one plan built from its own list.
+        # A filled queue owns the plan shape; an empty one runs the selected map.
         if vanquish_queue:
-            routine = get_queue_execution_steps(_queue_definitions())
-            definition: VanquishDefinition | None = None
+            steps = get_queue_execution_steps(_queue_definitions())
         else:
-            definition = None if automatic_zquest else load_selected_definition()
-            routine = get_execution_steps(definition)
+            steps = get_execution_steps(load_selected_definition())
         last_load_error = ''
         botting_tree = BottingTree.Create(
             MODULE_NAME,
-            main_routine=routine,
+            main_routine=steps,
             routine_name='PyQuishAISequence',
             repeat=loop_runs,
             reset=False,
             multi_account=True,
-            auto_loot=AUTO_LOOT,
+            auto_loot=auto_loot,
             configure_fn=_configure_upkeep,
         )
         botting_tree.UI.override_draw_help(_draw_help)
@@ -2566,42 +1657,12 @@ def _request_rebuild() -> None:
     pending_rebuild = True
 
 
-def _request_bot_stop(_node: BehaviorTree.Node) -> BehaviorTree.NodeState:
-    """Ask the widget loop to stop the bot and keep the step alive until it does.
-
-    Returning RUNNING instead of failing is deliberate: a failure would make the
-    planner restart the current named step, and the stop has to run outside the
-    tree tick so `BottingTree.Stop` can reset the tree and restore the account
-    state safely.
-    """
-    global _stop_after_sweeps
-    _stop_after_sweeps = True
-    return BehaviorTree.NodeState.RUNNING
-
-
-def _apply_pending_stop() -> None:
-    """Stop the bot when the tree requested it, outside of the tree tick."""
-    global _stop_after_sweeps
-    if not _stop_after_sweeps:
-        return
-    _stop_after_sweeps = False
-    if botting_tree is None:
-        return
-    botting_tree.Stop()
-    PySystem.Console.Log(
-        MODULE_NAME,
-        'Vanquish incomplete after both cleanup sweeps. Bot stopped.',
-        PySystem.Console.MessageType.Warning,
-    )
-
-
 def _apply_pending_rebuild() -> None:
     global botting_tree
     global pending_rebuild
     global last_load_error
     global region_index
     global map_index
-    global _auto_definition
 
     if not pending_rebuild:
         return
@@ -2615,9 +1676,6 @@ def _apply_pending_rebuild() -> None:
         previous_tree.Stop()
     botting_tree = None
     pending_rebuild = False
-    # A fresh tree in automatic mode goes back to the discovery plan, so the map
-    # resolved by the previous run must not survive it.
-    _auto_definition = None
 
     try:
         ensure_botting_tree()
@@ -2638,698 +1696,23 @@ def _apply_pending_rebuild() -> None:
         )
 
 
-def _staging_district() -> int:
-    """Random low-traffic district channel for a staging travel."""
-    return int(random.choice(STAGING_DISTRICTS))
-
-
-def _build_travel_to_map(map_id: int, label: str) -> BehaviorTree:
-    """Travel to a map unless the party is already there.
-
-    Shared by the staging travel, the reward travel and the approach to the
-    vanquish outpost, so all three land in the same randomised low-traffic
-    district instead of the default one. Travel is local: a formed party travels
-    with its leader, and broadcasting a TravelToMap command per follower would
-    fight the party travel.
-    """
-
-    if map_id <= 0:
-        return BT.Succeeder(name=f'No{label}Travel')
-
-    def _is_current_map() -> bool:
-        return int(Map.GetMapID() or 0) == map_id
-
-    def _request_travel() -> BehaviorTree.NodeState:
-        Map.TravelToDistrict(map_id, _staging_district())
-        return BehaviorTree.NodeState.SUCCESS
-
-    return BT.Selector(
-        name=f'Ensure{label}',
-        children=[
-            _condition(f'AlreadyIn{label}', _is_current_map),
-            BT.Sequence(
-                name=f'TravelTo{label}',
-                children=[
-                    _action(f'Request{label}Travel', _request_travel),
-                    BT.WaitForMapLoad(map_id=map_id),
-                ],
-            ),
-        ],
-    )
-
-
-def _nearest_living_agent(
-    position: tuple[float, float],
-    *,
-    name_filter: str = '',
-    max_distance: float = 0.0,
-) -> tuple[int, tuple[float, float]]:
-    """Nearest living, non-player agent to a point, as (agent_id, xy).
-
-    Players are excluded so a party member standing on the spot cannot be picked
-    instead of the NPC. Names come from `Agent.GetNameByID`, which returns an
-    empty string until the client has decoded the name, hence the retry gate the
-    callers wrap around this.
-    """
-    player_id = int(Player.GetAgentID() or 0)
-    best_id = 0
-    best_position = (0.0, 0.0)
-    best_distance = 0.0
-
-    for agent_id in AgentArray.GetAgentArray():
-        if agent_id == player_id or not Agent.IsLiving(agent_id):
-            continue
-        if Agent.IsPlayer(agent_id):
-            continue
-        if name_filter:
-            name = str(Agent.GetNameByID(agent_id) or '')
-            if name_filter not in name.lower():
-                continue
-        x, y = Agent.GetXY(agent_id)
-        distance = math.hypot(x - position[0], y - position[1])
-        if max_distance > 0.0 and distance > max_distance:
-            continue
-        if best_id == 0 or distance < best_distance:
-            best_id = int(agent_id)
-            best_position = (float(x), float(y))
-            best_distance = distance
-    return best_id, best_position
-
-
-def _leader_anchor() -> tuple[float, float]:
-    """Leader position, falling back to the staging anchor when it cannot be read.
-
-    `Player.GetXY` is the only source that reflects where the party actually is;
-    the staging anchor is the last resort for the frames where the map data is not
-    ready yet, so the resolver always has a usable reference.
-    """
-    try:
-        position = Player.GetXY()
-        if position:
-            return float(position[0]), float(position[1])
-    except Exception:
-        pass
-    return VANQUISH_SIGNPOST
-
-
-def _resolve_vanquish_signpost() -> tuple[int, tuple[float, float]]:
-    """Nearest 'Zaishen Vanquish' signpost to the leader.
-
-    Embark Beach holds several signposts, so the name alone does not pick one. The
-    closest to the leader is the one the party is actually going to walk to,
-    whichever side of the outpost it spawned on; a fixed anchor assumed one side.
-    The anchor stays as the reference for the frames where the position cannot be
-    read yet.
-    """
-    return _nearest_living_agent(_leader_anchor(), name_filter=ZQUEST_SIGNPOST_NAME)
-
-
-def _resolve_reward_npc() -> tuple[int, tuple[float, float]]:
-    """Reward NPC in the Great Temple of Balthazar, resolved by its name.
-
-    "Zehnchu [Zaishen Challenge]" is a single NPC standing among others, so the
-    name is the identity and no distance filter is needed; `Agent.GetNameByID`
-    may return an empty string until the client decodes it, which is what the
-    caller's retry gate is for.
-    """
-    return _nearest_living_agent(ZQUEST_REWARD_NPC, name_filter=ZQUEST_REWARD_NPC_NAME)
-
-
-def _now_ms() -> float:
-    """Monotonic clock in milliseconds for the readiness deadline."""
-
-    return time.monotonic() * 1000.0
-
-
-def _remote_accounts_on_leader_map() -> tuple[bool, list[str]]:
-    """Whether every other account reports the leader's map and district.
-
-    Each account publishes its map in shared memory only after its own client is
-    fully loaded, so a leader that finishes loading first sees the others still
-    pointed at the previous map. The dialog fan-out resolves its agent on the
-    leader and messages the rest: sending it now means the followers receive an
-    order for a map they are not in yet, acknowledge it, do nothing, and the party
-    ends up with only some accounts holding the quest.
-    """
-
-    sender_email = ''
-    pending: list[str] = []
-    try:
-        sender_email = str(Player.GetAccountEmail() or '')
-        map_id = int(Map.GetMapID() or 0)
-        district = int(Map.GetDistrict() or 0)
-    except Exception:
-        return False, pending
-
-    if map_id <= 0:
-        return False, pending
-
-    try:
-        accounts = GLOBAL_CACHE.ShMem.GetAllAccountData() or []
-    except Exception:
-        return False, pending
-
-    for account in accounts:
-        if not bool(getattr(account, 'IsAccount', False)):
-            continue
-        email = str(getattr(account, 'AccountEmail', '') or '')
-        if not email or email == sender_email:
-            continue
-        map_struct = getattr(getattr(account, 'AgentData', None), 'Map', None)
-        reported_map = int(getattr(map_struct, 'MapID', 0) or 0)
-        reported_district = int(getattr(map_struct, 'District', 0) or 0)
-        if reported_map != map_id:
-            pending.append(email)
-        elif district > 0 and reported_district > 0 and reported_district != district:
-            pending.append(email)
-
-    return not pending, pending
-
-
-def _wait_remote_accounts_ready(label: str) -> BehaviorTree:
-    """Hold a multibox dialog until the other accounts are in the same instance.
-
-    Bounded on purpose: an account that is legitimately elsewhere must not stall
-    the step forever, so the wait gives up after the remote party timeout and
-    leaves a warning naming the accounts that were not ready.
-    """
-
-    state = {'started_ms': 0.0, 'reported': False}
-
-    def _tick(_node: BehaviorTree.Node) -> BehaviorTree.NodeState:
-        ready, pending = _remote_accounts_on_leader_map()
-        if ready:
-            return BehaviorTree.NodeState.SUCCESS
-
-        now = _now_ms()
-        if state['started_ms'] <= 0.0:
-            state['started_ms'] = now
-        if now - state['started_ms'] < REMOTE_PARTY_TIMEOUT_MS:
-            return BehaviorTree.NodeState.RUNNING
-
-        if not state['reported']:
-            state['reported'] = True
-            PySystem.Console.Log(
-                MODULE_NAME,
-                f'{label}: {len(pending)} account(s) still not on this map after '
-                f'{REMOTE_PARTY_TIMEOUT_MS // 1000}s ({", ".join(pending)}); '
-                'sending the dialog anyway.',
-                PySystem.Console.MessageType.Warning,
-            )
-            # The census right after the warning is what separates "the alt is
-            # in another district" from "the alt is not publishing at all".
-            for line in _shared_memory_census():
-                PySystem.Console.Log(MODULE_NAME, line, PySystem.Console.MessageType.Warning)
-        return BehaviorTree.NodeState.SUCCESS
-
-    return _action(f'Wait{label}AccountsReady', _tick)
-
-
-class MultiboxDialogSpec(NamedTuple):
-    """Everything one multibox autodialog step needs."""
-
-    button: int
-    fallback_point: tuple[float, float]
-    agent_key: str
-    refs_key: str
-    resolve: Callable[[], tuple[int, tuple[float, float]]]
-    label: str
-
-
-_SIGNPOST_DIALOG = MultiboxDialogSpec(
-    button=ZQUEST_DIALOG_BUTTON,
-    fallback_point=VANQUISH_SIGNPOST,
-    agent_key='zquest_signpost_agent_id',
-    refs_key='zquest_dialog_refs',
-    resolve=_resolve_vanquish_signpost,
-    label='Signpost',
-)
-
-_REWARD_DIALOG = MultiboxDialogSpec(
-    button=ZQUEST_DIALOG_BUTTON,
-    fallback_point=ZQUEST_REWARD_NPC,
-    agent_key='zquest_reward_agent_id',
-    refs_key='zquest_reward_refs',
-    resolve=_resolve_reward_npc,
-    label='Reward',
-)
-
-
-def _wait_dialog_agent(spec: MultiboxDialogSpec) -> BehaviorTree:
-    """Resolve the dialog agent, waiting until the client has decoded its name.
-
-    `BehaviorTree.WaitUntilNode` is not usable for this: a `False` from its
-    condition is a terminal FAILURE, not "keep waiting", so a predicate that
-    answers "not yet" burns the whole retry budget on its first evaluation. After
-    a party map load the agent array exists but `Agent.GetNameByID` still returns
-    empty while names decode, so the resolver answers "not yet" for a second or
-    two — and the step dropped straight into the fallback branch. That branch
-    interacts locally and only messages the group once the local dialog is
-    accepted, so the leader ends up at the signpost with the followers still
-    standing at the portal and the whole step fails on the local dialog timeout.
-    """
-
-    state = {'deadline_ms': 0.0}
-
-    def _tick(node: BehaviorTree.Node) -> BehaviorTree.NodeState:
-        agent_id = int(spec.resolve()[0] or 0)
-        if agent_id > 0:
-            node.blackboard[spec.agent_key] = agent_id
-            return BehaviorTree.NodeState.SUCCESS
-
-        now = _now_ms()
-        if state['deadline_ms'] <= 0.0:
-            state['deadline_ms'] = now + ZQUEST_AGENT_WAIT_MS
-        if now < state['deadline_ms']:
-            return BehaviorTree.NodeState.RUNNING
-
-        PySystem.Console.Log(
-            MODULE_NAME,
-            f'{spec.label}: no dialog agent resolved within {ZQUEST_AGENT_WAIT_MS // 1000}s; '
-            'falling back to the point-based dialog.',
-            PySystem.Console.MessageType.Warning,
-        )
-        return BehaviorTree.NodeState.FAILURE
-
-    return _action(f'Resolve{spec.label}DialogAgent', _tick)
-
-
-def _build_multibox_dialog(spec: MultiboxDialogSpec) -> BehaviorTree:
-    """Resolve an agent, fan the dialog out and wait for every account.
-
-    The command goes to every account, this client included, so one handler does
-    all the work: it walks to the agent, interacts by id and presses the button.
-    Nothing runs locally in parallel, which is why the leader behaves exactly
-    like the rest. When the agent cannot be resolved the point-based node takes
-    over and fans out the same dialog after walking there. Confirmation is a
-    message-dispatch wait, so it only proves each handler finished, not that the
-    game accepted the dialog.
-
-    It waits for the other accounts to report this map first: a leader that
-    finishes loading before its followers would otherwise dispatch an order for
-    an agent the followers cannot see yet, and only some of them would end up
-    with the quest.
-    """
-
-    def _resolved_branch(node: BehaviorTree.Node) -> BehaviorTree:
-        agent_id = int(node.blackboard.get(spec.agent_key, 0) or 0)
-        if agent_id <= 0:
-            return _condition('DialogAgentMissing', lambda: False)
-        return BT.Sequence(
-            name='DispatchAndWaitDialog',
-            children=[
-                BT.Subtree(name='DispatchDialog', subtree_fn=_dispatch),
-                BT.Subtree(name='WaitDialogs', subtree_fn=_wait),
-            ],
-        )
-
-    def _fallback_branch(node: BehaviorTree.Node) -> BehaviorTree:
-        agent_id = int(node.blackboard.get(spec.agent_key, 0) or 0)
-        if agent_id > 0:
-            return _condition('DialogAgentAlreadyResolved', lambda: False)
-        return BT.TargetNearestAndAutoDialog(
-            spec.fallback_point,
-            buttons=spec.button,
-            multi_account=True,
-            log=True,
-        )
-
-    def _dispatch(node: BehaviorTree.Node) -> BehaviorTree:
-        agent_id = int(node.blackboard.get(spec.agent_key, 0) or 0)
-        if agent_id <= 0:
-            return BT.Succeeder('DialogDispatchSkipped')
-        return RoutinesBT.Shared.SendCommand(
-            command=SharedCommandType.TakeDialogWithTarget,
-            params=(float(agent_id), float(spec.button), 0.0, 0.0),
-            include_self=True,
-            refs_blackboard_key=spec.refs_key,
-            log=True,
-        )
-
-    def _wait(_node: BehaviorTree.Node) -> BehaviorTree:
-        return RoutinesBT.Shared.WaitCommandDispatch(
-            command=SharedCommandType.TakeDialogWithTarget,
-            refs_blackboard_key=spec.refs_key,
-            timeout_ms=ZQUEST_DIALOG_TIMEOUT_MS,
-            poll_interval_ms=250,
-            log=True,
-        )
-
-    return BT.Sequence(
-        name='MultiboxDialog',
-        children=[
-            _wait_remote_accounts_ready(spec.label),
-            BT.Selector(
-                name='FindDialogAgent',
-                children=[
-                    _wait_dialog_agent(spec),
-                    BT.Succeeder('DialogAgentNotVisibleYet'),
-                ],
-            ),
-            BT.Selector(
-                name='DialogPath',
-                children=[
-                    BT.Subtree(name='ResolvedDialog', subtree_fn=_resolved_branch),
-                    BT.Subtree(name='FallbackDialog', subtree_fn=_fallback_branch),
-                ],
-            ),
-            BT.Wait(duration_ms=ZQUEST_DIALOG_SETTLE_MS),
-        ],
-    )
-
-
-def _active_quest_id() -> int:
-    """The active quest id, or 0.
-
-    Only the active quest is read, never the log. `RequestQuestInfo` is what the
-    client uses to select a quest, so asking for the text of every logged quest
-    walks the quest tracker through unrelated entries: the run ends up resolving a
-    map, and switching the client, for a quest the party is not doing.
-    """
-    try:
-        return int(GLOBAL_CACHE.Quest.GetActiveQuest() or 0)
-    except Exception:
-        return 0
-
-
-def _quest_text_value(raw: object) -> str:
-    """Client quest string, minus the decoder's failure sentinel.
-
-    The async decoders answer `Timeout` when the text has not arrived yet; the
-    rest of the repo treats it as a retry signal (`quest_data_src.py`), never as
-    text. Returning '' keeps the poll going instead of trying to match an area
-    called "Timeout".
-    """
-    text = str(raw or '')
-    return '' if text.strip().lower() == 'timeout' else text
-
-
-def _read_quest_texts(quest_id: int, request: bool, request_info: bool = False) -> tuple[str, str, str]:
-    """(objectives, description, name) for a quest, empty while not ready.
-
-    The vanquish objective is the string that names the area (`Clear Pongmei
-    Valley near Kaineng City of all enemies in hard mode.`), so it is the primary
-    source; the description is only a fallback and the title the last resort.
-
-    `request_info` asks the client for the quest record itself, once per quest:
-    the per-field decoders answer with the `Timeout` sentinel when the record was
-    never requested, which is what the account quest cache does before it reads
-    a field.
-    """
-    if request_info:
-        GLOBAL_CACHE.Quest.RequestQuestInfo(quest_id)
-    if request:
-        GLOBAL_CACHE.Quest.RequestQuestObjectives(quest_id)
-        GLOBAL_CACHE.Quest.RequestQuestDescription(quest_id)
-        GLOBAL_CACHE.Quest.RequestQuestName(quest_id)
-    objectives = ''
-    if GLOBAL_CACHE.Quest.IsQuestObjectivesReady(quest_id):
-        objectives = _quest_text_value(GLOBAL_CACHE.Quest.GetQuestObjectives(quest_id))
-    description = ''
-    if GLOBAL_CACHE.Quest.IsQuestDescriptionReady(quest_id):
-        description = _quest_text_value(GLOBAL_CACHE.Quest.GetQuestDescription(quest_id))
-    name = ''
-    if GLOBAL_CACHE.Quest.IsQuestNameReady(quest_id):
-        name = _quest_text_value(GLOBAL_CACHE.Quest.GetQuestName(quest_id))
-    return objectives, description, name
-
-
-def _select_map(region: str, map_name: str) -> None:
-    """Point the combos at the resolved map so the UI and the plan agree."""
-    global region_index
-    global map_index
-    if region in REGIONS:
-        region_index = REGIONS.index(region)
-    maps = MAP_CATALOG.get(region, ())
-    if map_name in maps:
-        map_index = maps.index(map_name)
-
-
-def _build_auto_zquest_resolver() -> BehaviorTree:
-    """Name the area from the vanquish quest the signpost just gave the party.
-
-    The plan cannot be built before this runs: the route belongs to the map and
-    the signpost picks the map. The step reads the objectives of the **active**
-    quest — never the quest log, because `RequestQuestInfo` selects the quest it
-    describes and walking the log would leave the client tracking an unrelated
-    one — resolves the area against the map catalog and stores the definition,
-    then asks the widget to swap the remaining steps for the resolved run.
-
-    It never reports success while it is waiting: a completed pass stops the tree,
-    and the swap has to happen with the tree still running, so the step stays
-    RUNNING until the new plan replaces it. The clock is capped, and when it runs
-    out the step logs the text it saw and reports success so the run ends instead
-    of retrying a quest that will not resolve.
-    """
-    state: dict[str, float | str | bool] = {
-        'deadline_ms': 0.0,
-        'last_request_ms': 0.0,
-        'last_text': '',
-        'info_requested': False,
-    }
-
-    def _stop(message: str) -> BehaviorTree.NodeState:
-        PySystem.Console.Log(MODULE_NAME, message, PySystem.Console.MessageType.Error)
-        return BehaviorTree.NodeState.SUCCESS
-
-    def _resolve(node: BehaviorTree.Node) -> BehaviorTree.NodeState:
-        global _auto_definition
-        global _pending_planner_swap
-
-        if _auto_definition is not None and not _pending_planner_swap:
-            # The swap clears the request; seeing the definition without it means
-            # the planner was not replaced and this step would run forever.
-            return _stop(
-                'Automatic ZQuest: the map was resolved but the planner swap did '
-                'not apply. Stopping instead of walking the wrong plan.'
-            )
-
-        now = _now_ms()
-        if not state['deadline_ms']:
-            state['deadline_ms'] = now + ZQUEST_QUEST_RESOLVE_TIMEOUT_MS
-
-        request = now - _as_float(state['last_request_ms']) >= ZQUEST_QUEST_TEXT_POLL_MS
-        if request:
-            state['last_request_ms'] = now
-
-        quest_id = _active_quest_id()
-        if quest_id > 0:
-            # The quest record is asked for once; the per-field decoders answer
-            # with the `Timeout` sentinel until it has been requested.
-            request_info = not bool(state['info_requested'])
-            if request_info:
-                state['info_requested'] = True
-            objectives, description, name = _read_quest_texts(quest_id, request, request_info)
-            if objectives or description or name:
-                state['last_text'] = objectives or description or name
-            region, map_name = (
-                _resolve_map_from_text(objectives)
-                or _resolve_map_from_text(description)
-                or _resolve_map_from_quest_name(name)
-            )
-            if region and map_name:
-                definition = load_definition(region, map_name)
-                _select_map(region, map_name)
-                _auto_definition = definition
-                _pending_planner_swap = True
-                PySystem.Console.Log(
-                    MODULE_NAME,
-                    (
-                        f'Automatic ZQuest: quest {quest_id} names {region}/{map_name} '
-                        f'("{state["last_text"]}"). Continuing at Prepare.'
-                    ),
-                    PySystem.Console.MessageType.Success,
-                )
-                return BehaviorTree.NodeState.RUNNING
-
-        if now >= _as_float(state['deadline_ms']):
-            return _stop(
-                'Automatic ZQuest: no map matched the active quest after '
-                f'{ZQUEST_QUEST_RESOLVE_TIMEOUT_MS // 1000}s (active quest {quest_id}, '
-                f'last read: "{state["last_text"] or "nothing"}"). '
-                'Stop the bot, check the quest is in the log and that its area '
-                'exists under Sources/aC_Scripts/PyQuishAI_maps.'
-            )
-
-        return BehaviorTree.NodeState.RUNNING
-
-    return _action('ResolveZQuest', _resolve)
-
-
-def _build_zquest_staging() -> BehaviorTree:
-    """Travel to Embark Beach and take the vanquish quest from the signpost.
-
-    Runs before Prepare travels to the vanquish outpost. The step is only
-    included when automatic ZQuest handling is on, because that is the flow that
-    reads the map out of the quest this step accepts; a queued run never takes it.
-    """
-    return BT.Sequence(
-        name='TakeZQuest',
-        children=[
-            _build_travel_to_map(EMBARK_BEACH_MAP_ID, 'EmbarkBeach'),
-            _build_multibox_dialog(_SIGNPOST_DIALOG),
-        ],
-    )
-
-
-def _apply_pending_planner_swap() -> None:
-    """Replace the discovery steps with the plan for the resolved map.
-
-    Runs from the widget loop, after the tick that resolved the map: the running
-    planner must not be mutated from inside one of its own nodes. The new steps
-    are installed with `start_from` at the preparation step, so the run continues
-    where the quest was accepted instead of travelling back to Embark Beach.
-    """
-    global _pending_planner_swap
-    global _auto_definition
-
-    if not _pending_planner_swap:
-        return
-
-    tree = botting_tree
-    definition = _auto_definition
-    if tree is None or definition is None or not tree.IsStarted():
-        _pending_planner_swap = False
-        return
-
-    try:
-        tree.SetNamedPlannerSteps(
-            get_execution_steps(definition),
-            start_from=f'Prepare {definition.map_name}',
-            name='PyQuishAISequence',
-            repeat=loop_runs,
-        )
-    except Exception as error:
-        _pending_planner_swap = False
-        _auto_definition = None
-        PySystem.Console.Log(
-            MODULE_NAME,
-            f'Automatic ZQuest: could not build the plan for {definition.map_name}: {error}',
-            PySystem.Console.MessageType.Error,
-        )
-        tree.Stop()
-        return
-
-    _pending_planner_swap = False
-    PySystem.Console.Log(
-        MODULE_NAME,
-        (
-            f'Automatic ZQuest: plan for {definition.region}/{definition.map_name} '
-            f'installed, continuing at Prepare {definition.map_name}.'
-        ),
-        PySystem.Console.MessageType.Info,
-    )
-
-
-def _reset_auto_resolution_on_stop(tree: BottingTree) -> None:
-    """Put the discovery plan back once an automatic run is over.
-
-    The completed run replaced the planner steps with the resolved route, so a
-    new start would skip the signpost and walk a map the party may no longer
-    hold. Rebuilding the tree restores the discovery steps and clears the
-    resolved map.
-    """
-    if not automatic_zquest or _auto_definition is None or tree.IsStarted():
-        return
-    _request_rebuild()
-
-
-def _build_leave_party_and_travel_gh() -> BehaviorTree:
-    """Dissolve the party on every account and send them to the guild hall.
-
-    Mirrors HeroAI's "Leave & Travel to GH" command: every account, this client
-    included, receives LeaveParty and then TravelToGuildHall through its own
-    Messaging widget. That means the leader needs the widget enabled as well; if
-    it is off the leave is never acknowledged and the step fails after
-    `ZQUEST_MESSAGE_TIMEOUT_MS`.
-
-    The leave is awaited so every client is out of the party before the guild
-    hall travel is dispatched. The travel itself is fire-and-forget: a map load
-    takes longer than a message ack, and this is the last step of the plan.
-    """
-
-    def _remote_leave(_node: BehaviorTree.Node) -> BehaviorTree:
-        return RoutinesBT.Shared.SendAndWait(
-            command=SharedCommandType.LeaveParty,
-            include_self=True,
-            refs_blackboard_key='zquest_leave_refs',
-            timeout_ms=ZQUEST_MESSAGE_TIMEOUT_MS,
-            poll_interval_ms=250,
-            log=True,
-        )
-
-    def _remote_travel(_node: BehaviorTree.Node) -> BehaviorTree:
-        return RoutinesBT.Shared.SendCommand(
-            command=SharedCommandType.TravelToGuildHall,
-            include_self=True,
-            refs_blackboard_key='zquest_gh_refs',
-            log=True,
-        )
-
-    return BT.Sequence(
-        name='LeavePartyAndTravelGH',
-        children=[
-            BT.Subtree(name='RemoteLeaveParty', subtree_fn=_remote_leave),
-            BT.Subtree(name='RemoteTravelGH', subtree_fn=_remote_travel),
-        ],
-    )
-
-
-def _build_zquest_reward() -> BehaviorTree:
-    """Claim the quest reward in the Great Temple of Balthazar.
-
-    Runs after the run completed and resigned, so the party travels from the
-    vanquish outpost to the temple and claims the reward there. The dialog is
-    fanned out like the signpost one: every account walks to the reward NPC, and
-    the step only ends once all of them finished.
-    """
-    return BT.Sequence(
-        name='ZQuestReward',
-        children=[
-            _build_travel_to_map(GREAT_TEMPLE_MAP_ID, 'GreatTempleOfBalthazar'),
-            _build_multibox_dialog(_REWARD_DIALOG),
-            _build_leave_party_and_travel_gh(),
-        ],
-    )
-
-
 def _draw_config() -> None:
     global region_index
     global map_index
     global loop_runs
-    global take_zquest
-    global automatic_zquest
-    global _auto_definition
+    global auto_loot
     global forward_clear_radius
     global reverse_clear_radius_1
     global reverse_clear_radius_2
-    global vanquish_queue
 
     tree = botting_tree
     locked = bool(tree is not None and tree.IsStarted())
-    queued = bool(vanquish_queue)
     PyImGui.text('Region and map')
     PyImGui.separator()
     if locked:
         PyImGui.text_colored('Stop the bot before changing the map.', (255, 190, 80, 255))
 
     PyImGui.begin_disabled(locked)
-    PyImGui.begin_disabled(queued)
-    new_automatic = PyImGui.checkbox('Automatic ZQuest handling', automatic_zquest)
-    if new_automatic != automatic_zquest:
-        automatic_zquest = new_automatic
-        if automatic_zquest:
-            # The map comes from the quest the signpost hands over and a repeated
-            # pass would have nothing left to accept.
-            loop_runs = False
-        # Taking the quest is derived from this switch, not toggled on its own.
-        _sync_take_zquest()
-        _auto_definition = None
-        _save_settings()
-        _request_rebuild()
-    PyImGui.end_disabled()
-
-    PyImGui.begin_disabled(automatic_zquest)
     new_region_index = PyImGui.combo('Region', region_index, list(REGIONS))
     if new_region_index != region_index:
         region_index = new_region_index
@@ -3342,74 +1725,20 @@ def _draw_config() -> None:
     if new_map_index != map_index:
         map_index = new_map_index
         _request_rebuild()
-    PyImGui.end_disabled()
-    if automatic_zquest:
-        PyImGui.text_colored(
-            'The map is read from the quest the signpost gives the party.',
-            (160, 160, 160, 255),
-        )
-
-    PyImGui.begin_disabled(automatic_zquest)
-    if PyImGui.button('Add Map to queue'):
-        entry = (_selected_region(), _selected_map())
-        if entry not in vanquish_queue:
-            vanquish_queue.append(entry)
-            _save_settings()
-            _request_rebuild()
-    PyImGui.same_line(0, 16)
-    if PyImGui.button('Add Region to queue'):
-        if _append_region_to_queue(_selected_region()):
-            _save_settings()
-            _request_rebuild()
-    PyImGui.same_line(0, 16)
-    if PyImGui.button('Clear queue') and vanquish_queue:
-        vanquish_queue.clear()
-        _save_settings()
-        _request_rebuild()
-
-    if vanquish_queue:
-        PyImGui.text(f'Queued vanquishes: {len(vanquish_queue)}')
-    for position in range(len(vanquish_queue)):
-        region, map_name = vanquish_queue[position]
-        PyImGui.text(f'{position + 1:>2}. {region} / {map_name}')
-        PyImGui.same_line(0, 24)
-        if PyImGui.button(f'Remove##queue{position}'):
-            vanquish_queue.pop(position)
-            _save_settings()
-            _request_rebuild()
-            break
-    PyImGui.end_disabled()
 
     PyImGui.separator()
-    PyImGui.begin_disabled(automatic_zquest)
-    new_loop_runs = PyImGui.checkbox('Loop vanquish', loop_runs)
+    new_loop_runs = PyImGui.checkbox('Repeat completed vanquish', loop_runs)
     if new_loop_runs != loop_runs:
         loop_runs = new_loop_runs
         _request_rebuild()
-    PyImGui.end_disabled()
 
-    PyImGui.begin_disabled(loop_runs or automatic_zquest)
-    new_take_zquest = PyImGui.checkbox('Take ZQuest', take_zquest)
-    if new_take_zquest != take_zquest:
-        take_zquest = new_take_zquest
+    new_auto_loot = PyImGui.checkbox('Automatic looting', auto_loot)
+    if new_auto_loot != auto_loot:
+        auto_loot = new_auto_loot
         _request_rebuild()
-    PyImGui.end_disabled()
-    if automatic_zquest:
-        PyImGui.text_colored(
-            'Take ZQuest is always on with Automatic ZQuest handling.',
-            (160, 160, 160, 255),
-        )
-    elif loop_runs:
-        PyImGui.text_colored(
-            'Take ZQuest is off while Loop vanquish is enabled.',
-            (160, 160, 160, 255),
-        )
-        # Nothing in the plan depends on it: the log is sampled from the widget
-        # loop, so there is no tree to rebuild.
-        _save_settings()
 
     PyImGui.separator()
-    PyImGui.text('Enemy sweep radius')
+    PyImGui.text('Enemy sweep radii')
     new_forward = max(1200, min(10000, PyImGui.input_int('Forward pass', forward_clear_radius)))
     new_reverse_1 = max(1200, min(10000, PyImGui.input_int('Reverse pass 1', reverse_clear_radius_1)))
     new_reverse_2 = max(1200, min(10000, PyImGui.input_int('Reverse pass 2', reverse_clear_radius_2)))
@@ -3423,6 +1752,35 @@ def _draw_config() -> None:
         reverse_clear_radius_2 = new_reverse_2
         _request_rebuild()
 
+    PyImGui.separator()
+    PyImGui.text('Vanquish queue')
+    if not vanquish_queue:
+        PyImGui.text_disabled('Empty: the run uses the map above.')
+    remove_index = -1
+    for index, (entry_region, entry_map) in enumerate(vanquish_queue):
+        PyImGui.text(f'{index + 1}. {entry_region}/{entry_map}')
+        PyImGui.same_line(0, 8)
+        if PyImGui.button(f'Remove##queue{index}'):
+            remove_index = index
+    if remove_index >= 0:
+        del vanquish_queue[remove_index]
+        _save_settings()
+        _request_rebuild()
+    if PyImGui.button('Add the selected map'):
+        entry = (_selected_region(), _selected_map())
+        if entry not in vanquish_queue:
+            vanquish_queue.append(entry)
+            _save_settings()
+            _request_rebuild()
+    PyImGui.same_line(0, 8)
+    if PyImGui.button('Clear the queue'):
+        if vanquish_queue:
+            vanquish_queue.clear()
+            _save_settings()
+            _request_rebuild()
+    PyImGui.text_disabled(
+        f'{len(vanquish_queue)} queued. While the queue has entries it owns the plan.'
+    )
     PyImGui.end_disabled()
 
 def _apply_consumable_upkeep_change() -> None:
@@ -3494,9 +1852,6 @@ def _draw_consumable_group(
 def _draw_consumables() -> None:
     global _restock_conset, _activate_conset
     global _restock_pcons, _activate_pcons
-    global _restock_scroll_of_resurrection
-    global _restock_multi_account
-    global _keep_gold_on_accounts
     global _selected_conset, _selected_pcons
 
     def _persist() -> None:
@@ -3566,46 +1921,6 @@ def _draw_consumables() -> None:
         _selected_pcons = updated_pcons
 
     PyImGui.separator()
-
-    PyImGui.text('Scroll Of Resurrection')
-    new_restock_scroll_of_resurrection = PyImGui.checkbox('Restock Scroll Of Resurrection from storage##group', _restock_scroll_of_resurrection)
-    if new_restock_scroll_of_resurrection != _restock_scroll_of_resurrection:
-        _restock_scroll_of_resurrection = new_restock_scroll_of_resurrection
-        _persist()
-
-    PyImGui.separator()
-
-    PyImGui.text('Multibox restock')
-    new_restock_multi_account = PyImGui.checkbox('Also restock the other accounts##group', _restock_multi_account)
-    if new_restock_multi_account != _restock_multi_account:
-        _restock_multi_account = new_restock_multi_account
-        _persist()
-    PyImGui.text_wrapped(
-        'The other accounts are restocked through the shared command bus, so the '
-        'Messaging widget must be enabled on every client. Each group uses the '
-        'same quantity as this account, but the bus cannot carry the per-item '
-        'checklist: remote clients restock their whole conset or pcon group.'
-    )
-
-    PyImGui.separator()
-
-    PyImGui.text('Gold')
-    new_keep_gold_on_accounts = PyImGui.checkbox(
-        f'Keep {KEEP_GOLD_AMOUNT} gold on every account##group',
-        _keep_gold_on_accounts,
-    )
-    if new_keep_gold_on_accounts != _keep_gold_on_accounts:
-        _keep_gold_on_accounts = new_keep_gold_on_accounts
-        _persist()
-    PyImGui.text_wrapped(
-        'Runs during the Prepare step, right after the restock: character gold '
-        'above the keep amount goes into storage, on this account and on the other '
-        'accounts of the group through the shared command bus. Accounts below the '
-        'keep amount are topped up from storage, so every client ends the step '
-        'with the same amount.'
-    )
-
-    PyImGui.separator()
     active = _enabled_consumable_upkeeps()
     if active:
         PyImGui.text(f'Upkeep active for {len(active)} consumable model(s).')
@@ -3623,16 +1938,10 @@ def _draw_help() -> None:
     PyImGui.text_wrapped('PyQuishAI rebuilt on BottingTree and BehaviorTree nodes only. No legacy FSM is used.')
     PyImGui.separator()
     PyImGui.text_wrapped('Select a map in Config, then start it from the Main tab.')
-    PyImGui.text_wrapped('With Automatic ZQuest handling on, the region and map combos are disabled: the plan is built from the quest the signpost gives the party, resolved from its "Clear <area> ..." objective.')
-    PyImGui.text_wrapped('Every route coordinate is a named planner step carrying the map it walks in: Point 1 (map 99), Point 2 (map 103), and so on, transit legs included.')
+    PyImGui.text_wrapped('Every route coordinate is a named planner step: Point 1, Point 2, and so on.')
     PyImGui.text_wrapped('A failed movement or party-wipe recovery restarts the current point instead of the full route.')
-    PyImGui.text_wrapped('Choose the first step in Navigation to restart from staging; Prepare starts from the outpost.')
-    PyImGui.text_wrapped('Form Party disbands, summons the other accounts to the leader map and invites them back before every run, and logs the shared-memory census first; it is skipped while Account Isolation is enabled.')
-    PyImGui.text_wrapped('The quest dialogs wait for the other accounts to report the leader map and district before the order is sent, so no follower misses the quest because it was still loading.')
+    PyImGui.text_wrapped('Choose the Prepare step in Navigation to force a complete restart from the outpost.')
     PyImGui.text_wrapped('The bot performs the forward route, followed by up to two reverse sweeps if foes remain.')
-    PyImGui.text_wrapped('Automatic ZQuest handling travels to Embark Beach, takes the vanquish quest from the signpost, reads the map out of it and claims the reward at the end. It is the only flow that takes the quest: a manual run and a queued run never do.')
-    PyImGui.text_wrapped('The vanquish queue chains several maps in one plan: Form Party runs once per pass, then every entry repeats Prepare, route, sweeps and Complete with its resign. It and Automatic ZQuest handling exclude each other: turn the switch off to add maps.')
-    PyImGui.text_wrapped('Looting is always on: a vanquish leaves drops along the whole route.')
     PyImGui.text_wrapped('Consumable upkeep is configured in the Consumables tab: consets and pcons are separated.')
     PyImGui.text_wrapped('Enable Restock to pull consumables from storage into bags during each Prepare step.')
 
@@ -3645,18 +1954,7 @@ def _format_time(seconds: float) -> str:
 
 
 def _draw_run_status() -> None:
-    if vanquish_queue:
-        # The combos do not drive a queued run, so listing a "selected" map here
-        # would name a map the plan is not going to walk. The loop re-runs Form
-        # Party, so the party clause has to follow the loop rather than the queue.
-        party_clause = 'party re-formed each pass' if loop_runs else 'party formed once'
-        PyImGui.text(f'Queue: {len(vanquish_queue)} vanquishes, {party_clause}')
-    elif automatic_zquest and _auto_definition is None:
-        PyImGui.text('Selected: (pending quest)')
-    elif automatic_zquest:
-        PyImGui.text(f'Selected: {_active_map_name()} (from quest)')
-    else:
-        PyImGui.text(f'Selected: {_selected_region()} / {_active_map_name()}')
+    PyImGui.text(f'Selected: {_selected_region()} / {_selected_map()}')
     if last_load_error:
         PyImGui.text_colored(f'Load error: {last_load_error}', (255, 80, 80, 255))
 
@@ -3711,12 +2009,9 @@ def main() -> None:
             return
         initialized = True
 
-    _apply_pending_stop()
     _apply_pending_rebuild()
     tree = ensure_botting_tree()
     tree.tick()
-    _apply_pending_planner_swap()
-    _reset_auto_resolution_on_stop(tree)
     _freeze_stopped_run(tree)
     tree.UI.draw_window(
         icon_path=TEXTURE,

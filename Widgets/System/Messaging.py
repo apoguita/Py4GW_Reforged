@@ -719,6 +719,10 @@ def DrawWindow():
 
 # endregion
 # region HeroAI Snapshot
+_heroai_holds: dict[str, int] = {}
+# account -> {owner: expires_at_ms} for holds taken as a lease (see AcquireHeroAIHold).
+_heroai_leases: dict[str, dict[str, int]] = {}
+
 def SnapshotHeroAIOptions(account_email: str):
     global hero_ai_snapshots
     if not account_email:
@@ -817,6 +821,9 @@ def HealStaleHeroAISnapshot(account_email: str) -> None:
     if not account_email:
         return
 
+    if int(_heroai_holds.get(str(account_email), 0)) > 0:
+        return
+
     account_snapshots = hero_ai_snapshots.get(account_email, [])
     if not account_snapshots:
         return
@@ -869,6 +876,109 @@ def EnableHeroAIOptions(account_email: str):
 
 
 # endregion
+
+def _heroai_now_ms() -> int:
+    return int(PySystem.get_tick_count64())
+
+
+def _acquire_heroai_hold(normalized: str) -> None:
+    existing_holds = int(_heroai_holds.get(normalized, 0))
+    _heroai_holds[normalized] = existing_holds + 1
+    if existing_holds > 0:
+        return
+    snapshot_taken = False
+    try:
+        SnapshotHeroAIOptions(normalized)
+        snapshot_taken = True
+        DisableHeroAIOptions(normalized)
+    except Exception:
+        restoration_deferred = False
+        if snapshot_taken:
+            try:
+                RestoreHeroAISnapshot(normalized)
+            except Exception:
+                restoration_deferred = True
+        if not restoration_deferred:
+            _heroai_holds.pop(normalized, None)
+        raise
+
+
+def _release_heroai_hold(normalized: str) -> None:
+    existing_holds = int(_heroai_holds.get(normalized, 0))
+    if existing_holds <= 0:
+        return
+    if existing_holds > 1:
+        _heroai_holds[normalized] = existing_holds - 1
+        return
+    RestoreHeroAISnapshot(normalized)
+    _heroai_holds.pop(normalized, None)
+
+
+def AcquireHeroAIHold(account_email: str, owner: str = "", lease_ms: int = 0) -> None:
+    """Suspend through the existing snapshot owner until its final hold releases.
+
+    With ``owner`` and ``lease_ms`` the hold is a lease: calling again with the same owner
+    renews it, and if it is not renewed in time Messaging releases it on its own
+    (``ExpireHeroAIHolds``), so HeroAI comes back even if the holder stopped or crashed.
+    Without them the hold lasts until ``ReleaseHeroAIHold``.
+    """
+    normalized = str(account_email or "")
+    if not normalized:
+        return
+    leased = bool(owner) and int(lease_ms) > 0
+    if leased:
+        leases = _heroai_leases.get(normalized, {})
+        if owner in leases:
+            leases[owner] = _heroai_now_ms() + int(lease_ms)
+            return
+    _acquire_heroai_hold(normalized)
+    if leased:
+        _heroai_leases.setdefault(normalized, {})[owner] = _heroai_now_ms() + int(lease_ms)
+
+
+def ReleaseHeroAIHold(account_email: str, owner: str = "") -> None:
+    normalized = str(account_email or "")
+    if not normalized:
+        return
+    if owner:
+        leases = _heroai_leases.get(normalized, {})
+        if owner not in leases:
+            return
+        # Release first: if the restore fails the lease stays, and expiry retries it.
+        if GLOBAL_CACHE.ShMem.GetHeroAIOptionsFromEmail(normalized) is None:
+            raise RuntimeError(f"HeroAI options for {normalized} are unavailable")
+        _release_heroai_hold(normalized)
+        leases.pop(owner, None)
+        if not leases:
+            _heroai_leases.pop(normalized, None)
+        return
+    _release_heroai_hold(normalized)
+
+
+def ExpireHeroAIHolds() -> None:
+    """Release every lease that was not renewed in time and bring HeroAI back."""
+    now = _heroai_now_ms()
+    for account_email, leases in list(_heroai_leases.items()):
+        for owner, expires_at in list(leases.items()):
+            if int(expires_at) > now:
+                continue
+            try:
+                ReleaseHeroAIHold(account_email, owner)
+                ConsoleLog(
+                    MODULE_NAME,
+                    f"HeroAI hold '{owner}' was not renewed in time; released it.",
+                    Console.MessageType.Warning,
+                    True,
+                )
+            except Exception as exc:
+                leases[owner] = now + 1_000  # retry once a second, not every frame
+                ConsoleLog(
+                    MODULE_NAME,
+                    f"Could not release expired HeroAI hold '{owner}': {exc}; retrying.",
+                    Console.MessageType.Warning,
+                    True,
+                )
+
 
 # region InviteToParty
 
@@ -1847,6 +1957,19 @@ def UseSummoningStone(index: int, message: SharedMessageStruct):
         GLOBAL_CACHE.ShMem.MarkMessageAsFinished(message.ReceiverEmail, index)
         return
 
+    player_level = Player.GetLevel()
+
+    # Params[0]: the stone the sender asked for; 0 leaves the choice to the priority below.
+    requested_model_id = int(message.Params[0] or 0)
+    if requested_model_id > 0:
+        igneous_too_high = requested_model_id == ModelID.Igneous_Summoning_Stone.value and player_level >= 20
+        requested_id = 0 if igneous_too_high else GLOBAL_CACHE.Inventory.GetFirstModelID(requested_model_id)
+        if requested_id:
+            GLOBAL_CACHE.Inventory.UseItem(requested_id)
+            yield from Routines.Yield.wait(500)
+        GLOBAL_CACHE.ShMem.MarkMessageAsFinished(message.ReceiverEmail, index)
+        return
+
     legionnaire_id = GLOBAL_CACHE.Inventory.GetFirstModelID(ModelID.Legionnaire_Summoning_Crystal.value)
     if legionnaire_id:
         GLOBAL_CACHE.Inventory.UseItem(legionnaire_id)
@@ -1854,7 +1977,6 @@ def UseSummoningStone(index: int, message: SharedMessageStruct):
         GLOBAL_CACHE.ShMem.MarkMessageAsFinished(message.ReceiverEmail, index)
         return
 
-    player_level = Player.GetLevel()
     if player_level < 20:
         igneous_id = GLOBAL_CACHE.Inventory.GetFirstModelID(ModelID.Igneous_Summoning_Stone.value)
         if igneous_id:
@@ -1869,6 +1991,7 @@ def UseSummoningStone(index: int, message: SharedMessageStruct):
         ModelID.Automaton_Summon.value,
         ModelID.Celestial_Summon.value,
         ModelID.Chitinous_Summon.value,
+        ModelID.Cracked_Ascalonian_War_Horn.value,
         ModelID.Demonic_Summon.value,
         ModelID.Fossilized_Summon.value,
         ModelID.Frosty_Summon.value,
@@ -3074,6 +3197,31 @@ def RestockSummoningStones(index: int, message: SharedMessageStruct):
 # endregion
 
 
+#region RestockItem
+def RestockItem(index: int, message: SharedMessageStruct):
+    """Restock one inventory model to a per-account target quantity."""
+    GLOBAL_CACHE.ShMem.MarkMessageAsRunning(message.ReceiverEmail, index)
+    model_id = max(0, int(message.Params[0]))
+    desired_quantity = max(0, int(message.Params[1]))
+    allow_missing = bool(int(message.Params[2]))
+
+    if model_id > 0 and desired_quantity > 0:
+        yield from Routines.Yield.Items.RestockItems(
+            model_id,
+            desired_quantity,
+            allow_missing=allow_missing,
+        )
+
+    GLOBAL_CACHE.ShMem.MarkMessageAsFinished(message.ReceiverEmail, index)
+    ConsoleLog(
+        MODULE_NAME,
+        f"RestockItem processed: model={model_id}, target={desired_quantity}.",
+        Console.MessageType.Info,
+        False,
+    )
+# endregion
+
+
 #region WithdrawGold
 def WithdrawGold(index: int, message: SharedMessageStruct):
     GLOBAL_CACHE.ShMem.MarkMessageAsRunning(message.ReceiverEmail, index)
@@ -3548,7 +3696,7 @@ def ProcessMessages():
         case SharedCommandType.SendDialog:
             GLOBAL_CACHE.Coroutines.append(SendDialog(index, message))
         case SharedCommandType.GetBlessing:
-            pass
+            GLOBAL_CACHE.Coroutines.append(GetBlessing(index, message))
         case SharedCommandType.OpenChest:
             GLOBAL_CACHE.Coroutines.append(OpenChest(index, message))
             pass
@@ -3641,10 +3789,22 @@ def ProcessMessages():
             GLOBAL_CACHE.Coroutines.append(RestockAllPcons(index, message))
         case SharedCommandType.RestockConset:
             GLOBAL_CACHE.Coroutines.append(RestockConset(index, message))
+        case SharedCommandType.SetResurrectionScroll:
+            # The generic fallback previously consumed this command without
+            # applying it, causing the native HeroAI button to toggle only local.
+            try:
+                from Py4GWCoreLib.HeroAI import resurrection_scroll
+                resurrection_scroll.apply_state_command(message)
+            except Exception as exc:
+                ConsoleLog(MODULE_NAME, f"SetResurrectionScroll failed: {exc}", Console.MessageType.Error, False)
+            finally:
+                GLOBAL_CACHE.ShMem.MarkMessageAsFinished(account_email, index)
         case SharedCommandType.RestockResurrectionScroll:
             GLOBAL_CACHE.Coroutines.append(RestockResurrectionScroll(index, message))
         case SharedCommandType.RestockSummoningStones:
             GLOBAL_CACHE.Coroutines.append(RestockSummoningStones(index, message))
+        case SharedCommandType.RestockItem:
+            GLOBAL_CACHE.Coroutines.append(RestockItem(index, message))
         case SharedCommandType.WithdrawGold:
             GLOBAL_CACHE.Coroutines.append(WithdrawGold(index, message))
         case SharedCommandType.InventoryQuery:
@@ -3674,6 +3834,7 @@ def ProcessMessages():
 
 
 def main():
+    ExpireHeroAIHolds()
     HealStaleHeroAISnapshot(Player.GetAccountEmail())
     _process_pending_widget_enables()
     ProcessMessages()

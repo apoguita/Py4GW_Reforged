@@ -65,6 +65,7 @@ from .behaviourtrees_src import (
     BTAgents,
     BTComposite,
     BTCompositeHelpers,
+    BTConsumables,
     BTItems,
     BTKeybinds,
     BTMap,
@@ -130,6 +131,7 @@ class BT:
     Skills = BTSkills   
     Map = BTMap
     Upkeepers = BTUpkeepers
+    Consumables = BTConsumables
     Items = BTItems
     Agents = BTAgents
     Party = BTParty

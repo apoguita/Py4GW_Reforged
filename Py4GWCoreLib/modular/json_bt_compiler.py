@@ -664,6 +664,7 @@ def _target_named_agent(kind: str, key: str, *, max_dist: float) -> BehaviorTree
             if _agent_matches_definition(int(agent_id), definition):
                 Player.ChangeTarget(int(agent_id))
                 return BehaviorTree.NodeState.SUCCESS
+        _log_named_target_missing(kind, key, len(agents), max_dist)
         return BehaviorTree.NodeState.FAILURE
 
     return _action_tree(f"Target{kind.title()}::{key}", _target)
@@ -707,9 +708,9 @@ def _agent_matches_definition(agent_id: int, definition: Any) -> bool:
 
 def _agent_encoded_name(agent_id: int) -> tuple[int, ...]:
     try:
-        from PyAgent import PyAgent
+        from Py4GWCoreLib import Agent
 
-        return tuple(int(value) for value in PyAgent.GetAgentEncName(agent_id))
+        return tuple(int(value) for value in Agent.GetEncNameByID(agent_id))
     except Exception:
         return ()
 
@@ -827,6 +828,37 @@ def _log_optional_item_missing(model_id: int, max_dist: float) -> None:
         pass
 
 
+_LAST_NAMED_TARGET_LOG: dict[tuple[str, str], float] = {}
+
+
+def _log_named_target_missing(kind: str, key: str, candidates: int, max_dist: float) -> None:
+    """Warn once every few seconds when a named selector finds nothing.
+
+    The planner retries a failed step, so an unthrottled warning would flood the
+    console buffer; the miss itself must still be visible, because the silent
+    failure mode is what hides a broken selector.
+    """
+    import time
+
+    now = time.monotonic()
+    stamp_key = (str(kind), str(key))
+    if (now - float(_LAST_NAMED_TARGET_LOG.get(stamp_key, 0.0))) < 5.0:
+        return
+    _LAST_NAMED_TARGET_LOG[stamp_key] = now
+    try:
+        from Py4GWCoreLib import Console
+        from Py4GWCoreLib import ConsoleLog
+
+        ConsoleLog(
+            "Modular",
+            f"No {kind} matching {key!r} within {float(max_dist):.0f} "
+            f"(candidates={int(candidates)}); the step will be retried.",
+            Console.MessageType.Warning,
+        )
+    except Exception:
+        pass
+
+
 def _nudge_tree(x: float, y: float, *, pulses: int, pulse_ms: int) -> BehaviorTree:
     trees: list[BehaviorTree] = []
     for _ in range(pulses):
@@ -859,25 +891,21 @@ def _behavior_action(step: dict[str, Any], action: str) -> BehaviorTree.NodeStat
 
 def _use_consumables(step: dict[str, Any]) -> BehaviorTree.NodeState:
     from Py4GWCoreLib import GLOBAL_CACHE
-    from Py4GWCoreLib.routines_src.behaviourtrees_src.botting_consumables import consumable_specs
-    from Py4GWCoreLib.routines_src.behaviourtrees_src.botting_consumables import normalize_consumable_mode
-    from Py4GWCoreLib.routines_src.behaviourtrees_src.botting_consumables import send_consumable_to_accounts
-    from Py4GWCoreLib.routines_src.behaviourtrees_src.botting_consumables import should_skip_local_consumable_for_non_leader
-    from Py4GWCoreLib.routines_src.behaviourtrees_src.botting_consumables import use_local_consumable
+    from Py4GWCoreLib.routines_src.behaviourtrees_src.consumables import BTConsumables
 
-    mode = normalize_consumable_mode(step.get("mode"), default="all")
+    mode = BTConsumables.normalize_consumable_mode(step.get("mode"), default="all")
     if not mode:
         return BehaviorTree.NodeState.FAILURE
 
     multibox = _bool(step.get("multibox"), False)
     leader_only = _bool(step.get("leader_only"), True)
-    skip_local = should_skip_local_consumable_for_non_leader(leader_only=leader_only)
-    for model_id, effect_name in consumable_specs(mode):
+    skip_local = BTConsumables.should_skip_local_consumable_for_non_leader(leader_only=leader_only)
+    for model_id, effect_name in BTConsumables.consumable_specs(mode):
         effect_id = int(GLOBAL_CACHE.Skill.GetID(effect_name) or 0)
         if not skip_local:
-            use_local_consumable(int(model_id), effect_id)
+            BTConsumables.use_local_consumable(int(model_id), effect_id)
         if multibox:
-            send_consumable_to_accounts(int(model_id), effect_id)
+            BTConsumables.send_consumable_to_accounts(int(model_id), effect_id)
     return BehaviorTree.NodeState.SUCCESS
 
 
