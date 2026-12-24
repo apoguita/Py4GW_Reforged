@@ -42,6 +42,7 @@ class Formation:
     on_us: bool = False  # set round the player by face_foes, not at a script's spot
     at: Point = (0.0, 0.0)
     last_follow_ms: int = 0
+    last_fight_ms: int = 0
     cleared_ms: int = 0
 
     @staticmethod
@@ -115,6 +116,23 @@ class Formation:
         Formation.set(sum(f[0] for f in foes) / len(foes), sum(f[1] for f in foes) / len(foes))
         Formation.on_us = Formation.formed
         return Formation.formed
+
+    @staticmethod
+    def update_for_fight(in_combat: bool, foe_range: float = 1200.0, release_ms: int = 1500) -> None:
+        """One frame of the fight formation: set facing the foes when a fight starts, followed while it
+        moves, cleared ``release_ms`` after it ends. A held formation or one at a script's spot is left
+        to its script."""
+        now = _now_ms()
+        if in_combat:
+            Formation.last_fight_ms = now
+            if Formation.formed:
+                Formation.follow(foe_range)
+            else:
+                Formation.face_foes(foe_range)
+            return
+        if (Formation.formed and Formation.on_us and not Formation.held
+                and now - Formation.last_fight_ms >= release_ms):
+            Formation.clear()
 
     @staticmethod
     def follow(foe_range: float) -> None:

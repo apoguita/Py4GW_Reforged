@@ -98,7 +98,7 @@ class FormationTests(unittest.TestCase):
         World.slots_asked = []
         Formation.formed = Formation.held = Formation.on_us = False
         Formation.at = (0.0, 0.0)
-        Formation.last_follow_ms = Formation.cleared_ms = 0
+        Formation.last_follow_ms = Formation.last_fight_ms = Formation.cleared_ms = 0
 
     def test_heroes_take_the_slots_after_the_players(self) -> None:
         World.players = 2  # leader + one account: the account has slot 0, heroes start at slot 1
@@ -163,6 +163,32 @@ class FormationTests(unittest.TestCase):
         Formation.follow(1200.0)
 
         self.assertEqual(World.flags, [])
+
+
+    def test_fight_formation_sets_on_a_fight_and_clears_after_the_release(self) -> None:
+        World.foes = {7: (500.0, 0.0)}
+        Formation.update_for_fight(True)
+        self.assertTrue(Formation.formed and Formation.on_us)
+
+        World.foes = {}
+        World.now += 1_000
+        Formation.update_for_fight(False)
+        self.assertTrue(Formation.formed)  # still inside the release window
+
+        World.now += 600
+        Formation.update_for_fight(False)
+        self.assertFalse(Formation.formed)
+        self.assertEqual(World.unflagged[-1], "all")
+
+    def test_fight_formation_leaves_a_held_spot_alone(self) -> None:
+        Formation.set(100.0, 0.0, 500.0, 500.0)
+        Formation.held = True
+        World.now += 10_000
+
+        Formation.update_for_fight(False)
+
+        self.assertTrue(Formation.formed)
+        self.assertEqual(World.unflagged, [])
 
 
 if __name__ == "__main__":
