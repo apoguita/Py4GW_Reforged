@@ -1886,7 +1886,10 @@ class BTMovement:
         move_tolerance: float = DEFAULT_MOVE_TOLERANCE,
         log: bool = False,
         avoid_obstacles: bool = True,
+        give_up_after_ms: int = 0,
     ) -> BehaviorTree:
+        """Walk to a waypoint, clear the foes within clear_area_radius, then return to it.
+        give_up_after_ms > 0 leaves foes that can't be reached (see BTAgents.ClearEnemiesInArea)."""
         from .agents import BTAgents
 
         def _return_to_waypoint(direct: bool) -> BehaviorTree:
@@ -1931,6 +1934,7 @@ class BTMovement:
                 y=coords.y,
                 radius=clear_area_radius,
                 log=log,
+                give_up_after_ms=give_up_after_ms,
             ),
 
             # Le combat peut avoir entraîné le joueur loin du waypoint.

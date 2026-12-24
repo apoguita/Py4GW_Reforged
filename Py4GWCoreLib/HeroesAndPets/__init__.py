@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from . import heroes as heroes
 from . import pets as pets
+from .formation import Formation
 from .heroes import Heroes, set_hero_behaviour
 from .pets import Pets
 from .settings import HEROES, PETS, HeroesAndPetsSettings, get_settings, is_enabled, set_enabled
@@ -23,6 +24,7 @@ class HeroesAndPets:
 
     Heroes = Heroes
     Pets = Pets
+    Formation = Formation
 
     @staticmethod
     def settings() -> HeroesAndPetsSettings:
@@ -67,6 +69,7 @@ class HeroesAndPets:
 __all__ = [
     "HeroesAndPets",
     "HeroesAndPetsSettings",
+    "Formation",
     "Heroes",
     "Pets",
     "get_settings",

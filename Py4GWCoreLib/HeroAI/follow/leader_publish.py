@@ -661,6 +661,33 @@ class FollowFormationPublisher:
         self._reload_follow_points_from_ini()
         self.ini_reload_timer.Reset()
 
+    def formation_position(
+        self,
+        slot_index: int,
+        anchor_x: float,
+        anchor_y: float,
+        facing: float,
+        zplane: int,
+    ) -> tuple[float, float] | None:
+        """Where slot ``slot_index`` of the selected formation stands, placed at the anchor and facing
+        ``facing`` (radians), snapped to the navmesh as follow positions are. None past the last slot.
+
+        Slot ``party position - 1``, as accounts get; game heroes (HeroesAndPets) use it to stand in
+        the same formation.
+        """
+        points = self._get_follow_points()
+        if slot_index < 0 or slot_index >= len(points):
+            return None
+        local_x, local_y = points[slot_index]
+        rx, ry = self._rotate_local_to_world(local_x, local_y, facing)
+        return self._validate_followpos(
+            float(anchor_x + rx),
+            float(anchor_y + ry),
+            float(anchor_x),
+            float(anchor_y),
+            int(zplane),
+        )
+
     def publish(self, force: bool = False) -> None:
         account_email = Player.GetAccountEmail()
         if not account_email:

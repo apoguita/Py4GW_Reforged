@@ -257,6 +257,16 @@ class BottingTreeTicksMixin:
             bb['PLANNER_OWNER'] = PlannerStatus.OWNER_PLANNER.value
             return BehaviorTree.NodeState.RUNNING
 
+        # The fight leash walks the player back to its spot; no route movement may pull the other way.
+        if (
+            'FightLeashService' in self.GetServiceTreeNames()
+            and bool(bb.get('fight_leash_active', False))
+        ):
+            _mark_planner_suspended()
+            bb['PLANNER_STATUS'] = 'PAUSED: Fight leash'
+            bb['PLANNER_OWNER'] = PlannerStatus.OWNER_PLANNER.value
+            return BehaviorTree.NodeState.RUNNING
+
         # Existing callers keep ticking exactly as before unless they opt in.
         suspend_for_combat = (
             self.pause_planner_on_combat
