@@ -224,6 +224,20 @@ def build_window(controller) -> "ImGui.SidebarWindow":
                 win.add_section(group, "Agent Recolor",
                                 (lambda e=_err: PyImGui.text_colored("Failed to build: %s" % e, ERR_COLOR)))
             continue
+        if cat.key == "heroes_and_pets":
+            try:
+                from Py4GWCoreLib.py4gwcorelib_src.system_settings.heroes_and_pets import config_ui as hp_ui
+
+                hp_ui.add_sections(win, group)
+            except Exception as exc:
+                import traceback
+
+                _log("Heroes & Pets section failed to build: %r" % exc)
+                _log(traceback.format_exc())
+                _err = str(exc)
+                win.add_section(group, "Hero Helper",
+                                (lambda e=_err: PyImGui.text_colored("Failed to build: %s" % e, ERR_COLOR)))
+            continue
         if cat.key == "camera":
             try:
                 from Py4GWCoreLib.py4gwcorelib_src.system_settings.camera_smoothing import config_ui as camera_ui

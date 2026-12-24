@@ -101,6 +101,14 @@ def draw() -> None:
             except Exception as travel_error:
                 PySystem.Console.Log(MODULE_NAME, "Travel On Character Load boot failed: %s" % travel_error,
                                      PySystem.Console.MessageType.Error)
+            # Hero Helper and Pet Helper are retired widgets; HeroesAndPets runs here instead.
+            try:
+                from Py4GWCoreLib.py4gwcorelib_src.system_settings.heroes_and_pets import get_controller as _hp_get
+
+                _hp_get().register()
+            except Exception as heroes_error:
+                PySystem.Console.Log(MODULE_NAME, "Heroes And Pets boot failed: %s" % heroes_error,
+                                     PySystem.Console.MessageType.Error)
             # Also register the persisted name-obfuscation alias set (global/multi-account) at boot.
             try:
                 from Py4GWCoreLib.py4gwcorelib_src.system_settings.name_obfuscation import get_controller as _no_get
