@@ -16,9 +16,7 @@ import PySystem
 from Py4GWCoreLib import GLOBAL_CACHE
 from Py4GWCoreLib.BottingTree import BottingTree
 from Py4GWCoreLib.Map import Map
-from Py4GWCoreLib.Player import Player
 from Py4GWCoreLib.enums import Range
-from Py4GWCoreLib.enums import SharedCommandType
 from Py4GWCoreLib.enums_src.Model_enums import ModelID
 from Py4GWCoreLib.py4gwcorelib_src.BehaviorTree import BehaviorTree
 from Py4GWCoreLib.py4gwcorelib_src.Settings import Settings
@@ -509,60 +507,30 @@ def _restock_retry_guard() -> BehaviorTree:
     )
 
 
-def _remote_account_emails() -> list[str]:
-    """Emails of the other clients in the shared-memory group, self excluded.
-
-    Each receiver resolves the command through its own Messaging widget. The
-    sender is skipped because its bags are already handled by the local nodes.
-    """
-    try:
-        sender_email = str(Player.GetAccountEmail() or '')
-        accounts = GLOBAL_CACHE.ShMem.GetAllAccountData() or []
-    except Exception:
-        return []
-
-    recipients: list[str] = []
-    for account in accounts:
-        email = str(getattr(account, 'AccountEmail', '') or '').strip()
-        if not email or email == sender_email or email in recipients:
-            continue
-        recipients.append(email)
-    return recipients
-
-
 def _keep_gold_node() -> BehaviorTree:
-    """Leave `KEEP_GOLD_AMOUNT` on every account during the preparation.
+    """Leave `KEEP_GOLD_AMOUNT` on this account and on the other accounts in the party.
 
-    Reuses the existing `WithdrawGold` shared command, which equalizes in both
-    directions: it deposits the excess over the target and withdraws from storage
-    when the character is short. Recipients resolve it through their own
-    `Messaging` widget, so that widget has to be running on every client.
+    The other accounts are reached through `BTShared.EqualizeGold`, which sends
+    Messaging's `WithdrawGold` command to the local party only: it deposits the
+    excess over the target and withdraws from storage when the character is short.
     """
 
     def _build(_node: BehaviorTree.Node) -> BehaviorTree:
         if not _keep_gold_on_accounts:
             return BT.Succeeder('Keep Gold Disabled')
 
-        children: list[BehaviorTree] = [
-            BT.EqualizeGold(target_gold=KEEP_GOLD_AMOUNT),
-        ]
-
-        recipients = _remote_account_emails()
-        if recipients:
-            children.append(
-                RoutinesBT.Shared.SendAndWait(
-                    command=SharedCommandType.WithdrawGold,
-                    params=(float(KEEP_GOLD_AMOUNT), 1.0, 0.0, 0.0),
-                    recipients=recipients,
-                    refs_blackboard_key='__keep_gold_refs',
+        return BT.Sequence(
+            name='Keep Gold On Accounts',
+            children=[
+                BT.EqualizeGold(target_gold=KEEP_GOLD_AMOUNT),
+                RoutinesBT.Shared.EqualizeGold(
+                    KEEP_GOLD_AMOUNT,
+                    include_self=False,
                     timeout_ms=REMOTE_KEEP_GOLD_TIMEOUT_MS,
-                    poll_interval_ms=100,
                     log=True,
-                    aftercast_ms=100,
-                )
-            )
-
-        return BT.Sequence(name='Keep Gold On Accounts', children=children)
+                ),
+            ],
+        )
 
     return BT.Subtree(name='Keep Gold On Accounts', subtree_fn=_build)
 
