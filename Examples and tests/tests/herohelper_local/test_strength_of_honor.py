@@ -9,10 +9,11 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[3]
 HERO_HELPER = ROOT / "Widgets" / "Automation" / "Enhancements" / "HeroHelper.py"
+HEROES = ROOT / "Py4GWCoreLib" / "HeroesAndPets" / "heroes.py"
 
 
-def _function_node(name: str, *, class_name: str | None = None) -> ast.FunctionDef:
-    tree = ast.parse(HERO_HELPER.read_text(encoding="utf-8"))
+def _function_node(name: str, *, class_name: str | None = None, source: Path = HEROES) -> ast.FunctionDef:
+    tree = ast.parse(source.read_text(encoding="utf-8"))
     body = tree.body
     if class_name is not None:
         owner = next(
@@ -28,12 +29,12 @@ def _function_node(name: str, *, class_name: str | None = None) -> ast.FunctionD
     )
 
 
-def _load_function(name: str, namespace: dict[str, Any], *, class_name: str | None = None) -> Any:
-    node = _function_node(name, class_name=class_name)
+def _load_function(name: str, namespace: dict[str, Any], *, class_name: str | None = None, source: Path = HEROES) -> Any:
+    node = _function_node(name, class_name=class_name, source=source)
     node.decorator_list = []
     module = ast.Module(body=[node], type_ignores=[])
     ast.fix_missing_locations(module)
-    exec(compile(module, HERO_HELPER, "exec"), namespace)
+    exec(compile(module, source, "exec"), namespace)
     return namespace[name]
 
 
@@ -61,7 +62,7 @@ class FakeAgent:
 holds_physical_weapon = _load_function(
     "holds_physical_weapon",
     {"Player": FakePlayer, "Agent": FakeAgent},
-    class_name="Helper",
+    class_name="Heroes",
 )
 
 
@@ -131,7 +132,7 @@ def fake_execute_hero_skill(*args):
     executed_skills.append(args)
 
 
-setattr(FakeHelper, "find_maintenance_cast", staticmethod(_load_function("find_maintenance_cast", {"Helper": FakeHelper}, class_name="Helper")))
+setattr(FakeHelper, "find_maintenance_cast", staticmethod(_load_function("find_maintenance_cast", {"Heroes": FakeHelper}, class_name="Heroes")))
 
 
 smart_honor = _load_function(
@@ -140,7 +141,7 @@ smart_honor = _load_function(
         "Party": FakeParty,
         "Player": FakePlayer,
         "Skill": FakeSkill,
-        "Helper": FakeHelper,
+        "Heroes": FakeHelper,
         "execute_hero_skill": fake_execute_hero_skill,
     },
 )
@@ -239,6 +240,7 @@ draw_tab_smart_skills = _load_function(
         "ImGui": FakeImGui,
         "os": os,
     },
+    source=HERO_HELPER,
 )
 
 
@@ -351,7 +353,7 @@ class PartyMaintenanceTests(unittest.TestCase):
             calls.append(kwargs)
             return (2,4,241,kwargs['cast_target_id'])
         helper.smartcast_hero_skill=staticmethod(cast)
-        fn=_load_function('find_maintenance_cast',{'Helper':helper},class_name='Helper')
+        fn=_load_function('find_maintenance_cast',{'Heroes':helper},class_name='Heroes')
         result=fn(241,[1,2,3],exclude_caster_target=True)
         self.assertEqual(result[1],2)
         self.assertEqual(len(calls),1)
