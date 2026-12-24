@@ -16,10 +16,11 @@ Use the direction and header together. The executable contains 674 distinct pair
 
 ## Client behavior labels
 
-Ghidra analysis supports **30 descriptive labels** among the 222 records without a dictionary name. The other 192 remain unidentified. These labels describe the observed client code. They are not original protocol symbols. The two dictionary columns below remain unchanged.
+Ghidra analysis supports **51 descriptive labels** among the 222 records without a dictionary name. The other 171 remain unidentified. These labels describe the observed client code. They are not original protocol symbols. The two dictionary columns below remain unchanged.
 
 | Direction | Header | Descriptive label | Evidence from the client |
 |---|---|---|---|
+| CtoS | `0x0036` (54) | `GUILD_REGISTRATION_REQUEST` | The guild registration screen checks the registration service and forwards a selection and two text fields to the builder. |
 | CtoS | `0x0066` (102) | `SOURCE_AND_TARGET_ITEM_IDS` | The caller validates two distinct item roles and passes both IDs to the record builder. |
 | CtoS | `0x0067` (103) | `ITEM_INVENTORY_PAGE` | The caller checks the source item and page, then passes the selected page and inventory context to the builder. |
 | CtoS | `0x006A` (106) | `ITEM_DYE_MIX` | The caller validates the destination item and dye count. The builder copies the dye list into the record. |
@@ -27,6 +28,7 @@ Ghidra analysis supports **30 descriptive labels** among the 222 records without
 | CtoS | `0x0080` (128) | `TARGET_INVENTORY_AND_ITEM` | The caller validates the target inventory and item. The builder carries both identifiers. |
 | CtoS | `0x0086` (134) | `PVP_ITEM_EQUIPMENT_SELECTION` | The caller validates a PvP item index, unlocks and equipment slot. The builder copies the selected unlocks. |
 | CtoS | `0x008E` (142) | `OBSERVED_GAME_KEY` | The caller looks up a game key in the observation table and forwards that key to the builder. |
+| CtoS | `0x0092` (146) | `MISSION_MASK_SUBMISSION` | The mission manager passes its mask size and buffer to a builder that checks the mission mask length. |
 | CtoS | `0x0093` (147) | `QUEUED_MISSION_ID` | The mission manager compares incoming mission entries, queues IDs and passes the next queued ID to this builder. |
 | CtoS | `0x00C0` (192) | `CHARACTER_VOTE` | The caller checks the vote range. The builder pairs a text field with the vote value. |
 | StoC | `0x0011` (17) | `ACCOUNT_UNLOCK_ENTRY_REMOVAL` | The account unlock routine removes the matching entry and decreases the list count. |
@@ -34,7 +36,24 @@ Ghidra analysis supports **30 descriptive labels** among the 222 records without
 | StoC | `0x0023` (35) | `AGENT_POSITION_SYNC_CHECK` | The handler checks an agent and compares local state with the incoming value. A mismatch can trigger a position diagnostic. |
 | StoC | `0x0026` (38) | `AGENT_MOVEMENT_FLAGS_UPDATE` | The handler resolves the agent and passes the incoming flags to a routine that checks movement state and merges selected bits. |
 | StoC | `0x0032` (50) | `ACCOUNT_NAME_DATA_UPDATE` | The handler forwards six values to a routine that updates account name data and issues a notification. |
+| StoC | `0x0036` (54) | `ATTRIBUTE_MODIFIER_SEQUENCE_REMOVAL` | The attribute routine checks the pending modifier sequence, removes the matching entry and records the sequence. |
+| StoC | `0x0038` (56) | `AVAILABLE_ATTRIBUTE_POINTS_UPDATE` | The routine applies pending modifiers to the incoming point balance and prevents a negative available total. |
+| StoC | `0x0066` (102) | `HERO_COMMAND_MOVE_TO_POINT` | The CommandMoveToPoint diagnostic names the action. The routine resolves an active hero and stores the incoming destination. |
+| StoC | `0x0068` (104) | `SKILL_HOTKEY_SELECTION` | The skill routine matches a slot by two inputs, checks the hotkey index and notifies the client about the selection. |
+| StoC | `0x0072` (114) | `HERO_ACTIVATE` | HeroActivate checks for an existing activation and records the hero, agent, inventory and AI mode. |
+| StoC | `0x0075` (117) | `HERO_DEACTIVATE` | HeroDeactivate resolves the agent and removes the active hero entry. |
+| StoC | `0x0076` (118) | `HERO_DISABLE` | HeroDisable looks up the hero in the pool and sets the disabled flag. |
+| StoC | `0x0077` (119) | `HERO_ENABLE` | HeroEnable looks up the hero and clears the flag set by the disable routine. |
 | StoC | `0x007A` (122) | `SERVER_HINT` | The handler passes a hint ID and content to a UI routine that rejects client-only hint IDs. |
+| StoC | `0x009C` (156) | `MORALE_ENTRY_UPDATE` | The morale routine finds or creates an entry, writes the supplied value and posts a notification. |
+| StoC | `0x00A8` (168) | `POSITIONAL_SOUND_ENTRY` | The handler assembles a position. Its helper resolves a sound resource and stores the resulting audio handle with that position. |
+| StoC | `0x00B2` (178) | `PET_ADD` | PetAdd checks for an existing pet and creates the record for the incoming agent. |
+| StoC | `0x00B3` (179) | `PET_REMOVE` | PetRemove resolves the pet by agent and decreases the active entry count. |
+| StoC | `0x00B4` (180) | `PET_RENAME` | PetRename resolves the pet by agent and copies the new name into its record. |
+| StoC | `0x00C1` (193) | `SCORE_DATA_FINALIZATION` | The handler passes two fields and buffered data into the score routine, then releases and clears the staging state. |
+| StoC | `0x00D1` (209) | `SKILL_COUNTER_PAIR_SET` | The skill routine matches an entry and sets both counters to the supplied value. |
+| StoC | `0x00D2` (210) | `SKILL_COUNTER_PAIR_REDUCTION` | The skill routine clears both counters on a match and reduces the other active counters with a zero floor. |
+| StoC | `0x00D6` (214) | `SKILL_COPY_REPLACEMENT` | The routine checks distinct source and target skills, validates the copy index and updates the skill inventory. |
 | StoC | `0x0116` (278) | `GUILD_ALLIANCE_RANK_DATA` | The handler looks up a guild, forwards its data to the alliance routine and identifies the rank in its diagnostic. |
 | StoC | `0x012F` (303) | `CONDITIONAL_CHAT_LOG_ENTRY` | The handler copies two text fields. A nonempty first field causes it to format a message and pass it to the coded chat log routine. |
 | StoC | `0x0151` (337) | `INVENTORY_REFERENCE_UPDATE` | The handler looks up an optional entry, then stores the resolved reference or a null value in the selected inventory. |
@@ -44,7 +63,9 @@ Ghidra analysis supports **30 descriptive labels** among the 222 records without
 | StoC | `0x0158` (344) | `ITEM_MARKET_ENTRY_UPDATE` | The market routine selects an entry by index, stores the incoming value and issues a notification. |
 | StoC | `0x015C` (348) | `EQUIPMENT_SPECIFICATION_UPDATE` | The handler copies a counted list into equipment state and calls the equipment specification routine. |
 | StoC | `0x015E` (350) | `ITEM_FILE_REFERENCE` | The item handler checks a file ID, reports the type on failure and forwards the file reference with the item data. |
+| StoC | `0x0172` (370) | `TOURNAMENT_ENTRY_REMOVAL` | The tournament routine clears the selected entry and decrements the collection count. |
 | StoC | `0x0173` (371) | `TOURNAMENT_STATE_RESET` | The tournament routine looks up an entry, clears its state and notifies the client. |
+| StoC | `0x0174` (372) | `TOURNAMENT_TIMED_RECORD` | The handler assembles a record, computes a time value against the client clock and passes the result to the tournament manager. |
 | StoC | `0x0175` (373) | `TOURNAMENT_LIST_APPEND` | The tournament routine populates a record, appends it to a list and increments its count. |
 | StoC | `0x0179` (377) | `TOURNAMENT_LIST_REINDEX` | The tournament routine uses the incoming selection to rebuild a list, updates entry positions and posts a notification. |
 | StoC | `0x01D4` (468) | `PARTY_ASSEMBLY_COMPLETE` | The party routine checks the pending party ID, installs the assembled record and clears the pending reference. |
