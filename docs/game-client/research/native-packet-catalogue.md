@@ -16,7 +16,7 @@ Use the direction and header together. The executable contains 674 distinct pair
 
 ## Client behavior labels
 
-Ghidra analysis supports **110 descriptive labels** among the 222 records without a dictionary name. The other 112 remain unidentified. These labels describe the observed client code. They are not original protocol symbols. The two dictionary columns below remain unchanged.
+Ghidra analysis supports **125 descriptive labels** among the 222 records without a dictionary name. The other 97 remain unidentified. These labels describe the observed client code. They are not original protocol symbols. The two dictionary columns below remain unchanged.
 
 | Direction | Header | Descriptive label | Evidence from the client |
 |---|---|---|---|
@@ -65,22 +65,36 @@ Ghidra analysis supports **110 descriptive labels** among the 222 records withou
 | StoC | `0x0032` (50) | `ACCOUNT_NAME_DATA_UPDATE` | The handler forwards six values to a routine that updates account name data and issues a notification. |
 | StoC | `0x0036` (54) | `ATTRIBUTE_MODIFIER_SEQUENCE_REMOVAL` | The attribute routine checks the pending modifier sequence, removes the matching entry and records the sequence. |
 | StoC | `0x0038` (56) | `AVAILABLE_ATTRIBUTE_POINTS_UPDATE` | The routine applies pending modifiers to the incoming point balance and prevents a negative available total. |
+| StoC | `0x003C` (60) | `PLAYER_FLAG_MASK_UPDATE` | The handler uses the player index to clear and set bits in a player flags field and reports the resulting mask. |
+| StoC | `0x004D` (77) | `QUEST_MARKER_AND_DESTINATION_UPDATE` | The client looks up the quest, sets a log state flag, copies the marker data and updates the destination map before reporting the change. |
 | StoC | `0x0066` (102) | `HERO_COMMAND_MOVE_TO_POINT` | The CommandMoveToPoint diagnostic names the action. The routine resolves an active hero and stores the incoming destination. |
+| StoC | `0x0067` (103) | `ALL_FLAG_POSITION_UPDATE` | The client copies three coordinates into the shared flag position and stores an additional value alongside them. |
 | StoC | `0x0068` (104) | `SKILL_HOTKEY_SELECTION` | The skill routine matches a slot by two inputs, checks the hotkey index and notifies the client about the selection. |
+| StoC | `0x0069` (105) | `SKILLBAR_SLOT_INDEX_CLEAR` | For a matching skillbar the client replaces the stored slot index with an out-of-range value and reports the previous skill and event. |
+| StoC | `0x0071` (113) | `HENCHMAN_AGENT_ID_INSERT` | The handler searches the sorted henchman agent ID list and inserts the incoming ID at its ordered position. |
 | StoC | `0x0072` (114) | `HERO_ACTIVATE` | HeroActivate checks for an existing activation and records the hero, agent, inventory and AI mode. |
 | StoC | `0x0075` (117) | `HERO_DEACTIVATE` | HeroDeactivate resolves the agent and removes the active hero entry. |
 | StoC | `0x0076` (118) | `HERO_DISABLE` | HeroDisable looks up the hero in the pool and sets the disabled flag. |
 | StoC | `0x0077` (119) | `HERO_ENABLE` | HeroEnable looks up the hero and clears the flag set by the disable routine. |
 | StoC | `0x007A` (122) | `SERVER_HINT` | The handler passes a hint ID and content to a UI routine that rejects client-only hint IDs. |
+| StoC | `0x008E` (142) | `MISSION_MAP_ICON_CLEAR` | The handler validates the icon index, releases associated storage, clears the record and announces the index. |
+| StoC | `0x008F` (143) | `MISSION_MAP_ICON_OPTION_UPDATE` | The client checks the indexed map icon, writes its option field and notifies listeners. |
 | StoC | `0x009C` (156) | `MORALE_ENTRY_UPDATE` | The morale routine finds or creates an entry, writes the supplied value and posts a notification. |
 | StoC | `0x00A8` (168) | `POSITIONAL_SOUND_ENTRY` | The handler assembles a position. Its helper resolves a sound resource and stores the resulting audio handle with that position. |
+| StoC | `0x00AB` (171) | `MISSION_OBJECTIVES_RESET` | The client releases the mission objective array, clears its count and resets associated state before posting a notification. |
 | StoC | `0x00B2` (178) | `PET_ADD` | PetAdd checks for an existing pet and creates the record for the incoming agent. |
 | StoC | `0x00B3` (179) | `PET_REMOVE` | PetRemove resolves the pet by agent and decreases the active entry count. |
 | StoC | `0x00B4` (180) | `PET_RENAME` | PetRename resolves the pet by agent and copies the new name into its record. |
 | StoC | `0x00C1` (193) | `SCORE_DATA_FINALIZATION` | The handler passes two fields and buffered data into the score routine, then releases and clears the staging state. |
+| StoC | `0x00CF` (207) | `SKILLBAR_ADRENALINE_GAIN` | The client adds the supplied amount to eligible skill slots and caps the result at each skill's adrenaline requirement. |
+| StoC | `0x00D0` (208) | `SKILLBAR_ADRENALINE_RESET` | The handler clears both adrenaline fields across all eight slots of the matching skillbar. |
 | StoC | `0x00D1` (209) | `SKILL_COUNTER_PAIR_SET` | The skill routine matches an entry and sets both counters to the supplied value. |
 | StoC | `0x00D2` (210) | `SKILL_COUNTER_PAIR_REDUCTION` | The skill routine clears both counters on a match and reduces the other active counters with a zero floor. |
+| StoC | `0x00D3` (211) | `LEARNABLE_SKILLS_BITSET_LOAD` | The client resizes the learnable skill bitset and copies a supplied block of skill flags into it. |
 | StoC | `0x00D6` (214) | `SKILL_COPY_REPLACEMENT` | The routine checks distinct source and target skills, validates the copy index and updates the skill inventory. |
+| StoC | `0x00DE` (222) | `LEARNABLE_SKILL_BIT_CLEAR` | The routine clears the indexed bit in the learnable skill set and checks for an associated count record. |
+| StoC | `0x00E7` (231) | `SKILL_SLOT_ADRENALINE_AND_RECHARGE_RESET` | The client matches a skill ID and event within one skillbar, clears both adrenaline fields and writes a sentinel to the recharge field. |
+| StoC | `0x00FC` (252) | `FOE_COUNTERS_UPDATE` | The client updates the foes killed and foes to kill fields and passes the pair to a notification. |
 | StoC | `0x010F` (271) | `PROP_COLOR_UPDATE` | A nonzero color ID goes through the color lookup before the prop update. Zero takes the alternate path. |
 | StoC | `0x0114` (276) | `GADGET_TEAM_TOKEN` | The handler selects a gadget and the client validates the incoming team token before applying a conditional update. |
 | StoC | `0x0116` (278) | `GUILD_ALLIANCE_RANK_DATA` | The handler looks up a guild, forwards its data to the alliance routine and identifies the rank in its diagnostic. |
@@ -117,8 +131,9 @@ Ghidra analysis supports **110 descriptive labels** among the 222 records withou
 | StoC | `0x01B1` (433) | `DISTRICT_NUMBER_UPDATE` | The handler replaces the character's district number and passes the new value to a notification. |
 | StoC | `0x01B3` (435) | `PARTY_SELECTION_UPDATE` | The party client resolves a default or indexed party and stores the selected reference. A second field controls the notification. |
 | StoC | `0x01B4` (436) | `PARTY_INDEXED_ENTRY` | The party routine copies the incoming fields into a record and stores it at the supplied index. |
-| StoC | `0x01B6` (438) | `PARTY_LIST_TEXT_ENTRY_ADD` | The client allocates a party list record with text and numeric fields and inserts it into an indexed slot. |
-| StoC | `0x01B8` (440) | `PARTY_LIST_ENTRY_REMOVE` | The handler clears an indexed slot in the same party list, releases the record and notifies listeners. |
+| StoC | `0x01B5` (437) | `PARTY_BATTLE_LIST_CLEAR` | The handler releases each populated record and resets the list that the battle guide indexes when displaying a selected battle. |
+| StoC | `0x01B6` (438) | `PARTY_BATTLE_LIST_ENTRY_ADD` | The client allocates a party battle record with text and numeric fields and inserts it into an indexed slot. |
+| StoC | `0x01B8` (440) | `PARTY_BATTLE_LIST_ENTRY_REMOVE` | The handler clears an indexed slot in the same party battle list, releases the record and notifies listeners. |
 | StoC | `0x01B9` (441) | `CONDITIONAL_TEXT_NOTIFICATION` | The handler resolves a text entry, sends it to the coded chat log when available and posts a separate notification with the incoming selection. |
 | StoC | `0x01CC` (460) | `PARTY_PLAYER_APPEND` | The client appends a player to the selected party, stores the login number and initializes the connected and ticked flags. |
 | StoC | `0x01CD` (461) | `PARTY_PLAYER_STATE_THIRD_BIT_CLEAR` | The handler locates a party member by login number and clears the third state bit. Its gameplay meaning is unconfirmed. |
