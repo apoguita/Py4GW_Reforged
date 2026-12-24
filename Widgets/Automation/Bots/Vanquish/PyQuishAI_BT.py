@@ -286,6 +286,9 @@ initialized = False
 ini_key = ''
 botting_tree: BottingTree | None = None
 pending_rebuild = False
+# Raised by the tree when the cleanup sweep could not finish the vanquish; the
+# widget loop stops the bot from outside the tick instead of failing the step.
+_stop_after_sweeps = False
 last_load_error = ''
 stats = SessionStats()
 
@@ -1125,17 +1128,18 @@ def _mark_run_completed() -> BehaviorTree.NodeState:
 
 
 def _build_completion_fallback() -> BehaviorTree:
+    """Stop the bot when the vanquish is still incomplete after both sweeps."""
     return BT.Sequence(
         name='VanquishIncomplete',
         children=[
             BT.LogMessage(
                 message=(
-                    'The vanquish is still incomplete after the configured cleanup sweeps. '
-                    'Restarting the cleanup step from the current map.'
+                    'The vanquish is still incomplete after the configured cleanup '
+                    'sweeps. Stopping the bot.'
                 ),
                 module_name=MODULE_NAME,
             ),
-            BT.Failer(name='RetryCleanupSweeps'),
+            _action('RequestBotStop', _request_bot_stop),
         ],
     )
 
@@ -1657,6 +1661,35 @@ def _request_rebuild() -> None:
     pending_rebuild = True
 
 
+def _request_bot_stop() -> BehaviorTree.NodeState:
+    """Ask the widget loop to stop the bot and keep the step alive until it does.
+
+    Returning RUNNING instead of failing is deliberate: a failure would make the
+    planner restart the current named step, and the stop has to run outside the
+    tree tick so `BottingTree.Stop` can reset the tree and restore the account
+    state safely.
+    """
+    global _stop_after_sweeps
+    _stop_after_sweeps = True
+    return BehaviorTree.NodeState.RUNNING
+
+
+def _apply_pending_stop() -> None:
+    """Stop the bot when the tree requested it, outside of the tree tick."""
+    global _stop_after_sweeps
+    if not _stop_after_sweeps:
+        return
+    _stop_after_sweeps = False
+    if botting_tree is None:
+        return
+    botting_tree.Stop()
+    PySystem.Console.Log(
+        MODULE_NAME,
+        'Vanquish incomplete after both cleanup sweeps. Bot stopped.',
+        PySystem.Console.MessageType.Warning,
+    )
+
+
 def _apply_pending_rebuild() -> None:
     global botting_tree
     global pending_rebuild
@@ -2009,6 +2042,7 @@ def main() -> None:
             return
         initialized = True
 
+    _apply_pending_stop()
     _apply_pending_rebuild()
     tree = ensure_botting_tree()
     tree.tick()
