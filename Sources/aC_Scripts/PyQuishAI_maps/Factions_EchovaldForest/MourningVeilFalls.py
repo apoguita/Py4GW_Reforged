@@ -1,4 +1,3 @@
-
 MourningVeilFalls = [
     (-20006.83, -6088.50),
     (-23619.86, -4024.53),
@@ -51,6 +50,13 @@ MourningVeilFalls = [
     (21362.85, -2081.60),
     (18881.47, -932.66),
     (16624.41, 1737.03)
+]
+
+# Captured Kurzick Priest on map 209. Keep the identity and geometry local to
+# this route because the shared interaction catalog is not part of upstream.
+MourningVeilFalls = [
+    {"bless": (-16475.0, -6496.0)},
+    {"path": MourningVeilFalls},
 ]
 
 MourningVeilFalls_outpost_path = [(-182,223), (-39,2572), (-4144,4036), (-4637,4991)]

@@ -36,6 +36,32 @@ class _BottingTreeMemberRecoveryHost(Protocol):
     ) -> BehaviorTree: ...
 
 
+class _BottingTreeFightLeashHost(Protocol):
+    _service_steps: list[tuple[str, Callable[[], object] | object]]
+    _service_trees: list[tuple[str, BehaviorTree]]
+
+    def _coerce_runtime_tree(
+        self,
+        subtree_or_builder: Callable[[], object] | object,
+    ) -> BehaviorTree: ...
+
+    def _rebuild_root_tree(self) -> None: ...
+
+    def AddServiceTree(
+        self,
+        name: str,
+        subtree_or_builder: Callable[[], object] | object,
+    ) -> None: ...
+
+    @staticmethod
+    def FightLeashServiceTree(
+        leash: Callable[[], tuple[tuple[float, float], float] | None],
+        slack: float = 150.0,
+        check_interval_ms: float = 1000.0,
+        log: bool = True,
+    ) -> BehaviorTree: ...
+
+
 class _BottingTreeSummoningServiceHost(Protocol):
     _service_steps: list[tuple[str, Callable[[], object] | object]]
     _service_trees: list[tuple[str, BehaviorTree]]
@@ -61,6 +87,8 @@ class _BottingTreeSummoningServiceHost(Protocol):
         attempt_interval_ms: float = 5000.0,
         retry_cycle_delay_ms: float = 15000.0,
         log: bool = True,
+        *,
+        excluded_summon_npc_names: Sequence[str] = (),
     ) -> BehaviorTree: ...
 
 class BottingTreeUpkeepMixin:
@@ -176,6 +204,7 @@ class BottingTreeUpkeepMixin:
         attempt_interval_ms: float = 5000.0,
         retry_cycle_delay_ms: float = 15000.0,
         log: bool = True,
+        excluded_summon_npc_names: Sequence[str] = (),
     ) -> None:
         self.AddServiceTree(
             'SummoningStonePartyService',
@@ -186,6 +215,7 @@ class BottingTreeUpkeepMixin:
                 attempt_interval_ms=attempt_interval_ms,
                 retry_cycle_delay_ms=retry_cycle_delay_ms,
                 log=log,
+                excluded_summon_npc_names=excluded_summon_npc_names,
             ),
         )
 
@@ -198,6 +228,7 @@ class BottingTreeUpkeepMixin:
         attempt_interval_ms: float = 5000.0,
         retry_cycle_delay_ms: float = 15000.0,
         log: bool = True,
+        excluded_summon_npc_names: Sequence[str] = (),
     ) -> None:
         subtree_or_builder = lambda: self.SummoningStonePartyServiceTree(
             enabled=enabled,
@@ -206,6 +237,7 @@ class BottingTreeUpkeepMixin:
             attempt_interval_ms=attempt_interval_ms,
             retry_cycle_delay_ms=retry_cycle_delay_ms,
             log=log,
+            excluded_summon_npc_names=excluded_summon_npc_names,
         )
         for index, (service_name, _existing) in enumerate(self._service_steps):
             if service_name != 'SummoningStonePartyService':
@@ -250,3 +282,32 @@ class BottingTreeUpkeepMixin:
             self._rebuild_root_tree()
             return
         self.AddServiceTree('PartyWipeRecoveryService', subtree_or_builder)
+
+    def AddFightLeashService(
+        self: _BottingTreeFightLeashHost,
+        leash: Callable[[], tuple[tuple[float, float], float] | None],
+        slack: float = 150.0,
+        log: bool = True,
+    ) -> None:
+        """Keep fights within ``leash()``'s (spot, radius); see FightLeashServiceTree."""
+        self.AddServiceTree(
+            'FightLeashService',
+            lambda: self.FightLeashServiceTree(leash=leash, slack=slack, log=log),
+        )
+
+    def EnsureFightLeashService(
+        self: _BottingTreeFightLeashHost,
+        leash: Callable[[], tuple[tuple[float, float], float] | None],
+        slack: float = 150.0,
+        log: bool = True,
+    ) -> None:
+        subtree_or_builder = lambda: self.FightLeashServiceTree(leash=leash, slack=slack, log=log)
+        for index, (service_name, _existing) in enumerate(self._service_steps):
+            if service_name != 'FightLeashService':
+                continue
+            self._service_trees[index][1].reset()
+            self._service_steps[index] = (service_name, subtree_or_builder)
+            self._service_trees[index] = (service_name, self._coerce_runtime_tree(subtree_or_builder))
+            self._rebuild_root_tree()
+            return
+        self.AddServiceTree('FightLeashService', subtree_or_builder)

@@ -1,4 +1,5 @@
 from __future__ import annotations
+from typing import Any
 from typing import cast
 
 import importlib
@@ -108,6 +109,7 @@ _KEY_RESTOCK_PCONS = 'RestockPcons'
 _KEY_ACTIVATE_PCONS = 'ActivatePcons'
 _KEY_SELECTED_CONSET = 'SelectedConsets'
 _KEY_SELECTED_PCONS = 'SelectedPcons'
+_KEY_QUEUE_ITEMS = 'VanquishQueue'
 _KEY_KEEP_GOLD_ON_ACCOUNTS = 'KeepGoldOnAccounts'
 
 Coordinate: TypeAlias = tuple[float, float]
@@ -115,176 +117,52 @@ Coordinate: TypeAlias = tuple[float, float]
 
 # Static discovery avoids scanning the source tree every frame. The map modules remain
 # the source of truth for paths and map identifiers.
-MAP_CATALOG: dict[str, tuple[str, ...]] = {
-    'EOTN_Charr_Homelands': (
-        'Dalada_Uplands',
-    ),
-    'EOTN_Far_Silverpeaks': (
-        'Drakkar_Lake',
-        'Ice_Cliff_Chasms',
-        'Norrhart_Domains',
-        'Varajar_Fells',
-    ),
-    'EOTN_Tarnished_Coast': (
-        'AlcaziaTangle',
-        'ArborBay',
-        'MagusStones',
-        'RivenEarth',
-        'VerdantCascades',
-    ),
-    'Factions_EchovaldForest': (
-        'Arborstone',
-        'DrazachThicket',
-        'Ferndale',
-        'MelandrusHope',
-        'MorostavTrail',
-        'MourningVeilFalls',
-        'TheEternalGrove',
-    ),
-    'Factions_KainengCity': (
-        'BukdekByway',
-        'NahpuiQuarter',
-        'PongmeiValley',
-        'RaisuPalace',
-        'ShadowsPassage',
-        'ShenzunTunnels',
-        'SunjiangDistrict',
-        'TahnnakiTemple',
-        'WajjunBazaar',
-        'XaquangSkyway',
-    ),
-    'Factions_ShingJeaIsland': (
-        'HaijuLagoon',
-        'JayaBluffs',
-        'KinyaProvince',
-        'MinisterChosEstate',
-        'PanjiangPeninsula',
-        'SaoshangTrail',
-        'SunquaVale',
-        'ZenDaijun',
-    ),
-    'Factions_TheJadeSea': (
-        'Archipelagos',
-        'BoreasSeabed',
-        'GyalaHatchery',
-        'MaishangHills',
-        'MountQinkai',
-        'RheasCrater',
-        'SilentSurf',
-        'UnwakingWaters',
-    ),
-    'NF_Desolation': (
-        'CrystalOverlook',
-        'JokosDomain',
-        'PoisonedOutcrops',
-        'TheAlkaliPan',
-        'TheRupturedHeart',
-        'TheShatteredRavines',
-        'TheSulfurousWastes',
-    ),
-    'NF_Istan': (
-        'CliffsOfDohjok',
-        'FahranurTheFirstCity',
-        'IssnurIsles',
-        'LahtendaBog',
-        'MehtaniKeys',
-        'PlainsofJarin',
-        'ZehlonReach',
-    ),
-    'NF_Kourna': (
-        'ArkjokWard',
-        'BahdokCaverns',
-        'BarbarousShore',
-        'DejarinEstate',
-        'GandaraTheMoonFortress',
-        'JahaiBluffs',
-        'MargaCoast',
-        'SunwardMarches',
-        'TheFloodplainOfMahnkelon',
-        'TuraisProcession',
-    ),
-    'NF_Vabbi': (
-        'ForumHighlands',
-        'GardenOfSeborhin',
-        'HoldingsOfChokhin',
-        'ResplendentMakuun',
-        'TheHiddenCityOfAhdashim',
-        'TheMirrorOfLyss',
-        'VehjinMines',
-        'VehtendiValley',
-        'WildernessOfBahdza',
-        'YatendiCanyons',
-    ),
-    'Proph_Ascalon': (
-        'AscalonFoothills',
-        'DiessaLowlands',
-        'DragonsGullet',
-        'EasternFrontier',
-        'FlameTempleCorridor',
-        'OldAscalon',
-        'PockmarkFlats',
-        'RegentValley',
-        'TheBreach',
-    ),
-    'Proph_CrystalDesert': (
-        'DivinersAscent',
-        'ProphetsPath',
-        'SaltFlats',
-        'SkywardReach',
-        'TheAridSea',
-        'TheScar',
-        'VultureDrifts',
-    ),
-    'Proph_Kryta': (
-        'CursedLands',
-        'KessexPeak',
-        'NeboTerrace',
-        'NorthKrytaProvince',
-        'ScoundrelsRise',
-        'StingrayStrand',
-        'TalmarkWilderness',
-        'TearsOfTheFallen',
-        'TheBlackCurtain',
-        'TwinSerpentLakes',
-        'WatchtowerCoast',
-    ),
-    'Proph_Maguuma': (
-        'DryTop',
-        'EttinsBack',
-        'MajestysRest',
-        'MamnoonLagoon',
-        'ReedBog',
-        'SageLands',
-        'Silverwood',
-        'TangleRoot',
-        'TheFalls',
-    ),
-    'Proph_NorthernShiverpeaks': (
-        'AnvilRock',
-        'DeldrimorBowl',
-        'GriffonsMouth',
-        'IronHorseMine',
-        'TravelersVale',
-    ),
-    'Proph_RingOfFireIsland': (
-        'PerditionRock',
-    ),
-    'Proph_SouthernShiverpeaks': (
-        'DeldrimorBowl',
-        'DreadnoughtsDrift',
-        'FrozenForest',
-        'GrenthsFootprint',
-        'IceDome',
-        'IceFloe',
-        'LornarsPass',
-        'MineralSprings',
-        'SnakeDance',
-        'SpearheadPeak',
-        'TalusChute',
-        'TascasDemise',
-        'WitmansFolly',
-    ),
-}
+MAP_ROOT = os.path.join(
+    PySystem.Console.get_projects_path(),
+    'Sources',
+    'aC_Scripts',
+    'PyQuishAI_maps',
+)
+
+
+def _scan_map_catalog() -> dict[str, tuple[str, ...]]:
+    """Build the region -> map catalog from the map pack on disk.
+
+    Runs once per widget load, so adding or removing a map file only needs a
+    widget reload. Regions are the subfolders, maps are their `.py` files;
+    `__init__.py`, private files and `__pycache__` are skipped. An empty region
+    folder is dropped so the map combo never resolves to nothing.
+    """
+    catalog: dict[str, tuple[str, ...]] = {}
+    try:
+        with os.scandir(MAP_ROOT) as region_entries:
+            regions = sorted(region_entries, key=lambda entry: entry.name)
+    except OSError:
+        return catalog
+
+    for region_entry in regions:
+        if not region_entry.is_dir() or region_entry.name == '__pycache__':
+            continue
+        try:
+            with os.scandir(region_entry.path) as file_entries:
+                files = sorted(file_entries, key=lambda entry: entry.name)
+        except OSError:
+            continue
+        maps = tuple(
+            os.path.splitext(entry.name)[0]
+            for entry in files
+            if entry.is_file()
+            and entry.name.endswith('.py')
+            and not entry.name.startswith('_')
+        )
+        if maps:
+            catalog[region_entry.name] = maps
+    return catalog
+
+
+# The map modules stay the source of truth for paths and identifiers; this index
+# is only the discovery layer the UI walks.
+MAP_CATALOG: dict[str, tuple[str, ...]] = _scan_map_catalog()
 
 
 class VanquishDefinition:
@@ -310,6 +188,7 @@ class VanquishDefinition:
         'transit_paths',
         'reverse_cleanup_passes',
         'outpost_exit_timeout_ms',
+        'departure_setup',
     )
 
     def __init__(
@@ -324,6 +203,7 @@ class VanquishDefinition:
         transit_paths: Sequence[Sequence[object]],
         reverse_cleanup_passes: int = 2,
         outpost_exit_timeout_ms: int | None = None,
+        departure_setup: Mapping[str, object] | None = None,
     ) -> None:
         self.region = region
         self.map_name = map_name
@@ -337,6 +217,7 @@ class VanquishDefinition:
         if outpost_exit_timeout_ms is not None and outpost_exit_timeout_ms <= 0:
             raise ValueError("outpost_exit_timeout_ms must be positive")
         self.outpost_exit_timeout_ms = outpost_exit_timeout_ms
+        self.departure_setup = departure_setup
 
     @property
     def display_name(self) -> str:
@@ -393,10 +274,14 @@ map_index = 0
 loaded_region_index = 0
 loaded_map_index = 0
 loop_runs = False
+# Vanquish queue: (region, map name) entries walked one after another. Every entry
+# repeats Prepare, route, sweeps and completion; a filled queue owns the plan shape and
+# an empty one runs the map selected in the combos.
+vanquish_queue: list[tuple[str, str]] = []
 auto_loot = True
-forward_clear_radius = 2500
-reverse_clear_radius_1 = 3500
-reverse_clear_radius_2 = 5000
+forward_clear_radius = 3000
+reverse_clear_radius_1 = 10000
+reverse_clear_radius_2 = 10000
 
 # Consumable upkeep state (persisted per account, same keys as the other BTs).
 _settings = Settings(f'{INI_PATH}/{INI_FILENAME}', 'account')
@@ -411,6 +296,9 @@ initialized = False
 ini_key = ''
 botting_tree: BottingTree | None = None
 pending_rebuild = False
+# Raised by the tree when the cleanup sweep could not finish the vanquish; the
+# widget loop stops the bot from outside the tick instead of failing the step.
+_stop_after_sweeps = False
 last_load_error = ''
 stats = SessionStats()
 
@@ -440,12 +328,37 @@ def _serialize_model_id_list(model_ids: set[int]) -> str:
     return ','.join(str(model_id) for model_id in sorted(int(value) for value in model_ids))
 
 
+def _parse_queue(raw: str) -> list[tuple[str, str]]:
+    """Queue entries from their stored form, dropping anything the pack cannot load.
+
+    Entries are stored as `region|map;region|map`. The INI is user-editable and the map
+    pack changes, so an entry that no longer resolves is dropped instead of breaking
+    widget init or producing a plan step nobody can walk.
+    """
+    entries: list[tuple[str, str]] = []
+    for chunk in str(raw or '').split(';'):
+        region, separator, map_name = chunk.partition('|')
+        region = region.strip()
+        map_name = map_name.strip()
+        if not separator or not region or not map_name:
+            continue
+        if map_name not in MAP_CATALOG.get(region, ()):
+            continue
+        entries.append((region, map_name))
+    return entries
+
+
+def _serialize_queue(entries: Sequence[tuple[str, str]]) -> str:
+    return ';'.join(f'{region}|{map_name}' for region, map_name in entries)
+
+
 def _load_settings() -> None:
     global _settings_loaded
     global _restock_conset, _activate_conset
     global _restock_pcons, _activate_pcons
     global _keep_gold_on_accounts
     global _selected_conset, _selected_pcons
+    global vanquish_queue
 
     if _settings_loaded:
         return
@@ -463,6 +376,8 @@ def _load_settings() -> None:
     if stored_pcons.strip():
         _selected_pcons = _parse_model_id_list(stored_pcons, PCON_UPKEEPS)
 
+    vanquish_queue = _parse_queue(_settings.get_str(_SETTINGS_SECTION, _KEY_QUEUE_ITEMS, ''))
+
     _settings_loaded = True
 
 
@@ -474,6 +389,7 @@ def _save_settings() -> None:
     _settings.set(_SETTINGS_SECTION, _KEY_KEEP_GOLD_ON_ACCOUNTS, _keep_gold_on_accounts)
     _settings.set(_SETTINGS_SECTION, _KEY_SELECTED_CONSET, _serialize_model_id_list(_selected_conset))
     _settings.set(_SETTINGS_SECTION, _KEY_SELECTED_PCONS, _serialize_model_id_list(_selected_pcons))
+    _settings.set(_SETTINGS_SECTION, _KEY_QUEUE_ITEMS, _serialize_queue(vanquish_queue))
 
 
 def _enabled_consumable_upkeeps() -> tuple[int, ...]:
@@ -664,6 +580,136 @@ def _selected_map() -> str:
     return maps[max(0, min(map_index, len(maps) - 1))]
 
 
+# ---- Bridge config surface ---------------------------------------------------
+# The bridge resolves these two by name, the same way it resolves
+# `ensure_botting_tree`, so a caller never has to poke module globals: a write goes
+# through the same path the Config tab uses, including the rebuild request, and is
+# refused while a run is in progress for the same reason the tab disables its panel.
+_BRIDGE_CONFIG_WRITABLE: tuple[str, ...] = (
+    'region',
+    'map',
+    'loop_runs',
+    'auto_loot',
+    'forward_clear_radius',
+    'reverse_clear_radius_1',
+    'reverse_clear_radius_2',
+)
+
+
+def _config_error(code: str, message: str) -> dict[str, Any]:
+    return {'error': {'code': code, 'message': message}}
+
+
+def _config_locked() -> dict[str, Any] | None:
+    """The condition the Config tab uses to disable its whole panel."""
+    tree = botting_tree
+    if tree is not None and tree.IsStarted():
+        return _config_error(
+            'locked',
+            'a run is in progress; stop the bot before changing its configuration',
+        )
+    return None
+
+
+def bridge_config_get() -> dict[str, Any]:
+    """Report the configuration a bridge caller may read, and what it may write."""
+    tree = botting_tree
+    locked = bool(tree is not None and tree.IsStarted())
+    return {
+        'region': _selected_region(),
+        'map': _selected_map(),
+        'loop_runs': bool(loop_runs),
+        'auto_loot': bool(auto_loot),
+        'forward_clear_radius': int(forward_clear_radius),
+        'reverse_clear_radius_1': int(reverse_clear_radius_1),
+        'reverse_clear_radius_2': int(reverse_clear_radius_2),
+        'regions': list(REGIONS),
+        'maps': list(_selected_maps()),
+        'locked': locked,
+        'writable': not locked,
+        'writable_keys': list(_BRIDGE_CONFIG_WRITABLE),
+    }
+
+
+def bridge_config_set(values: dict[str, Any] | None) -> dict[str, Any]:
+    """Apply a subset of the writable keys, or refuse with a reason.
+
+    Every value is validated before anything is applied, so a call that names an
+    unknown region leaves the configuration untouched instead of half-written. The
+    order mirrors the Config tab: a region change resets the map to the first one,
+    and anything that alters the plan asks for a rebuild.
+    """
+    global region_index
+    global map_index
+    global loop_runs
+    global auto_loot
+    global forward_clear_radius
+    global reverse_clear_radius_1
+    global reverse_clear_radius_2
+
+    changes = dict(values or {})
+    unknown = sorted(key for key in changes if key not in _BRIDGE_CONFIG_WRITABLE)
+    if unknown:
+        return _config_error(
+            'unknown_key',
+            f"not writable: {', '.join(unknown)}; writable: {', '.join(_BRIDGE_CONFIG_WRITABLE)}",
+        )
+
+    refused = _config_locked()
+    if refused is not None:
+        return refused
+
+    current_region = _selected_region()
+    region = str(changes.get('region', current_region) or '')
+    if region not in REGIONS:
+        return _config_error(
+            'unknown_region',
+            f"{region!r} is not a region; regions: {', '.join(REGIONS)}",
+        )
+
+    maps = list(MAP_CATALOG.get(region, ()))
+    if 'map' in changes:
+        map_name = str(changes.get('map') or '')
+    elif region == current_region:
+        map_name = _selected_map()
+    else:
+        map_name = maps[0] if maps else ''
+    if map_name and map_name not in maps:
+        return _config_error(
+            'unknown_map',
+            f"{map_name!r} is not in {region}; maps: {', '.join(maps)}",
+        )
+
+    radii: dict[str, int] = {}
+    for key in ('forward_clear_radius', 'reverse_clear_radius_1', 'reverse_clear_radius_2'):
+        if key not in changes:
+            continue
+        try:
+            radii[key] = max(1200, min(10000, int(changes[key])))
+        except (TypeError, ValueError):
+            return _config_error('invalid_value', f'{key} must be an integer')
+
+    if 'region' in changes:
+        region_index = REGIONS.index(region)
+        map_index = 0
+    if map_name:
+        map_index = maps.index(map_name)
+    if 'loop_runs' in changes:
+        loop_runs = bool(changes['loop_runs'])
+    if 'auto_loot' in changes:
+        auto_loot = bool(changes['auto_loot'])
+    for key, value in radii.items():
+        if key == 'forward_clear_radius':
+            forward_clear_radius = value
+        elif key == 'reverse_clear_radius_1':
+            reverse_clear_radius_1 = value
+        else:
+            reverse_clear_radius_2 = value
+
+    _request_rebuild()
+    return bridge_config_get()
+
+
 def _load_transit_data(module: object, map_name: str) -> tuple[tuple[int, ...], tuple[list[object], ...]]:
     ids = getattr(module, f'{map_name}_ids', {})
     transit_ids: list[int] = []
@@ -686,9 +732,12 @@ def _load_transit_data(module: object, map_name: str) -> tuple[tuple[int, ...], 
     return tuple(transit_ids), tuple(transit_paths)
 
 
-def load_selected_definition() -> VanquishDefinition:
-    region = _selected_region()
-    map_name = _selected_map()
+def load_definition(region: str, map_name: str) -> VanquishDefinition:
+    """Load one map module by name, whoever picked it.
+
+    Split out of `load_selected_definition` so the queue can load every entry it holds
+    without moving the combos in the Config tab.
+    """
     module_name = f'{MAP_PACKAGE}.{region}.{map_name}'
     try:
         module = importlib.import_module(module_name)
@@ -723,6 +772,9 @@ def load_selected_definition() -> VanquishDefinition:
     outpost_path = list(getattr(module, f'{map_name}_outpost_path', ()) or ())
     vanquish_path = list(getattr(module, map_name, ()) or ())
     transit_ids, transit_paths = _load_transit_data(module, map_name)
+    departure_setup = getattr(module, f'{map_name}_departure_setup', None)
+    if departure_setup is not None and not isinstance(departure_setup, Mapping):
+        raise ValueError(f'{map_name}_departure_setup must be a mapping.')
 
     if outpost_id <= 0:
         raise ValueError(f'Invalid outpost ID for {region}/{map_name}.')
@@ -740,7 +792,12 @@ def load_selected_definition() -> VanquishDefinition:
         transit_paths=transit_paths,
         reverse_cleanup_passes=_integer(cast(Mapping[str, object], ids).get('reverse_cleanup_passes', 2), 'reverse_cleanup_passes'),
         outpost_exit_timeout_ms=_integer(cast(Mapping[str, object], ids)['outpost_exit_timeout_ms'], 'outpost_exit_timeout_ms') if 'outpost_exit_timeout_ms' in ids else None,
+        departure_setup=cast(Mapping[str, object] | None, departure_setup),
     )
+
+
+def load_selected_definition() -> VanquishDefinition:
+    return load_definition(_selected_region(), _selected_map())
 
 
 def _condition(name: str, condition_fn: Callable[[], bool]) -> BehaviorTree:
@@ -805,6 +862,29 @@ def _blessing_parameters(region: str) -> tuple[str | None, int]:
     if region.startswith('EOTN_'):
         return None, 0x84
     return None, 0x86
+
+
+def _norn_blessing(record: Mapping[str, object], field_name: str) -> BehaviorTree:
+    """Build the library Norn-challenge blessing from a baked route record."""
+    mode = str(record.get('interaction_mode', '')).strip().lower()
+    if mode != 'norn_challenge':
+        raise ValueError(f'{field_name}: unsupported interaction_mode {mode!r}.')
+    approach = record.get('player_approach_xy', record.get('target_xy'))
+    model_id = record.get('model_id')
+    effect_ids = record.get('effect_ids')
+    return BT.TakeBlessing(
+        pos=_coordinate(approach, f'{field_name}.player_approach_xy'),
+        norn_challenge=True,
+        target_xy=_coordinate(record.get('target_xy'), f'{field_name}.target_xy'),
+        encoded_name=str(record.get('encoded_name') or '') or None,
+        model_id=model_id if isinstance(model_id, int) else None,
+        effect_ids=(
+            tuple(int(effect_id) for effect_id in effect_ids)
+            if isinstance(effect_ids, Sequence)
+            else BT.NORN_HUNTING_PARTY_EFFECT_IDS
+        ),
+        log=True,
+    )
 
 
 def _coordinate(value: object, field_name: str) -> Coordinate:
@@ -909,20 +989,22 @@ def _build_keyword_action(
         )
     elif key == 'vanquish_status':
         child = _action(f'VanquishStatus:{value}', lambda: _log_vanquish_status(value))
+    elif key in ('bless', 'norn_blessing') and isinstance(value, Mapping):
+        child = _norn_blessing(cast(Mapping[str, object], value), key)
     elif key == 'bless':
         faction, dialog_id = _blessing_parameters(definition.region)
         child = BT.TakeBlessing(
             pos=_coordinate(value, 'bless'),
             faction=faction,
             blessing_dialog_id=dialog_id,
-            multi_account=False,
+            multi_account=True,
             log=True,
         )
     elif key == 'gadget':
         child = BT.MoveAndInteractWithGadget(
             pos=_coordinate(value, 'gadget'),
             interaction_count=1,
-            multi_account=False,
+            multi_account=True,
             log=True,
         )
     elif key == 'npc':
@@ -932,7 +1014,7 @@ def _build_keyword_action(
             log=True,
         )
     elif key == 'dialog':
-        child = BT.SendDialog(dialog_id=_dialog_id(value), multi_account=False, log=True)
+        child = BT.SendDialog(dialog_id=_dialog_id(value), multi_account=True, log=True)
     elif key == 'wait':
         child = BT.Wait(duration_ms=_integer(value, 'wait'), log=False)
     elif key == 'map':
@@ -1117,17 +1199,145 @@ def _mark_run_completed() -> BehaviorTree.NodeState:
 
 
 def _build_completion_fallback() -> BehaviorTree:
+    """Stop the bot when the vanquish is still incomplete after both sweeps."""
     return BT.Sequence(
         name='VanquishIncomplete',
         children=[
             BT.LogMessage(
                 message=(
-                    'The vanquish is still incomplete after the configured cleanup sweeps. '
-                    'Restarting the cleanup step from the current map.'
+                    'The vanquish is still incomplete after the configured cleanup '
+                    'sweeps. Stopping the bot.'
                 ),
                 module_name=MODULE_NAME,
             ),
-            BT.Failer(name='RetryCleanupSweeps'),
+            _action('RequestBotStop', _request_bot_stop),
+        ],
+    )
+
+
+def _departure_error(message: str) -> BehaviorTree:
+    PySystem.Console.Log(MODULE_NAME, message, PySystem.Console.MessageType.Error)
+    return BT.Failer(name='DepartureFailed')
+
+
+def _party_henchman_names() -> set[str]:
+    from Py4GWCoreLib import Agent, Party
+
+    return {
+        Agent.GetEncNameStrByID(member.agent_id, literal=True)
+        for member in Party.GetHenchmen()
+    }
+
+
+def _build_departure_tree(setup: Mapping[str, object]) -> BehaviorTree:
+    """Prepare a route-supplied departure party before the normal transit.
+
+    Some maps need a party that can only be built elsewhere (Plains of Jarin:
+    eight members prepared in Dajkah Inlet). The route's ``<map>_departure_setup``
+    names the preparation outpost, the expected players/heroes, the captured
+    henchmen, a walk path and the NPC whose dialog takes the party onward. This
+    travels there, hires the missing henchmen, walks to the NPC, takes its
+    dialog and checks the party arrived intact.
+    """
+    from Py4GWCoreLib import Agent, AgentArray, Party
+
+    name = str(setup.get('name') or 'Departure')
+    prepare_map_id = _integer(setup.get('prepare_map_id'), 'departure_setup.prepare_map_id')
+    player_count = _integer(setup.get('player_count'), 'departure_setup.player_count')
+    hero_count = _integer(setup.get('hero_count'), 'departure_setup.hero_count')
+    path = _coordinate_path(setup.get('path'), 'departure_setup.path')
+    raw_henchmen = setup.get('henchmen')
+    if not isinstance(raw_henchmen, Sequence) or isinstance(raw_henchmen, (str, bytes)):
+        raise ValueError('departure_setup.henchmen must be a sequence of encoded names.')
+    henchmen = tuple(str(identity) for identity in raw_henchmen)
+    if not henchmen or len(set(henchmen)) != len(henchmen):
+        raise ValueError('departure_setup.henchmen must be non-empty and unique.')
+    entry = setup.get('map_entry')
+    if not isinstance(entry, Mapping):
+        raise ValueError('departure_setup.map_entry must be a mapping.')
+    entry = cast(Mapping[str, object], entry)
+    npc_name = str(entry.get('encoded_name') or '')
+    if not npc_name:
+        raise ValueError('departure_setup.map_entry.encoded_name is required.')
+    positions = entry.get('button_positions', (0,))
+    if not isinstance(positions, Sequence) or len(positions) != 1:
+        raise ValueError('departure_setup.map_entry.button_positions must hold one button.')
+    button = _integer(positions[0], 'departure_setup.map_entry.button_positions[0]')
+    expected_map_id = _integer(entry.get('expected_map_id'), 'departure_setup.map_entry.expected_map_id')
+    timeout_ms = _integer(entry.get('timeout_ms', 120_000), 'departure_setup.map_entry.timeout_ms')
+    if prepare_map_id <= 0 or expected_map_id <= 0 or player_count <= 0 or hero_count < 0 or button < 0:
+        raise ValueError('departure_setup has invalid map ids, party counts or button.')
+
+    def party_matches() -> bool:
+        return bool(
+            Party.IsPartyLoaded()
+            and Party.GetPlayerCount() == player_count
+            and Party.GetHeroCount() == hero_count
+            and Party.GetHenchmanCount() == len(henchmen)
+            and _party_henchman_names() == set(henchmen)
+        )
+
+    def require_party(map_id: int, label: str) -> BehaviorTree.NodeState:
+        if Map.GetMapID() == map_id and party_matches():
+            return BehaviorTree.NodeState.SUCCESS
+        PySystem.Console.Log(
+            MODULE_NAME,
+            f'{name}: {label}: party is not the expected {player_count} player(s), '
+            f'{hero_count} hero(es) and {len(henchmen)} captured henchmen in map {map_id}.',
+            PySystem.Console.MessageType.Error,
+        )
+        return BehaviorTree.NodeState.FAILURE
+
+    def hire_tree(_node: BehaviorTree.Node) -> BehaviorTree:
+        if (
+            Map.GetMapID() != prepare_map_id
+            or Party.GetPlayerCount() != player_count
+            or Party.GetHeroCount() != hero_count
+        ):
+            return _departure_error(f'{name}: preparation map or starting party is incorrect.')
+        existing = _party_henchman_names()
+        if not existing <= set(henchmen):
+            return _departure_error(f'{name}: remove unrelated henchmen before departure.')
+        children: list[BehaviorTree] = []
+        for identity in henchmen:
+            if identity in existing:
+                continue
+            matches = [
+                agent_id
+                for agent_id in AgentArray.GetAgentArray()
+                if Agent.GetEncNameStrByID(agent_id, literal=True) == identity
+            ]
+            if len(matches) != 1:
+                return _departure_error(f'{name}: a required henchman was not found exactly once.')
+
+            def hire(agent_id: int = matches[0]) -> BehaviorTree.NodeState:
+                Party.Henchmen.AddHenchman(agent_id)
+                return BehaviorTree.NodeState.SUCCESS
+
+            children.extend([_action('HireHenchman', hire), BT.Wait(duration_ms=250)])
+        children.append(
+            BehaviorTree(
+                BehaviorTree.WaitUntilNode(
+                    condition_fn=party_matches,
+                    throttle_interval_ms=100,
+                    timeout_ms=10_000,
+                    name='WaitForDepartureParty',
+                )
+            )
+        )
+        return BT.Sequence(name=f'{name}: hire', children=children)
+
+    return BT.Sequence(
+        name=name,
+        children=[
+            BT.Travel(target_map_id=prepare_map_id),
+            BT.WaitForMapLoad(map_id=prepare_map_id),
+            BT.Subtree(name=f'{name}: hire party', subtree_fn=hire_tree),
+            BT.MoveDirect(path, pause_on_combat=False),
+            _action('VerifyPartyBeforeDeparture', lambda: require_party(prepare_map_id, 'before departure')),
+            BT.MoveAndAutoDialogByModelID(modelID_or_encStr=npc_name, button_number=button, log=True),
+            BT.WaitForMapLoad(map_id=expected_map_id, timeout_ms=timeout_ms),
+            _action('VerifyPartyAfterDeparture', lambda: require_party(expected_map_id, 'after departure')),
         ],
     )
 
@@ -1135,10 +1345,11 @@ def _build_completion_fallback() -> BehaviorTree:
 def _build_run_preparation(definition: VanquishDefinition) -> BehaviorTree:
     children: list[BehaviorTree] = [
         ensure_botting_tree().Config.Aggressive(
-            # Multi-account, because `AggressiveTree` reads this flag backwards
-            # for isolation: with `multi_account=False` it turns Account
-            # Isolation on, and `_build_form_party` then skips itself. Forming
-            # the party over the shared bus needs the isolation gate open.
+            # `AggressiveTree` resolves isolation as `not multi_account`, so the flag has
+            # to stay True here and in every node that acts on the whole party: with
+            # `multi_account=False` Account Isolation turns on, the shared-memory gate
+            # drops the party traffic and `_build_form_party` skips itself, leaving the
+            # run working the map with the leader alone.
             multi_account=True,
             auto_loot=auto_loot,
             resurrection_scroll=False,
@@ -1150,12 +1361,10 @@ def _build_run_preparation(definition: VanquishDefinition) -> BehaviorTree:
 
     children.append(_keep_gold_node())
 
-    children.extend(
-        [
-            _action('RecordRunStart', _mark_run_started),
-            _build_transit_tree(definition),
-        ]
-    )
+    children.append(_action('RecordRunStart', _mark_run_started))
+    if definition.departure_setup is not None:
+        children.append(_build_departure_tree(definition.departure_setup))
+    children.append(_build_transit_tree(definition))
 
     return BT.Sequence(
         name=f'Prepare:{definition.map_name}',
@@ -1238,18 +1447,33 @@ def _build_cleanup_sweeps(definition: VanquishDefinition) -> BehaviorTree:
     return BT.Selector(name='CompleteOrSweepAgain', children=children)
 
 
-def _build_run_completion(definition: VanquishDefinition) -> BehaviorTree:
-    return BT.Sequence(
-        name=f'Complete:{definition.map_name}',
-        children=[
-            _action('RecordRunCompletion', _mark_run_completed),
+def _build_run_completion(
+    definition: VanquishDefinition,
+    is_last_queue_entry: bool = True,
+) -> BehaviorTree:
+    """Record the run and resign only when the party still has to be in an outpost.
+
+    A single-map run keeps its trip back. A queue needs it between entries, because the
+    next Prepare has to travel from an outpost, and only keeps it on the last entry when
+    the loop repeats; otherwise the party stays in the map it just cleared.
+    """
+    children: list[BehaviorTree] = [_action('RecordRunCompletion', _mark_run_completed)]
+    if vanquish_queue:
+        needs_outpost = bool(loop_runs or not is_last_queue_entry)
+    else:
+        needs_outpost = True
+    if needs_outpost:
+        children.append(
             BT.Resign(
                 wait_for_map_load=True,
                 target_map_id=definition.outpost_id,
-                multi_account=False,
+                multi_account=True,
                 log=True,
-            ),
-        ],
+            )
+        )
+    return BT.Sequence(
+        name=f'Complete:{definition.map_name}',
+        children=children,
     )
 
 
@@ -1300,15 +1524,17 @@ def _build_form_party() -> BehaviorTree:
     return BT.Subtree(name='Form Party', subtree_fn=_build)
 
 
-def get_execution_steps(definition: VanquishDefinition) -> list[tuple[str, Callable[[], BehaviorTree]]]:
-    steps: list[tuple[str, Callable[[], BehaviorTree]]] = [
-        # Party first: staging and preparation both assume the group is formed.
-        ('Form Party', _build_form_party),
-        (
-            f'Prepare {definition.map_name}',
-            lambda definition=definition: _build_run_preparation(definition),
-        ),
-    ]
+def _route_steps(
+    definition: VanquishDefinition,
+    suffix: str = '',
+) -> list[tuple[str, Callable[[], BehaviorTree]]]:
+    """Points and actions of one route, named so a queued plan stays unique.
+
+    The planner restarts steps by name, so a queue that repeats the same route steps
+    for several maps has to carry the map in every name. `suffix` is empty for a
+    single-map run, which keeps the names that run has always used.
+    """
+    steps: list[tuple[str, Callable[[], BehaviorTree]]] = []
 
     point_number = 0
     action_number = 0
@@ -1327,7 +1553,7 @@ def get_execution_steps(definition: VanquishDefinition) -> list[tuple[str, Calla
                 current_point_number = point_number
                 steps.append(
                     (
-                        f'Point {current_point_number}',
+                        f'Point {current_point_number}{suffix}',
                         lambda definition=definition, point=point, point_number=current_point_number: _build_forward_point(
                             definition,
                             point,
@@ -1341,7 +1567,7 @@ def get_execution_steps(definition: VanquishDefinition) -> list[tuple[str, Calla
         current_action_number = action_number
         steps.append(
             (
-                f'Action {current_action_number}: {key}',
+                f'Action {current_action_number}: {key}{suffix}',
                 lambda definition=definition, key=key, value=value, action_number=current_action_number: _build_forward_action(
                     definition,
                     key,
@@ -1351,6 +1577,19 @@ def get_execution_steps(definition: VanquishDefinition) -> list[tuple[str, Calla
             )
         )
 
+    return steps
+
+
+def get_execution_steps(definition: VanquishDefinition) -> list[tuple[str, Callable[[], BehaviorTree]]]:
+    steps: list[tuple[str, Callable[[], BehaviorTree]]] = [
+        # Party first: staging and preparation both assume the group is formed.
+        ('Form Party', _build_form_party),
+        (
+            f'Prepare {definition.map_name}',
+            lambda definition=definition: _build_run_preparation(definition),
+        ),
+    ]
+    steps.extend(_route_steps(definition))
     steps.extend(
         [
             (
@@ -1363,6 +1602,82 @@ def get_execution_steps(definition: VanquishDefinition) -> list[tuple[str, Calla
             ),
         ]
     )
+    return steps
+
+
+def _queue_definitions() -> list[VanquishDefinition]:
+    """Definitions for the queue, in order, one per route map.
+
+    Two pack files can describe the same map, and a repeated route map would produce
+    duplicate planner step names, which is exactly what the restart-by-name logic
+    cannot tell apart.
+    """
+    definitions: list[VanquishDefinition] = []
+    seen: set[int] = set()
+    for region, map_name in vanquish_queue:
+        definition = load_definition(region, map_name)
+        route_map_id = int(definition.explorable_id or definition.outpost_id)
+        if route_map_id in seen:
+            continue
+        seen.add(route_map_id)
+        definitions.append(definition)
+    if not definitions:
+        raise ValueError('The vanquish queue is empty: add at least one map in Config.')
+    return definitions
+
+
+def _queue_entry_steps(
+    definition: VanquishDefinition,
+    is_last_queue_entry: bool,
+) -> list[tuple[str, Callable[[], BehaviorTree]]]:
+    """Prepare, walk, sweep and complete one queued map.
+
+    Every step carries the map name: the queue repeats the same four steps per entry
+    and the planner restarts steps by name, so two entries cannot share one.
+    """
+    suffix = f' (map {int(definition.explorable_id or definition.outpost_id)})'
+    steps: list[tuple[str, Callable[[], BehaviorTree]]] = [
+        (
+            f'Prepare {definition.map_name}',
+            lambda definition=definition: _build_run_preparation(definition),
+        )
+    ]
+    steps.extend(_route_steps(definition, suffix))
+    steps.append(
+        (
+            f'Cleanup sweeps {definition.map_name}',
+            lambda definition=definition: _build_cleanup_sweeps(definition),
+        )
+    )
+    steps.append(
+        (
+            f'Complete and return {definition.map_name}',
+            lambda definition=definition, is_last_queue_entry=is_last_queue_entry: _build_run_completion(
+                definition,
+                is_last_queue_entry,
+            ),
+        )
+    )
+    return steps
+
+
+def get_queue_execution_steps(
+    definitions: Sequence[VanquishDefinition],
+) -> list[tuple[str, Callable[[], BehaviorTree]]]:
+    """One plan for the whole queue: form the party once, then one vanquish per entry."""
+    steps: list[tuple[str, Callable[[], BehaviorTree]]] = [
+        # Forming the party once is enough: a queue entry only resigns to an outpost,
+        # it never disbands.
+        ('Form Party', _build_form_party),
+    ]
+    last_index = len(definitions) - 1
+    for index, definition in enumerate(definitions):
+        steps.extend(
+            _queue_entry_steps(
+                definition,
+                is_last_queue_entry=index == last_index,
+            )
+        )
     return steps
 
 
@@ -1391,15 +1706,19 @@ def ensure_botting_tree() -> BottingTree:
     global loaded_map_index
 
     if botting_tree is None:
-        definition = load_selected_definition()
+        # A filled queue owns the plan shape; an empty one runs the selected map.
+        if vanquish_queue:
+            steps = get_queue_execution_steps(_queue_definitions())
+        else:
+            steps = get_execution_steps(load_selected_definition())
         last_load_error = ''
         botting_tree = BottingTree.Create(
             MODULE_NAME,
-            main_routine=get_execution_steps(definition),
+            main_routine=steps,
             routine_name='PyQuishAISequence',
             repeat=loop_runs,
             reset=False,
-            multi_account=False,
+            multi_account=True,
             auto_loot=auto_loot,
             configure_fn=_configure_upkeep,
         )
@@ -1413,6 +1732,35 @@ def ensure_botting_tree() -> BottingTree:
 def _request_rebuild() -> None:
     global pending_rebuild
     pending_rebuild = True
+
+
+def _request_bot_stop() -> BehaviorTree.NodeState:
+    """Ask the widget loop to stop the bot and keep the step alive until it does.
+
+    Returning RUNNING instead of failing is deliberate: a failure would make the
+    planner restart the current named step, and the stop has to run outside the
+    tree tick so `BottingTree.Stop` can reset the tree and restore the account
+    state safely.
+    """
+    global _stop_after_sweeps
+    _stop_after_sweeps = True
+    return BehaviorTree.NodeState.RUNNING
+
+
+def _apply_pending_stop() -> None:
+    """Stop the bot when the tree requested it, outside of the tree tick."""
+    global _stop_after_sweeps
+    if not _stop_after_sweeps:
+        return
+    _stop_after_sweeps = False
+    if botting_tree is None:
+        return
+    botting_tree.Stop()
+    PySystem.Console.Log(
+        MODULE_NAME,
+        'Vanquish incomplete after both cleanup sweeps. Bot stopped.',
+        PySystem.Console.MessageType.Warning,
+    )
 
 
 def _apply_pending_rebuild() -> None:
@@ -1497,9 +1845,9 @@ def _draw_config() -> None:
 
     PyImGui.separator()
     PyImGui.text('Enemy sweep radii')
-    new_forward = max(1200, min(5000, PyImGui.input_int('Forward pass', forward_clear_radius)))
-    new_reverse_1 = max(1200, min(5000, PyImGui.input_int('Reverse pass 1', reverse_clear_radius_1)))
-    new_reverse_2 = max(1200, min(5000, PyImGui.input_int('Reverse pass 2', reverse_clear_radius_2)))
+    new_forward = max(1200, min(10000, PyImGui.input_int('Forward pass', forward_clear_radius)))
+    new_reverse_1 = max(1200, min(10000, PyImGui.input_int('Reverse pass 1', reverse_clear_radius_1)))
+    new_reverse_2 = max(1200, min(10000, PyImGui.input_int('Reverse pass 2', reverse_clear_radius_2)))
     if (new_forward, new_reverse_1, new_reverse_2) != (
         forward_clear_radius,
         reverse_clear_radius_1,
@@ -1509,6 +1857,36 @@ def _draw_config() -> None:
         reverse_clear_radius_1 = new_reverse_1
         reverse_clear_radius_2 = new_reverse_2
         _request_rebuild()
+
+    PyImGui.separator()
+    PyImGui.text('Vanquish queue')
+    if not vanquish_queue:
+        PyImGui.text_disabled('Empty: the run uses the map above.')
+    remove_index = -1
+    for index, (entry_region, entry_map) in enumerate(vanquish_queue):
+        PyImGui.text(f'{index + 1}. {entry_region}/{entry_map}')
+        PyImGui.same_line(0, 8)
+        if PyImGui.button(f'Remove##queue{index}'):
+            remove_index = index
+    if remove_index >= 0:
+        del vanquish_queue[remove_index]
+        _save_settings()
+        _request_rebuild()
+    if PyImGui.button('Add the selected map'):
+        entry = (_selected_region(), _selected_map())
+        if entry not in vanquish_queue:
+            vanquish_queue.append(entry)
+            _save_settings()
+            _request_rebuild()
+    PyImGui.same_line(0, 8)
+    if PyImGui.button('Clear the queue'):
+        if vanquish_queue:
+            vanquish_queue.clear()
+            _save_settings()
+            _request_rebuild()
+    PyImGui.text_disabled(
+        f'{len(vanquish_queue)} queued. While the queue has entries it owns the plan.'
+    )
     PyImGui.end_disabled()
 
 def _apply_consumable_upkeep_change() -> None:
@@ -1747,6 +2125,7 @@ def main() -> None:
             return
         initialized = True
 
+    _apply_pending_stop()
     _apply_pending_rebuild()
     tree = ensure_botting_tree()
     tree.tick()

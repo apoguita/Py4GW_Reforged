@@ -481,7 +481,7 @@ class Party:
     class Heroes:
         @staticmethod
         @frame_cache(category="Party.Heroes", source_lib="GetHeroAgentIDByPartyPosition")
-        def GetHeroAgentIDByPartyPosition(hero_position):
+        def GetHeroAgentIDByPartyPosition(hero_position: int):
             """
             Retrieve the Agent ID by hero ID.
             Args:

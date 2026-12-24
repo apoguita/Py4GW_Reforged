@@ -56,10 +56,16 @@ from ..Checks import Checks
 from .composite import BTCompositeHelpers
 from .movement import BTMovement
 from .player import BTPlayer
+from .shared import acquire_hero_ai_lease, release_hero_ai_lease
 import time
 from typing import Any, TypedDict
 import time
 from ...native_src.internals.types import PointOrPath, PointPath, Vec2f
+
+
+# How long a gadget node's HeroAI hold lives without renewal. The node renews it every
+# tick; if the node stops being ticked, Messaging restores HeroAI after this long.
+_GADGET_HERO_AI_LEASE_MS = 3_000
 
 
 def _log(source: str, message: str, *, log: bool = False, message_type=Console.MessageType.Info) -> None:
@@ -660,8 +666,10 @@ class BTAgents:
         By default, the local account temporarily suspends HeroAI while it is
         performing the gadget interaction. This prevents combat/targeting/skill
         logic from interrupting braziers, locks, levers, chests, and similar
-        scripted interactions. The exact previous HeroAI state is restored as
-        soon as the local interaction finishes, including per-skill toggles.
+        scripted interactions. The hold is a lease owned by Messaging: the node
+        renews it every tick and releases it when the local interaction
+        finishes, and Messaging restores the exact previous HeroAI state on its
+        own if the node stops being ticked (script stopped, crash, missed reset).
 
         Meta:
         Expose: true
@@ -696,7 +704,7 @@ class BTAgents:
 
             settle_until: float
 
-            hero_ai_snapshot: dict[str, Any] | None
+            hero_ai_email: str
             hero_ai_suspended: bool
 
         resolved_search_point: Vec2f | None = None
@@ -729,9 +737,11 @@ class BTAgents:
 
             "settle_until": 0.0,
 
-            "hero_ai_snapshot": None,
+            "hero_ai_email": "",
             "hero_ai_suspended": False,
         }
+
+        hero_ai_lease_owner = f"MoveAndInteractWithGadget:{gadget_id}:{id(state)}"
 
         def _snapshot_and_suspend_local_hero_ai() -> None:
             if not suspend_hero_ai or state["hero_ai_suspended"]:
@@ -742,123 +752,65 @@ class BTAgents:
                 return
 
             try:
-                options = GLOBAL_CACHE.ShMem.GetHeroAIOptionsFromEmail(
-                    account_email
+                acquire_hero_ai_lease(
+                    account_email,
+                    hero_ai_lease_owner,
+                    _GADGET_HERO_AI_LEASE_MS,
                 )
-            except Exception:
-                options = None
-
-            if options is None:
+            except Exception as error:
+                _fail_log(
+                    "MoveAndInteractWithGadgetByID",
+                    f"Could not suspend local HeroAI; interacting without it: {error}",
+                )
                 return
 
+            state["hero_ai_email"] = account_email
+            state["hero_ai_suspended"] = True
+            _log(
+                "MoveAndInteractWithGadgetByID",
+                "Temporarily suspended local HeroAI for gadget interaction.",
+                log=log,
+            )
+
+        def _renew_local_hero_ai_lease() -> None:
+            if not state["hero_ai_suspended"]:
+                return
             try:
-                skills = getattr(options, "Skills", None)
-                skill_snapshot = (
-                    [bool(skills[index]) for index in range(len(skills))]
-                    if skills is not None
-                    else []
+                acquire_hero_ai_lease(
+                    state["hero_ai_email"],
+                    hero_ai_lease_owner,
+                    _GADGET_HERO_AI_LEASE_MS,
                 )
-
-                state["hero_ai_snapshot"] = {
-                    "account_email": account_email,
-                    "Following": bool(getattr(options, "Following", False)),
-                    "Avoidance": bool(getattr(options, "Avoidance", False)),
-                    "Looting": bool(getattr(options, "Looting", False)),
-                    "Targeting": bool(getattr(options, "Targeting", False)),
-                    "Combat": bool(getattr(options, "Combat", False)),
-                    "Skills": skill_snapshot,
-                }
-
-                # Stop every HeroAI action source that can steal control from a
-                # scripted gadget interaction. Remote InteractWithTarget already
-                # suspends HeroAI; this gives the local/leader account equivalent
-                # protection.
-                for option_name in (
-                    "Following",
-                    "Avoidance",
-                    "Looting",
-                    "Targeting",
-                    "Combat",
-                ):
-                    if hasattr(options, option_name):
-                        setattr(options, option_name, False)
-
-                if skills is not None:
-                    for index in range(len(skills)):
-                        skills[index] = False
-
-                GLOBAL_CACHE.ShMem.SetHeroAIOptionsByEmail(
-                    account_email,
-                    options,
-                )
-                state["hero_ai_suspended"] = True
-
+            except Exception as error:
                 _log(
                     "MoveAndInteractWithGadgetByID",
-                    "Temporarily suspended local HeroAI for gadget interaction.",
+                    f"Could not renew the HeroAI hold: {error}",
                     log=log,
+                    message_type=Console.MessageType.Warning,
                 )
-            except Exception:
-                state["hero_ai_snapshot"] = None
-                state["hero_ai_suspended"] = False
 
         def _restore_local_hero_ai() -> None:
             if not state["hero_ai_suspended"]:
-                state["hero_ai_snapshot"] = None
                 return
 
-            snapshot = state["hero_ai_snapshot"]
+            account_email = state["hero_ai_email"]
             state["hero_ai_suspended"] = False
-            state["hero_ai_snapshot"] = None
-
-            if not snapshot:
-                return
-
-            account_email = str(snapshot.get("account_email", "") or "").strip()
-            if not account_email:
-                return
+            state["hero_ai_email"] = ""
 
             try:
-                options = GLOBAL_CACHE.ShMem.GetHeroAIOptionsFromEmail(
-                    account_email
-                )
-                if options is None:
-                    return
-
-                for option_name in (
-                    "Following",
-                    "Avoidance",
-                    "Looting",
-                    "Targeting",
-                    "Combat",
-                ):
-                    if hasattr(options, option_name):
-                        setattr(
-                            options,
-                            option_name,
-                            bool(snapshot.get(option_name, False)),
-                        )
-
-                skills = getattr(options, "Skills", None)
-                skill_snapshot = list(snapshot.get("Skills", []) or [])
-                if skills is not None:
-                    for index in range(min(len(skills), len(skill_snapshot))):
-                        skills[index] = bool(skill_snapshot[index])
-
-                GLOBAL_CACHE.ShMem.SetHeroAIOptionsByEmail(
-                    account_email,
-                    options,
-                )
-
+                release_hero_ai_lease(account_email, hero_ai_lease_owner)
                 _log(
                     "MoveAndInteractWithGadgetByID",
                     "Restored local HeroAI state after gadget interaction.",
                     log=log,
                 )
-            except Exception:
-                # Interaction completion must never fail solely because HeroAI
-                # state restoration could not be written back.
-                pass
+            except Exception as error:
+                # Never fail the interaction over this: the lease is not renewed
+                # any more, so Messaging restores HeroAI when it expires.
+                _fail_log(
+                    "MoveAndInteractWithGadgetByID",
+                    f"Could not restore HeroAI now ({error}); it will be restored when its hold expires.",
+                )
 
         def _reset() -> None:
             _restore_local_hero_ai()
@@ -881,7 +833,7 @@ class BTAgents:
 
             state["settle_until"] = 0.0
 
-            state["hero_ai_snapshot"] = None
+            state["hero_ai_email"] = ""
             state["hero_ai_suspended"] = False
 
         def _stop_local_player() -> None:
@@ -1221,6 +1173,7 @@ class BTAgents:
             node: BehaviorTree.Node,
         ) -> BehaviorTree.NodeState:
             now = time.monotonic()
+            _renew_local_hero_ai_lease()
 
             if bool(
                 node.blackboard.get(
@@ -1745,8 +1698,27 @@ class BTAgents:
             _reset()
             return BehaviorTree.NodeState.FAILURE
 
+        class _GadgetInteractionNode(BehaviorTree.ActionNode):
+            def _tick_impl(self) -> BehaviorTree.NodeState:
+                try:
+                    return super()._tick_impl()
+                except Exception as error:
+                    _fail_log(
+                        "MoveAndInteractWithGadgetByID",
+                        f"Exception during gadget interaction: {type(error).__name__}: {error}",
+                    )
+                    _stop_local_player()
+                    _reset()
+                    return BehaviorTree.NodeState.FAILURE
+
+            def reset(self) -> None:
+                if state["phase"] != "find" or state["hero_ai_suspended"]:
+                    _stop_local_player()
+                _reset()
+                super().reset()
+
         return BehaviorTree(
-            BehaviorTree.ActionNode(
+            _GadgetInteractionNode(
                 name=(
                     "MoveAndInteractWithGadgetByID"
                     f"({gadget_id})"
@@ -1978,9 +1950,15 @@ class BTAgents:
             allowed_alive_enemies: int = 0,
             interact_interval_ms: int = 750,
             log: bool = False,
+            give_up_after_ms: int = 0,
         ) -> BehaviorTree:
             """
             Build a tree that repeatedly targets and interacts with enemies inside an area until it is clear.
+
+            A positive give_up_after_ms gives up on foes that can't be reached: past that long, the
+            foes' total health is checked every 20 s, and once it stops dropping while none of them
+            attacks or casts, they are left alone and the area counts as clear. Past five times that
+            long they are given up even if still losing health. 0 never gives up.
 
             Meta:
               Expose: true
@@ -1996,7 +1974,27 @@ class BTAgents:
                 "last_interact_ms": 0,
                 "last_target_id": 0,
                 "paused_for_looting": False,
+                "fight_start_ms": 0,
+                "progress_ms": 0,
+                "foe_hp": 0.0,
             }
+            given_up: set[int] = set()
+            progress_check_ms = 20000
+
+            def _fight_still_progressing(enemies: list[int], now: int) -> bool:
+                """Past give_up_after_ms: True while the foes keep losing health or one of them is acting."""
+                if now - state["fight_start_ms"] > 5 * give_up_after_ms:
+                    return False
+                if any(Agent.IsAttacking(agent_id) or Agent.IsCasting(agent_id) for agent_id in enemies):
+                    return True
+                if state["progress_ms"] and now - state["progress_ms"] < progress_check_ms:
+                    return True
+                hp = sum(float(Agent.GetHealth(agent_id) or 0.0) for agent_id in enemies)
+                first = state["progress_ms"] == 0
+                progressing = hp > 0 and (first or hp < state["foe_hp"] - 0.01)
+                state["foe_hp"] = hp
+                state["progress_ms"] = now
+                return progressing
 
             def _get_enemies_in_area() -> list[int]:
                 """
@@ -2011,7 +2009,7 @@ class BTAgents:
                   Notes: Filters dead enemies out before sorting by player distance.
                 """
                 enemy_array = list(RoutinesAgents.GetFilteredEnemyArray(x, y, radius) or [])
-                enemy_array = [agent_id for agent_id in enemy_array if Agent.IsAlive(agent_id)]
+                enemy_array = [agent_id for agent_id in enemy_array if Agent.IsAlive(agent_id) and agent_id not in given_up]
                 enemy_array.sort(key=lambda agent_id: Utils.Distance(Player.GetXY(), Agent.GetXY(agent_id)))
                 return enemy_array
 
@@ -2077,7 +2075,25 @@ class BTAgents:
                     )
                     state["last_target_id"] = 0
                     state["last_interact_ms"] = 0
+                    state["fight_start_ms"] = 0
+                    state["progress_ms"] = 0
                     return BehaviorTree.NodeState.SUCCESS
+
+                if give_up_after_ms > 0:
+                    if not state["fight_start_ms"]:
+                        state["fight_start_ms"] = now
+                    elif now - state["fight_start_ms"] > give_up_after_ms and not _fight_still_progressing(enemies, now):
+                        given_up.update(int(agent_id) for agent_id in enemies)
+                        _log(
+                            "ClearEnemiesInArea",
+                            f"Giving up on {len(enemies)} foe(s) near ({x}, {y}) after "
+                            f"{round((now - state['fight_start_ms']) / 1000)} s: they aren't losing health (out of reach).",
+                            log=True,
+                            message_type=Console.MessageType.Warning,
+                        )
+                        state["fight_start_ms"] = 0
+                        state["progress_ms"] = 0
+                        return BehaviorTree.NodeState.SUCCESS
 
                 target_id = enemies[0]
                 node.blackboard["clear_area_target_id"] = target_id

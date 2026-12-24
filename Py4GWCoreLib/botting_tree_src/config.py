@@ -260,8 +260,8 @@ class _BottingTreeConfig:
         model_id = int(model_id)
         return [
             (
-                f'ConsumableService:{model_id}',
-                lambda model_id=model_id: RoutinesBT.Upkeepers.ConsumableService(model_id),
+                f'ConsumableUpkeep:{model_id}',
+                lambda model_id=model_id: RoutinesBT.Consumables.Upkeep(model_id),
             )
         ]
 

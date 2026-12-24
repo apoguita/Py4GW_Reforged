@@ -688,7 +688,7 @@ class AgentLivingStruct(AgentStruct):
         ("h011C", c_uint32),
         ("energy", c_float),
         ("max_energy", c_uint32),
-        ("h0128", c_uint32), #overcast
+        ("h0128", c_uint32),
         ("hp_pips", c_float),
         ("h0130", c_uint32),
         ("hp", c_float),

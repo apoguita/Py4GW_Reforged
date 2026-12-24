@@ -103,6 +103,11 @@ CATALOG: "tuple[Category, ...]" = (
         listeners=(),
     ),
     Category(
+        key="heroes_and_pets", title="Heroes & Pets", icon="ICON_USERS",
+        # Custom category: rendered by heroes_and_pets.config_ui (Py4GWCoreLib.HeroesAndPets).
+        listeners=(),
+    ),
+    Category(
         key="camera", title="Camera", icon="ICON_CAMERA",
         # Custom category: rendered by camera_smoothing.config_ui.
         listeners=(),
