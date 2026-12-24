@@ -4,6 +4,7 @@ import Py4GW
 import PyImGui
 
 from .settings import Settings
+from .types import SkillNature
 from Py4GWCoreLib import Agent
 from Py4GWCoreLib import GLOBAL_CACHE
 from Py4GWCoreLib import ImGui
@@ -35,25 +36,6 @@ _USE_COOLDOWN_MS = 8000
 _AFTERCAST_MS = 500
 _CACHE_DELAY_MS = 8000
 
-_RES_SKILLS = {
-    2: "resurrection signet",
-    52: "rebirth",
-    58: "restore life",
-    247: "resurrection chant",
-    509: "we shall return!",
-    878: "flesh of my flesh",
-    894: "death pact signet",
-    1180: "lively was naomei",
-    1264: "sunspear rebirth signet",
-    1778: "signet of return",
-}
-_RES_SKILL_IDS = set(_RES_SKILLS.keys())
-# Skill ids GwAu3's mission and vanquish bots treat as resurrections ($RezSkillIDs), matched by
-# id only. Counted only while a bot holds the lease (lease_bot_policy), so the account setting
-# alone behaves as before.
-_GWAU3_RES_SKILL_IDS = {2, 268, 304, 305, 306, 314, 315, 791, 963, 1128, 1222, 1263, 1481, 1592, 1778}
-_RES_SKILL_NAMES = set(_RES_SKILLS.values())
-
 _BROADCAST_INTERVAL_MS = 1000
 
 # SetResurrectionScroll message payload (leader -> account command):
@@ -73,8 +55,7 @@ _explorable_entry_timer = Timer()
 
 _status_text = ""
 _res_cache: list[tuple[int, str, str]] = []
-# Res skill holders only a bot lease counts: this client's heroes, and skills matched only by
-# _GWAU3_RES_SKILL_IDS.
+# Res skill holders only a bot lease counts: this client's heroes.
 _lease_res_cache: list[tuple[int, str, str]] = []
 _cache_built = False
 _last_was_explorable = False
@@ -101,7 +82,7 @@ def lease_bot_policy(
 
     skip_if_res_available forces the "skip if a res skill is available" check on
     (False leaves the account setting in charge) and, while the lease holds, also
-    counts this client's heroes and GwAu3's res skill ids. enemies_within > 0 holds
+    counts this client's heroes. enemies_within > 0 holds
     the scroll while enemy_limit or more living enemies are within that range of the
     player (1: any enemy).
     """
@@ -184,24 +165,27 @@ def _get_same_party_accounts() -> list[AccountStruct]:
     )
 
 
-def _find_res_skill(skill_ids: list[int]) -> tuple[str, bool] | None:
-    """The res skill on a bar as (name, lease_only), or None. A skill the account setting
-    counts wins over one only the bot lease counts."""
-    lease_only: str | None = None
+def _is_res_skill(skill_id: int) -> bool:
+    """A resurrection skill as HeroAI's skill data marks it, the same data its combat uses."""
+    from .combat import custom_skill_data_handler
+
+    if not 0 < skill_id < custom_skill_data_handler.MaxSkillData:
+        return False
+    return custom_skill_data_handler.get_skill(skill_id).Nature == SkillNature.Resurrection.value
+
+
+def _find_res_skill(skill_ids: list[int]) -> str | None:
+    """The name of the first res skill on a bar, or None."""
     for skill_id in skill_ids:
-        skill_name = Skill.GetNameFromWiki(skill_id)
-        if skill_id in _RES_SKILL_IDS or skill_name.lower() in _RES_SKILL_NAMES:
-            return skill_name, False
-        if lease_only is None and skill_id in _GWAU3_RES_SKILL_IDS:
-            lease_only = skill_name
-    return (lease_only, True) if lease_only is not None else None
+        if _is_res_skill(skill_id):
+            return Skill.GetNameFromWiki(skill_id)
+    return None
 
 
 def _cache_holder(agent_id: int, name: str, skill_ids: list[int]) -> None:
-    found = _find_res_skill(skill_ids)
-    if found is not None:
-        skill_name, lease_only = found
-        (_lease_res_cache if lease_only else _res_cache).append((agent_id, name, skill_name))
+    skill_name = _find_res_skill(skill_ids)
+    if skill_name is not None:
+        _res_cache.append((agent_id, name, skill_name))
 
 
 def _build_res_cache() -> None:
@@ -255,10 +239,10 @@ def _build_res_cache() -> None:
                 for hero_skill in SkillBar.GetHeroSkillbar(hero_position) or []
                 if (skill_id := int(getattr(getattr(hero_skill, "id", None), "id", 0) or 0)) != 0
             ]
-            found = _find_res_skill(hero_skill_ids)
-            if found is not None:
+            skill_name = _find_res_skill(hero_skill_ids)
+            if skill_name is not None:
                 hero_name = Agent.GetNameByID(hero_agent_id) or f"Hero {hero_position}"
-                _lease_res_cache.append((hero_agent_id, hero_name, found[0]))
+                _lease_res_cache.append((hero_agent_id, hero_name, skill_name))
     except Exception as exc:
         # Only a bot lease counts heroes: carry on, so the account setting's cache is unaffected.
         ConsoleLog(MODULE_NAME, f"[Cache] Error reading hero skillbars: {exc}", Console.MessageType.Error)
