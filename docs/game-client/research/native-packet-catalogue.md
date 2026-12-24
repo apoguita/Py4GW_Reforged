@@ -16,7 +16,7 @@ Use the direction and header together. The executable contains 674 distinct pair
 
 ## Client behavior labels
 
-Ghidra analysis supports **65 descriptive labels** among the 222 records without a dictionary name. The other 157 remain unidentified. These labels describe the observed client code. They are not original protocol symbols. The two dictionary columns below remain unchanged.
+Ghidra analysis supports **72 descriptive labels** among the 222 records without a dictionary name. The other 150 remain unidentified. These labels describe the observed client code. They are not original protocol symbols. The two dictionary columns below remain unchanged.
 
 | Direction | Header | Descriptive label | Evidence from the client |
 |---|---|---|---|
@@ -39,6 +39,11 @@ Ghidra analysis supports **65 descriptive labels** among the 222 records without
 | CtoS | `0x0094` (148) | `LANGUAGE_SELECTION_FIRST_USE` | The language selector routes its first usage branch to this builder when the preference changes and a client flag permits it. |
 | CtoS | `0x0095` (149) | `LANGUAGE_SELECTION_SECOND_USE` | The same selector routes its second usage branch to a different builder with the selected language. |
 | CtoS | `0x0096` (150) | `TOURNAMENT_INSTANCE_REQUEST` | The caller checks the tournament and instance IDs. The request routine consults a timestamp and can suppress a repeat. |
+| CtoS | `0x00B6` (182) | `GUILD_INVITATION_ACCEPT` | The invitation list stores the returned transaction ID in its acceptance field. Both invitation variants use this builder with the selected invitation data. |
+| CtoS | `0x00B7` (183) | `GUILD_INVITATION_ALTERNATE_RESPONSE` | The other invitation list action submits the same invitation fields through a distinct builder without setting the acceptance field. The specific outcome is unresolved. |
+| CtoS | `0x00B9` (185) | `GUILD_ALLIANCE_SELECTED_GUILD_ID` | The alliance dialog passes the selected guild ID through the transaction dispatcher. The builder pairs that ID with the transaction ID. |
+| CtoS | `0x00BC` (188) | `GUILD_ALLIANCE_TRANSACTION_ONLY` | This alliance dialog branch supplies no target operand. The builder includes only the transaction ID after the header. |
+| CtoS | `0x00BF` (191) | `GUILD_ALLIANCE_TEXT_AND_MODE` | The alliance dialog routes text derived from the selection to a bounded wide string copy. Two dispatcher branches share this builder and supply different mode values. |
 | CtoS | `0x00C0` (192) | `CHARACTER_VOTE` | The caller checks the vote range. The builder pairs a text field with the vote value. |
 | StoC | `0x0011` (17) | `ACCOUNT_UNLOCK_ENTRY_REMOVAL` | The account unlock routine removes the matching entry and decreases the list count. |
 | StoC | `0x0019` (25) | `ACCOUNT_UNLOCK_LIST_UPDATE` | The handler copies a counted list and the account unlock routine updates the entry and posts a notification. |
@@ -83,6 +88,8 @@ Ghidra analysis supports **65 descriptive labels** among the 222 records without
 | StoC | `0x01B4` (436) | `PARTY_INDEXED_ENTRY` | The party routine copies the incoming fields into a record and stores it at the supplied index. |
 | StoC | `0x01B9` (441) | `CONDITIONAL_TEXT_NOTIFICATION` | The handler resolves a text entry, sends it to the coded chat log when available and posts a separate notification with the incoming selection. |
 | StoC | `0x01D4` (468) | `PARTY_ASSEMBLY_COMPLETE` | The party routine checks the pending party ID, installs the assembled record and clears the pending reference. |
+| StoC | `0x01E4` (484) | `PARTY_PROMPT_BY_ID` | The handler resolves a value by ID and includes both in the same party prompt event used by the text lookup path. |
+| StoC | `0x01E5` (485) | `PARTY_PROMPT_INLINE_DATA` | The handler forwards a pointer to inline packet data in the party prompt event. It clears the same state bit as the ID and text lookup paths. |
 | StoC | `0x01E6` (486) | `PARTY_PROMPT_TEXT_LOOKUP` | The party routine clears a pending flag, looks up text by the incoming index and includes it in a prompt event. |
 | StoC | `0x01E7` (487) | `PARTY_TEXT_NOTIFICATION` | The party routine translates an incoming text index and emits an event distinct from the prompt used by 486. |
 
