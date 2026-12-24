@@ -16,20 +16,29 @@ Use the direction and header together. The executable contains 674 distinct pair
 
 ## Client behavior labels
 
-Ghidra analysis supports **51 descriptive labels** among the 222 records without a dictionary name. The other 171 remain unidentified. These labels describe the observed client code. They are not original protocol symbols. The two dictionary columns below remain unchanged.
+Ghidra analysis supports **65 descriptive labels** among the 222 records without a dictionary name. The other 157 remain unidentified. These labels describe the observed client code. They are not original protocol symbols. The two dictionary columns below remain unchanged.
 
 | Direction | Header | Descriptive label | Evidence from the client |
 |---|---|---|---|
+| CtoS | `0x0004` (4) | `TRADE_STATE_REQUEST` | The trade state machine reaches this header-only builder after a state check and records a pending state. The exact action is unresolved. |
+| CtoS | `0x0013` (19) | `QUEST_LOG_STATE_RESET` | The quest log path resets a local field to the unset value and posts a notification before invoking the header-only builder. |
 | CtoS | `0x0036` (54) | `GUILD_REGISTRATION_REQUEST` | The guild registration screen checks the registration service and forwards a selection and two text fields to the builder. |
+| CtoS | `0x0065` (101) | `BOOK_ITEM_REFERENCE` | The book interface passes an item ID through an item-table check to this single-ID builder. |
 | CtoS | `0x0066` (102) | `SOURCE_AND_TARGET_ITEM_IDS` | The caller validates two distinct item roles and passes both IDs to the record builder. |
 | CtoS | `0x0067` (103) | `ITEM_INVENTORY_PAGE` | The caller checks the source item and page, then passes the selected page and inventory context to the builder. |
 | CtoS | `0x006A` (106) | `ITEM_DYE_MIX` | The caller validates the destination item and dye count. The builder copies the dye list into the record. |
+| CtoS | `0x0070` (112) | `INVENTORY_OR_TRADE_ITEM_REFERENCE` | Inventory bag and trade cart paths call the same item validator and pass one item ID to this builder. |
 | CtoS | `0x007F` (127) | `UPGRADE_ITEM_REFERENCE` | The caller requires an existing upgrade item and passes its ID to the builder. |
 | CtoS | `0x0080` (128) | `TARGET_INVENTORY_AND_ITEM` | The caller validates the target inventory and item. The builder carries both identifiers. |
+| CtoS | `0x0085` (133) | `EQUIPMENT_SPECIFICATION_REQUEST` | The template save path resolves an inventory and clears its equipment specification readiness flag before submitting the inventory ID. Incoming 348 sets the flag. |
 | CtoS | `0x0086` (134) | `PVP_ITEM_EQUIPMENT_SELECTION` | The caller validates a PvP item index, unlocks and equipment slot. The builder copies the selected unlocks. |
+| CtoS | `0x008D` (141) | `BOARD_CYCLE_LOOKUP` | The board interface passes a cycle selection to a two-key lookup. A recent cache hit bypasses this builder. |
 | CtoS | `0x008E` (142) | `OBSERVED_GAME_KEY` | The caller looks up a game key in the observation table and forwards that key to the builder. |
 | CtoS | `0x0092` (146) | `MISSION_MASK_SUBMISSION` | The mission manager passes its mask size and buffer to a builder that checks the mission mask length. |
 | CtoS | `0x0093` (147) | `QUEUED_MISSION_ID` | The mission manager compares incoming mission entries, queues IDs and passes the next queued ID to this builder. |
+| CtoS | `0x0094` (148) | `LANGUAGE_SELECTION_FIRST_USE` | The language selector routes its first usage branch to this builder when the preference changes and a client flag permits it. |
+| CtoS | `0x0095` (149) | `LANGUAGE_SELECTION_SECOND_USE` | The same selector routes its second usage branch to a different builder with the selected language. |
+| CtoS | `0x0096` (150) | `TOURNAMENT_INSTANCE_REQUEST` | The caller checks the tournament and instance IDs. The request routine consults a timestamp and can suppress a repeat. |
 | CtoS | `0x00C0` (192) | `CHARACTER_VOTE` | The caller checks the vote range. The builder pairs a text field with the vote value. |
 | StoC | `0x0011` (17) | `ACCOUNT_UNLOCK_ENTRY_REMOVAL` | The account unlock routine removes the matching entry and decreases the list count. |
 | StoC | `0x0019` (25) | `ACCOUNT_UNLOCK_LIST_UPDATE` | The handler copies a counted list and the account unlock routine updates the entry and posts a notification. |
@@ -54,6 +63,8 @@ Ghidra analysis supports **51 descriptive labels** among the 222 records without
 | StoC | `0x00D1` (209) | `SKILL_COUNTER_PAIR_SET` | The skill routine matches an entry and sets both counters to the supplied value. |
 | StoC | `0x00D2` (210) | `SKILL_COUNTER_PAIR_REDUCTION` | The skill routine clears both counters on a match and reduces the other active counters with a zero floor. |
 | StoC | `0x00D6` (214) | `SKILL_COPY_REPLACEMENT` | The routine checks distinct source and target skills, validates the copy index and updates the skill inventory. |
+| StoC | `0x010F` (271) | `PROP_COLOR_UPDATE` | A nonzero color ID goes through the color lookup before the prop update. Zero takes the alternate path. |
+| StoC | `0x0114` (276) | `GADGET_TEAM_TOKEN` | The handler selects a gadget and the client validates the incoming team token before applying a conditional update. |
 | StoC | `0x0116` (278) | `GUILD_ALLIANCE_RANK_DATA` | The handler looks up a guild, forwards its data to the alliance routine and identifies the rank in its diagnostic. |
 | StoC | `0x012F` (303) | `CONDITIONAL_CHAT_LOG_ENTRY` | The handler copies two text fields. A nonempty first field causes it to format a message and pass it to the coded chat log routine. |
 | StoC | `0x0151` (337) | `INVENTORY_REFERENCE_UPDATE` | The handler looks up an optional entry, then stores the resolved reference or a null value in the selected inventory. |
@@ -68,6 +79,9 @@ Ghidra analysis supports **51 descriptive labels** among the 222 records without
 | StoC | `0x0174` (372) | `TOURNAMENT_TIMED_RECORD` | The handler assembles a record, computes a time value against the client clock and passes the result to the tournament manager. |
 | StoC | `0x0175` (373) | `TOURNAMENT_LIST_APPEND` | The tournament routine populates a record, appends it to a list and increments its count. |
 | StoC | `0x0179` (377) | `TOURNAMENT_LIST_REINDEX` | The tournament routine uses the incoming selection to rebuild a list, updates entry positions and posts a notification. |
+| StoC | `0x01B3` (435) | `PARTY_SELECTION_UPDATE` | The party client resolves a default or indexed party and stores the selected reference. A second field controls the notification. |
+| StoC | `0x01B4` (436) | `PARTY_INDEXED_ENTRY` | The party routine copies the incoming fields into a record and stores it at the supplied index. |
+| StoC | `0x01B9` (441) | `CONDITIONAL_TEXT_NOTIFICATION` | The handler resolves a text entry, sends it to the coded chat log when available and posts a separate notification with the incoming selection. |
 | StoC | `0x01D4` (468) | `PARTY_ASSEMBLY_COMPLETE` | The party routine checks the pending party ID, installs the assembled record and clears the pending reference. |
 | StoC | `0x01E6` (486) | `PARTY_PROMPT_TEXT_LOOKUP` | The party routine clears a pending flag, looks up text by the incoming index and includes it in a prompt event. |
 | StoC | `0x01E7` (487) | `PARTY_TEXT_NOTIFICATION` | The party routine translates an incoming text index and emits an event distinct from the prompt used by 486. |
