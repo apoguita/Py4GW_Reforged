@@ -16,7 +16,7 @@ Use the direction and header together. The executable contains 674 distinct pair
 
 ## Client behavior labels
 
-Ghidra analysis supports **79 descriptive labels** among the 222 records without a dictionary name. The other 143 remain unidentified. These labels describe the observed client code. They are not original protocol symbols. The two dictionary columns below remain unchanged.
+Ghidra analysis supports **95 descriptive labels** among the 222 records without a dictionary name. The other 127 remain unidentified. These labels describe the observed client code. They are not original protocol symbols. The two dictionary columns below remain unchanged.
 
 | Direction | Header | Descriptive label | Evidence from the client |
 |---|---|---|---|
@@ -91,10 +91,26 @@ Ghidra analysis supports **79 descriptive labels** among the 222 records without
 | StoC | `0x0174` (372) | `TOURNAMENT_TIMED_RECORD` | The handler assembles a record, computes a time value against the client clock and passes the result to the tournament manager. |
 | StoC | `0x0175` (373) | `TOURNAMENT_LIST_APPEND` | The tournament routine populates a record, appends it to a list and increments its count. |
 | StoC | `0x0179` (377) | `TOURNAMENT_LIST_REINDEX` | The tournament routine uses the incoming selection to rebuild a list, updates entry positions and posts a notification. |
+| StoC | `0x0183` (387) | `MISSION_CONFIG_SCALAR_ENTRY` | The mission configuration routine stores a single value in a new entry and links it into the configuration collection. |
+| StoC | `0x0184` (388) | `MISSION_CONFIG_TEXT_ENTRY` | The parallel configuration routine copies a bounded wide string into the entry before linking it. |
+| StoC | `0x019A` (410) | `CHARACTER_MAP_AND_DISTRICT_STATE` | The client sets the player number, district, language and observer map fields. A branch also sets the current map ID and type. |
+| StoC | `0x019E` (414) | `OBSERVER_MATCH_LIST_ENTRY` | The observer routine allocates and links a record in the character's observer match collection. |
+| StoC | `0x01A7` (423) | `MISSION_SCORE_ENTRY_UPDATE` | The mission score routine populates an indexed entry from the packet fields and the handler announces the update. |
+| StoC | `0x01A8` (424) | `MISSION_SCORE_ENTRY_REMOVE` | The handler uses the same score collection, clears the indexed slot and announces the index. |
+| StoC | `0x01A9` (425) | `MISSION_SCORE_TIMER_RESUME` | For a timed score entry with a stored elapsed value, the client converts it to a running timestamp. Already running entries only report elapsed time locally. |
+| StoC | `0x01AD` (429) | `MISSION_TEAM_ACCOUNT_PARTY_DETAILS` | The team routine requires an account party and stores two values and a bounded string on its detail record. |
+| StoC | `0x01B1` (433) | `DISTRICT_NUMBER_UPDATE` | The handler replaces the character's district number and passes the new value to a notification. |
 | StoC | `0x01B3` (435) | `PARTY_SELECTION_UPDATE` | The party client resolves a default or indexed party and stores the selected reference. A second field controls the notification. |
 | StoC | `0x01B4` (436) | `PARTY_INDEXED_ENTRY` | The party routine copies the incoming fields into a record and stores it at the supplied index. |
+| StoC | `0x01B6` (438) | `PARTY_LIST_TEXT_ENTRY_ADD` | The client allocates a party list record with text and numeric fields and inserts it into an indexed slot. |
+| StoC | `0x01B8` (440) | `PARTY_LIST_ENTRY_REMOVE` | The handler clears an indexed slot in the same party list, releases the record and notifies listeners. |
 | StoC | `0x01B9` (441) | `CONDITIONAL_TEXT_NOTIFICATION` | The handler resolves a text entry, sends it to the coded chat log when available and posts a separate notification with the incoming selection. |
+| StoC | `0x01CC` (460) | `PARTY_PLAYER_APPEND` | The client appends a player to the selected party, stores the login number and initializes the connected and ticked flags. |
+| StoC | `0x01CD` (461) | `PARTY_PLAYER_STATE_THIRD_BIT_CLEAR` | The handler locates a party member by login number and clears the third state bit. Its gameplay meaning is unconfirmed. |
+| StoC | `0x01CE` (462) | `PARTY_PLAYER_STATE_THIRD_BIT_SET` | The paired handler locates a party member by login number and sets the third state bit. Its gameplay meaning is unconfirmed. |
 | StoC | `0x01D4` (468) | `PARTY_ASSEMBLY_COMPLETE` | The party routine checks the pending party ID, installs the assembled record and clears the pending reference. |
+| StoC | `0x01E2` (482) | `PARTY_SEARCH_SIZE_AND_HERO_COUNT` | The client writes the party size and hero count on an existing search entry and sends a size change notification. |
+| StoC | `0x01E3` (483) | `PARTY_SEARCH_TYPE_AND_HARD_MODE` | The handler compares search type and hard mode separately and reports only the fields that changed. |
 | StoC | `0x01E4` (484) | `PARTY_PROMPT_BY_ID` | The handler resolves a value by ID and includes both in the same party prompt event used by the text lookup path. |
 | StoC | `0x01E5` (485) | `PARTY_PROMPT_INLINE_DATA` | The handler forwards a pointer to inline packet data in the party prompt event. It clears the same state bit as the ID and text lookup paths. |
 | StoC | `0x01E6` (486) | `PARTY_PROMPT_TEXT_LOOKUP` | The party routine clears a pending flag, looks up text by the incoming index and includes it in a prompt event. |
