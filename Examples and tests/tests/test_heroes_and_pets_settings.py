@@ -30,6 +30,14 @@ class FakeSettings:
     def __init__(self, name: str, scope: str = "account") -> None:
         self.data: dict[str, dict[str, str]]
 
+    ready = True
+
+    def is_ready(self) -> bool:
+        return FakeSettings.ready
+
+    def has(self, section: str, key: str) -> bool:
+        return key.lower() in self.data.get(section, {})
+
     def keys(self, section: str) -> list[str]:
         return list(self.data.get(section, {}))
 
@@ -76,6 +84,7 @@ settings_module: Any = _load_settings_module()
 class HeroesAndPetsSettingsTests(unittest.TestCase):
     def setUp(self) -> None:
         FakeSettings.documents.clear()
+        FakeSettings.ready = True
 
     def _old(self) -> FakeSettings:
         return FakeSettings("Widgets/Config/HeroHelper.ini", "global")
@@ -124,6 +133,46 @@ class HeroesAndPetsSettingsTests(unittest.TestCase):
         self.assertEqual(new.get_str("Heroes", "smart_honor_enabled"), "true")
         self.assertEqual(new.get_str("Pets", "target_sync_enabled"), "false")
         self.assertNotIn("pet_target_sync_enabled", new.keys("Heroes"))
+
+
+class EnabledSwitchTests(unittest.TestCase):
+    """The per-account switches that replace the Hero Helper and Pet Helper widget on/off."""
+
+    def setUp(self) -> None:
+        FakeSettings.documents.clear()
+        FakeSettings.ready = True
+
+    def _widget_manager(self) -> FakeSettings:
+        return FakeSettings("Widgets/WidgetManager/WidgetManager.ini", "account")
+
+    def test_switch_is_seeded_from_the_old_widget_on_off(self) -> None:
+        self._widget_manager().set("Widget:Automation\\Enhancements/Pet Helper.py", "enabled", "True")
+
+        self.assertTrue(settings_module.is_enabled(settings_module.PETS))
+        self.assertFalse(settings_module.is_enabled(settings_module.HEROES))
+
+    def test_seeded_value_is_kept_after_the_old_widget_state_changes(self) -> None:
+        manager = self._widget_manager()
+        manager.set("Widget:Automation\\Enhancements/HeroHelper.py", "enabled", "True")
+        self.assertTrue(settings_module.is_enabled(settings_module.HEROES))
+
+        manager.set("Widget:Automation\\Enhancements/HeroHelper.py", "enabled", "False")
+
+        self.assertTrue(settings_module.is_enabled(settings_module.HEROES))
+
+    def test_set_enabled_is_stored_per_account(self) -> None:
+        settings_module.set_enabled(settings_module.HEROES, True)
+
+        self.assertTrue(settings_module.is_enabled(settings_module.HEROES))
+        account = FakeSettings(settings_module.SETTINGS_FILE, "account")
+        self.assertEqual(account.get_str("Enabled", "heroes"), "True")
+
+    def test_nothing_runs_or_is_seeded_before_the_account_document_is_ready(self) -> None:
+        FakeSettings.ready = False
+        self._widget_manager().set("Widget:Automation\\Enhancements/HeroHelper.py", "enabled", "True")
+
+        self.assertFalse(settings_module.is_enabled(settings_module.HEROES))
+        self.assertFalse(FakeSettings(settings_module.SETTINGS_FILE, "account").has("Enabled", "heroes"))
 
 
 if __name__ == "__main__":

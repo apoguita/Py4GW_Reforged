@@ -1,19 +1,25 @@
-from Py4GWCoreLib import *
-from Py4GWCoreLib.HeroesAndPets import HeroesAndPets, Heroes, set_hero_behaviour
+"""Hero Helper and Pet Helper settings, hosted by the System Settings "Heroes & Pets" category.
+
+The hero page is Hero Helper's configuration window, moved here unchanged when the widget
+was retired; the logic and the settings it edits live in Py4GWCoreLib.HeroesAndPets.
+"""
+
 import os
 
-MODULE_NAME = "Hero Helper"
-MODULE_ICON = "Assets/Textures/Module_Icons/Hero Helper.png"
+import PyImGui
+import PySystem
+
+from Py4GWCoreLib import ImGui
+from Py4GWCoreLib import Skill
+from Py4GWCoreLib import Utils
+from Py4GWCoreLib.GlobalCache import GLOBAL_CACHE
+from Py4GWCoreLib.HeroesAndPets import HeroesAndPets, Heroes, set_hero_behaviour
+from Py4GWCoreLib.ImGui_src.IconsFontAwesome5 import IconsFontAwesome5
 
 root_directory = PySystem.Console.get_projects_path()
-
-# The hero logic and its settings live in the library (Py4GWCoreLib.HeroesAndPets);
-# this widget runs it each frame and is its settings window.
 widget_config = HeroesAndPets.settings()
-config_module = ImGui.WindowModule(f"Config {MODULE_NAME}", window_name="Hero Helper Configuration", window_size=(300, 175), window_flags=PyImGui.WindowFlags.NoFlag)
 
-# Window geometry delegated to ImGui native persistence
-config_module.window_size = (620, 460)
+_MUTED = (0.60, 0.60, 0.65, 1.0)
 
 
 class Helper:
@@ -448,87 +454,55 @@ def draw_options_window():
         Helper.log_event(message=f"Hero Follow {'Enabled' if new_state else 'Disabled'}")
     widget_config.smart_follow_toggled = new_state
 
-def draw_embedded_window():
-    # Embedded sidebar/party-frame config UI intentionally disabled.
-    # All configuration is now exposed through configure().
-    return
 
-def configure():
-    global widget_config, config_module
-       
-    if config_module.first_run:
-        PyImGui.set_next_window_size(config_module.window_size[0], config_module.window_size[1])
-        # Window position delegated to ImGui native persistence
-        config_module.first_run = False
-        
-    if PyImGui.begin(config_module.window_name, config_module.window_flags):
-        PyImGui.text_colored(f"{IconsFontAwesome5.ICON_COG} Hero Helper", Utils.ColorToTuple(Utils.RGBToColor(255, 210, 120, 255)))
-        PyImGui.same_line(0, 8)
-        PyImGui.text_disabled("Configuration Center")
-        PyImGui.separator()
-
-        if PyImGui.begin_tab_bar("Hero Helper Root Tabs"):
-            if PyImGui.begin_tab_item(f"{IconsFontAwesome5.ICON_SLIDERS_H} Controls"):
-                if PyImGui.begin_child("##herohelper_controls_panel", size=(0, 0), border=True, flags=0):
-                    draw_options_window()
-                    PyImGui.end_child()
-                PyImGui.end_tab_item()
-
-            if PyImGui.begin_tab_item(f"{IconsFontAwesome5.ICON_TOOLS} Configuration"):
-                if PyImGui.begin_child("##herohelper_config_panel", size=(0, 0), border=True, flags=0):
-                    draw_config_tabs(widget_config)
-                    PyImGui.end_child()
-                PyImGui.end_tab_item()
-
-            PyImGui.end_tab_bar()
-
-        # Window geometry delegated to ImGui native persistence
-
-    PyImGui.end()
-    
-def tooltip():
-    PyImGui.begin_tooltip()
-
-    # Title
-    title_color = Color(255, 200, 100, 255)
-    ImGui.push_font("Regular", 20)
-    PyImGui.text_colored("HeroHelper", title_color.to_tuple_normalized())
-    ImGui.pop_font()
-    PyImGui.spacing()
+def _draw_enabled(label: str, enabled: bool, set_enabled) -> bool:
+    new_enabled = PyImGui.checkbox(label, enabled)
+    if new_enabled != enabled:
+        set_enabled(new_enabled)
+    if not new_enabled:
+        PyImGui.text_colored("Off on this account. The settings below are kept.", _MUTED)
     PyImGui.separator()
+    return new_enabled
 
-    # Description
-    PyImGui.text("An advanced reactive combat assistant that enhances Guild Wars heroes")
-    PyImGui.text("with high-level logic for interrupts, cleansing, and elite skill")
-    PyImGui.text("management. It automates critical support roles for the party.")
+
+def _draw_hero_controls() -> None:
+    _draw_enabled("Enable Hero Helper##heroes_enabled", HeroesAndPets.heroes_enabled(), HeroesAndPets.set_heroes_enabled)
+    draw_options_window()
+    widget_config.save_if_changed()
+
+
+def _draw_hero_configuration() -> None:
+    draw_config_tabs(widget_config)
+    widget_config.save_if_changed()
+
+
+def _draw_pets() -> None:
+    PyImGui.text_wrapped("Keeps your pet on your enemy target: Fight on your target, back to Guard "
+                         "when you drop it. The ON/OFF button on the game's pet window toggles the same option.")
     PyImGui.spacing()
-
-    # Features
-    PyImGui.text_colored("Features:", title_color.to_tuple_normalized())
-    PyImGui.bullet_text("Smart Interrupt: High-speed automated interrupts on enemy casters")
-    PyImGui.bullet_text("Condition/Hex: Priority-based cleansing of dangerous debuffs")
-    PyImGui.bullet_text("Elite Management: Optimized logic for BiP, Soul Twisting, and SoS")
-    PyImGui.bullet_text("Buff Maintenance: Automated upkeep of Splinter Weapon, Honor, and Life Bond")
-    PyImGui.bullet_text("Smart Healing: Ally/Pet healing that excludes minions from targeting")
-    PyImGui.bullet_text("Action Queue: Sequential skill execution to prevent animation canceling")
-    PyImGui.bullet_text("Status HUD: Embedded window showing real-time hero state and toggles")
-
-    PyImGui.spacing()
-    PyImGui.separator()
-    PyImGui.spacing()
-
-    # Credits
-    PyImGui.text_colored("Credits:", title_color.to_tuple_normalized())
-    PyImGui.bullet_text("Developed by Torx")
-    PyImGui.bullet_text("Contributors: Apo, TyanNuttall, Wick-Divinus, Greg-76")
-
-    PyImGui.end_tooltip()
+    _draw_enabled("Enable Pet Helper##pets_enabled", HeroesAndPets.pets_enabled(), HeroesAndPets.set_pets_enabled)
+    synced = PyImGui.checkbox("Keep pet on my target##pet_target_sync", widget_config.pet_target_sync_enabled)
+    if synced != widget_config.pet_target_sync_enabled:
+        widget_config.pet_target_sync_enabled = synced
+        widget_config.save_if_changed()
 
 
+_HERO_HELP = (
+    "Reactive combat assistant for your heroes: interrupts, condition and hex cleansing, "
+    "elite skill management (BiP, Soul Twisting, SoS), buff upkeep (Splinter Weapon, Honor, "
+    "Life Bond) and hero follow.\n\n"
+    "Developed by Torx. Contributors: Apo, TyanNuttall, Wick-Divinus, Greg-76."
+)
+_PET_HELP = (
+    "Synchronizes your Ranger pet with your actions so it attacks your current target, "
+    "switching between Guard and Fight.\n\n"
+    "Developed by Zilvereyes. Contributors: Apo."
+)
 
-def main():
-    HeroesAndPets.update_heroes()
-    return True
 
-if __name__ == "__main__":
-    main()
+def add_sections(win, group) -> None:
+    """Add Hero Helper (tabbed, as its old window) and Pet Helper to the Heroes & Pets category."""
+    win.add_section(group, "Hero Helper", help=_HERO_HELP)
+    win.add_tab("Hero Helper", "Controls", _draw_hero_controls)
+    win.add_tab("Hero Helper", "Configuration", _draw_hero_configuration)
+    win.add_section(group, "Pet Helper", _draw_pets, help=_PET_HELP)

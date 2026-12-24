@@ -8,7 +8,7 @@ from typing import Any
 
 
 ROOT = Path(__file__).resolve().parents[3]
-HERO_HELPER = ROOT / "Widgets" / "Automation" / "Enhancements" / "HeroHelper.py"
+HERO_HELPER = ROOT / "Py4GWCoreLib" / "py4gwcorelib_src" / "system_settings" / "heroes_and_pets" / "config_ui.py"
 HEROES = ROOT / "Py4GWCoreLib" / "HeroesAndPets" / "heroes.py"
 
 

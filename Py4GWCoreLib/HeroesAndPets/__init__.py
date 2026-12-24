@@ -12,11 +12,14 @@ from . import heroes as heroes
 from . import pets as pets
 from .heroes import Heroes, set_hero_behaviour
 from .pets import Pets
-from .settings import HeroesAndPetsSettings, get_settings
+from .settings import HEROES, PETS, HeroesAndPetsSettings, get_settings, is_enabled, set_enabled
 
 
 class HeroesAndPets:
-    """Entry point for scripts: settings, the hero and pet commands, and the per-frame update."""
+    """Entry point for scripts: settings, the hero and pet commands, and the per-frame update.
+
+    System Settings runs the update each frame for whichever part is enabled on the account.
+    """
 
     Heroes = Heroes
     Pets = Pets
@@ -24,6 +27,22 @@ class HeroesAndPets:
     @staticmethod
     def settings() -> HeroesAndPetsSettings:
         return get_settings()
+
+    @staticmethod
+    def heroes_enabled() -> bool:
+        return is_enabled(HEROES)
+
+    @staticmethod
+    def set_heroes_enabled(enabled: bool) -> None:
+        set_enabled(HEROES, enabled)
+
+    @staticmethod
+    def pets_enabled() -> bool:
+        return is_enabled(PETS)
+
+    @staticmethod
+    def set_pets_enabled(enabled: bool) -> None:
+        set_enabled(PETS, enabled)
 
     @staticmethod
     def set_hero_behaviour(behaviour: int) -> None:

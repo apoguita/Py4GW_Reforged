@@ -198,6 +198,35 @@ class HeroesAndPetsSettings:
             self.save()
 
 
+# Whether the heroes and the pet part run, per account, like the widget on/off they replace.
+# The options above stay global, as Hero Helper kept them.
+ENABLED_SECTION = "Enabled"
+HEROES = "heroes"
+PETS = "pets"
+
+# Where the widget manager kept each old widget's on/off, read once to seed the switches.
+_WIDGET_MANAGER_FILE = "Widgets/WidgetManager/WidgetManager.ini"
+_OLD_WIDGET_SECTIONS = {
+    HEROES: "Widget:Automation\\Enhancements/HeroHelper.py",
+    PETS: "Widget:Automation\\Enhancements/Pet Helper.py",
+}
+
+
+def is_enabled(part: str) -> bool:
+    """True when ``part`` (HEROES or PETS) runs on this account; False until the account is known."""
+    document = Settings(SETTINGS_FILE, "account")
+    if not document.is_ready():
+        return False
+    if not document.has(ENABLED_SECTION, part):
+        old = Settings(_WIDGET_MANAGER_FILE, "account")
+        document.set(ENABLED_SECTION, part, old.get_bool(_OLD_WIDGET_SECTIONS[part], "enabled", False))
+    return document.get_bool(ENABLED_SECTION, part, False)
+
+
+def set_enabled(part: str, enabled: bool) -> None:
+    Settings(SETTINGS_FILE, "account").set(ENABLED_SECTION, part, bool(enabled))
+
+
 _settings: HeroesAndPetsSettings | None = None
 
 
