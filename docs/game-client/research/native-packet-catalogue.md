@@ -16,7 +16,7 @@ Use the direction and header together. The executable contains 674 distinct pair
 
 ## Client behavior labels
 
-Ghidra analysis supports **20 descriptive labels** among the 222 records without a dictionary name. The other 202 remain unidentified. These labels describe the observed client code. They are not original protocol symbols. The two dictionary columns below remain unchanged.
+Ghidra analysis supports **30 descriptive labels** among the 222 records without a dictionary name. The other 192 remain unidentified. These labels describe the observed client code. They are not original protocol symbols. The two dictionary columns below remain unchanged.
 
 | Direction | Header | Descriptive label | Evidence from the client |
 |---|---|---|---|
@@ -27,19 +27,29 @@ Ghidra analysis supports **20 descriptive labels** among the 222 records without
 | CtoS | `0x0080` (128) | `TARGET_INVENTORY_AND_ITEM` | The caller validates the target inventory and item. The builder carries both identifiers. |
 | CtoS | `0x0086` (134) | `PVP_ITEM_EQUIPMENT_SELECTION` | The caller validates a PvP item index, unlocks and equipment slot. The builder copies the selected unlocks. |
 | CtoS | `0x008E` (142) | `OBSERVED_GAME_KEY` | The caller looks up a game key in the observation table and forwards that key to the builder. |
+| CtoS | `0x0093` (147) | `QUEUED_MISSION_ID` | The mission manager compares incoming mission entries, queues IDs and passes the next queued ID to this builder. |
 | CtoS | `0x00C0` (192) | `CHARACTER_VOTE` | The caller checks the vote range. The builder pairs a text field with the vote value. |
 | StoC | `0x0011` (17) | `ACCOUNT_UNLOCK_ENTRY_REMOVAL` | The account unlock routine removes the matching entry and decreases the list count. |
+| StoC | `0x0019` (25) | `ACCOUNT_UNLOCK_LIST_UPDATE` | The handler copies a counted list and the account unlock routine updates the entry and posts a notification. |
 | StoC | `0x0023` (35) | `AGENT_POSITION_SYNC_CHECK` | The handler checks an agent and compares local state with the incoming value. A mismatch can trigger a position diagnostic. |
+| StoC | `0x0026` (38) | `AGENT_MOVEMENT_FLAGS_UPDATE` | The handler resolves the agent and passes the incoming flags to a routine that checks movement state and merges selected bits. |
 | StoC | `0x0032` (50) | `ACCOUNT_NAME_DATA_UPDATE` | The handler forwards six values to a routine that updates account name data and issues a notification. |
 | StoC | `0x007A` (122) | `SERVER_HINT` | The handler passes a hint ID and content to a UI routine that rejects client-only hint IDs. |
 | StoC | `0x0116` (278) | `GUILD_ALLIANCE_RANK_DATA` | The handler looks up a guild, forwards its data to the alliance routine and identifies the rank in its diagnostic. |
+| StoC | `0x012F` (303) | `CONDITIONAL_CHAT_LOG_ENTRY` | The handler copies two text fields. A nonempty first field causes it to format a message and pass it to the coded chat log routine. |
+| StoC | `0x0151` (337) | `INVENTORY_REFERENCE_UPDATE` | The handler looks up an optional entry, then stores the resolved reference or a null value in the selected inventory. |
 | StoC | `0x0152` (338) | `INVENTORY_ITEM_SWAP` | The handler resolves two items. The inventory routine takes each item out of its original location and puts it in the other location. |
+| StoC | `0x0155` (341) | `ITEM_FIELD_SET` | The handler passes an item ID and a supplied value to the item setter, then notifies the client. The field meaning is unresolved. |
+| StoC | `0x0156` (342) | `ITEM_FIELD_CLEAR` | The handler calls the same item setter as 341 with zero and notifies the client when the item exists. |
 | StoC | `0x0158` (344) | `ITEM_MARKET_ENTRY_UPDATE` | The market routine selects an entry by index, stores the incoming value and issues a notification. |
 | StoC | `0x015C` (348) | `EQUIPMENT_SPECIFICATION_UPDATE` | The handler copies a counted list into equipment state and calls the equipment specification routine. |
 | StoC | `0x015E` (350) | `ITEM_FILE_REFERENCE` | The item handler checks a file ID, reports the type on failure and forwards the file reference with the item data. |
 | StoC | `0x0173` (371) | `TOURNAMENT_STATE_RESET` | The tournament routine looks up an entry, clears its state and notifies the client. |
 | StoC | `0x0175` (373) | `TOURNAMENT_LIST_APPEND` | The tournament routine populates a record, appends it to a list and increments its count. |
+| StoC | `0x0179` (377) | `TOURNAMENT_LIST_REINDEX` | The tournament routine uses the incoming selection to rebuild a list, updates entry positions and posts a notification. |
 | StoC | `0x01D4` (468) | `PARTY_ASSEMBLY_COMPLETE` | The party routine checks the pending party ID, installs the assembled record and clears the pending reference. |
+| StoC | `0x01E6` (486) | `PARTY_PROMPT_TEXT_LOOKUP` | The party routine clears a pending flag, looks up text by the incoming index and includes it in a prompt event. |
+| StoC | `0x01E7` (487) | `PARTY_TEXT_NOTIFICATION` | The party routine translates an incoming text index and emits an event distinct from the prompt used by 486. |
 
 For incoming records, the review followed the registered handler and checked the state change, diagnostic or directly called routine. For outgoing records, it matched the header assignment to the record builder and traced the caller's checks. A label that describes fields alone leaves the action unspecified. No live traffic or server behavior was tested.
 
