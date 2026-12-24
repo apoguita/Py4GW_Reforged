@@ -2031,7 +2031,9 @@ def UseSummoningStone(index: int, message: SharedMessageStruct):
         return
 
     legionnaire_id = GLOBAL_CACHE.Inventory.GetFirstModelID(ModelID.Legionnaire_Summoning_Crystal.value)
-    if legionnaire_id:
+    # The crystal requires one available skill point per use.
+    current_skill_points = int(Player.GetSkillPointData()[0] or 0)
+    if legionnaire_id and current_skill_points > 0:
         GLOBAL_CACHE.Inventory.UseItem(legionnaire_id)
         yield from Routines.Yield.wait(500)
         GLOBAL_CACHE.ShMem.MarkMessageAsFinished(message.ReceiverEmail, index)
