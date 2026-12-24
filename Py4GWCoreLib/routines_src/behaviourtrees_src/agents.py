@@ -1950,9 +1950,15 @@ class BTAgents:
             allowed_alive_enemies: int = 0,
             interact_interval_ms: int = 750,
             log: bool = False,
+            give_up_after_ms: int = 0,
         ) -> BehaviorTree:
             """
             Build a tree that repeatedly targets and interacts with enemies inside an area until it is clear.
+
+            A positive give_up_after_ms gives up on foes that can't be reached: past that long, the
+            foes' total health is checked every 20 s, and once it stops dropping while none of them
+            attacks or casts, they are left alone and the area counts as clear. Past five times that
+            long they are given up even if still losing health. 0 never gives up.
 
             Meta:
               Expose: true
@@ -1968,7 +1974,27 @@ class BTAgents:
                 "last_interact_ms": 0,
                 "last_target_id": 0,
                 "paused_for_looting": False,
+                "fight_start_ms": 0,
+                "progress_ms": 0,
+                "foe_hp": 0.0,
             }
+            given_up: set[int] = set()
+            progress_check_ms = 20000
+
+            def _fight_still_progressing(enemies: list[int], now: int) -> bool:
+                """Past give_up_after_ms: True while the foes keep losing health or one of them is acting."""
+                if now - state["fight_start_ms"] > 5 * give_up_after_ms:
+                    return False
+                if any(Agent.IsAttacking(agent_id) or Agent.IsCasting(agent_id) for agent_id in enemies):
+                    return True
+                if state["progress_ms"] and now - state["progress_ms"] < progress_check_ms:
+                    return True
+                hp = sum(float(Agent.GetHealth(agent_id) or 0.0) for agent_id in enemies)
+                first = state["progress_ms"] == 0
+                progressing = hp > 0 and (first or hp < state["foe_hp"] - 0.01)
+                state["foe_hp"] = hp
+                state["progress_ms"] = now
+                return progressing
 
             def _get_enemies_in_area() -> list[int]:
                 """
@@ -1983,7 +2009,7 @@ class BTAgents:
                   Notes: Filters dead enemies out before sorting by player distance.
                 """
                 enemy_array = list(RoutinesAgents.GetFilteredEnemyArray(x, y, radius) or [])
-                enemy_array = [agent_id for agent_id in enemy_array if Agent.IsAlive(agent_id)]
+                enemy_array = [agent_id for agent_id in enemy_array if Agent.IsAlive(agent_id) and agent_id not in given_up]
                 enemy_array.sort(key=lambda agent_id: Utils.Distance(Player.GetXY(), Agent.GetXY(agent_id)))
                 return enemy_array
 
@@ -2049,7 +2075,25 @@ class BTAgents:
                     )
                     state["last_target_id"] = 0
                     state["last_interact_ms"] = 0
+                    state["fight_start_ms"] = 0
+                    state["progress_ms"] = 0
                     return BehaviorTree.NodeState.SUCCESS
+
+                if give_up_after_ms > 0:
+                    if not state["fight_start_ms"]:
+                        state["fight_start_ms"] = now
+                    elif now - state["fight_start_ms"] > give_up_after_ms and not _fight_still_progressing(enemies, now):
+                        given_up.update(int(agent_id) for agent_id in enemies)
+                        _log(
+                            "ClearEnemiesInArea",
+                            f"Giving up on {len(enemies)} foe(s) near ({x}, {y}) after "
+                            f"{round((now - state['fight_start_ms']) / 1000)} s: they aren't losing health (out of reach).",
+                            log=True,
+                            message_type=Console.MessageType.Warning,
+                        )
+                        state["fight_start_ms"] = 0
+                        state["progress_ms"] = 0
+                        return BehaviorTree.NodeState.SUCCESS
 
                 target_id = enemies[0]
                 node.blackboard["clear_area_target_id"] = target_id

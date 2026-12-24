@@ -1461,3 +1461,108 @@ class BottingTreeServicesMixin:
                 aftercast_ms=0,
             )
         )
+
+    @staticmethod
+    def FightLeashServiceTree(
+        leash: Callable[[], tuple[tuple[float, float], float] | None],
+        slack: float = 150.0,
+        check_interval_ms: float = 1000.0,
+        log: bool = True,
+    ) -> BehaviorTree:
+        """Keep fights on a leash: ``leash()`` gives (spot, radius), or None for no leash.
+
+        Beyond the radius, HeroAI's combat is switched off and the player walks back to the spot,
+        with the planner frozen (``fight_leash_active``) so no route movement pulls the other way.
+        Combat comes back once within radius - slack, so it doesn't flap at the edge. Only combat
+        this service switched off is switched back on. ``leash`` is asked at most every
+        check_interval_ms, so it can follow a moving spot such as an escort.
+        """
+        from ..Map import Map
+        from ..Player import Player
+        from ..routines_src.behaviourtrees_src.movement import BTMovement
+
+        class _LeashState:
+            leash: tuple[tuple[float, float], float] | None = None
+            next_check_ms: float = 0.0
+            combat_off: bool = False
+            move_tree: BehaviorTree | None = None
+            move_spot: tuple[float, float] | None = None
+
+        state = _LeashState()
+
+        def _log(message: str) -> None:
+            if log:
+                PySystem.Console.Log("FightLeash", message, PySystem.Console.MessageType.Info)
+
+        def _stop_moving() -> None:
+            if state.move_tree is not None:
+                state.move_tree.reset()
+            state.move_tree = None
+            state.move_spot = None
+
+        def _release(node: BehaviorTree.Node) -> None:
+            if state.combat_off:
+                node.blackboard["combat_enabled_request"] = True
+                state.combat_off = False
+            _stop_moving()
+            node.blackboard["fight_leash_active"] = False
+
+        def _tick_fight_leash(node: BehaviorTree.Node) -> BehaviorTree.NodeState:
+            if not Map.IsExplorable() or Routines.Checks.Player.IsDead():
+                _release(node)
+                return BehaviorTree.NodeState.RUNNING
+
+            now_ms = time.monotonic() * 1000.0
+            if now_ms >= state.next_check_ms:
+                state.leash = leash()
+                state.next_check_ms = now_ms + float(check_interval_ms)
+            current = state.leash
+            if current is None:
+                _release(node)
+                return BehaviorTree.NodeState.RUNNING
+
+            (spot_x, spot_y), radius = current
+            player_x, player_y = Player.GetXY()
+            distance = math.hypot(player_x - spot_x, player_y - spot_y)
+            beyond = distance > radius or (state.combat_off and distance > radius - slack)
+            if not beyond:
+                if state.combat_off:
+                    _log("Back within the leash -- fighting again.")
+                _release(node)
+                return BehaviorTree.NodeState.RUNNING
+
+            if not state.combat_off and bool(node.blackboard.get("combat_enabled", True)):
+                _log(f"{round(distance)} from the leash spot (limit {round(radius)}) -- breaking off the fight and going back.")
+                node.blackboard["combat_enabled_request"] = False
+                state.combat_off = True
+            node.blackboard["fight_leash_active"] = True
+
+            move_spot = state.move_spot
+            if move_spot is not None and math.hypot(move_spot[0] - spot_x, move_spot[1] - spot_y) > 100.0:
+                _stop_moving()  # the spot moved on (an escort): head for where it is now
+            move_tree = state.move_tree
+            if move_tree is None:
+                move_tree = BTMovement.Move(
+                    float(spot_x),
+                    float(spot_y),
+                    tolerance=max(50.0, float(radius) - float(slack) - 50.0),
+                    timeout_ms=30000,
+                    pause_on_combat=False,
+                    log=False,
+                    ignore_destination_obstacles=True,
+                )
+                state.move_tree = move_tree
+                state.move_spot = (float(spot_x), float(spot_y))
+            move_tree.blackboard = node.blackboard
+            result = BehaviorTree.Node._normalize_state(move_tree.tick())
+            if result in (BehaviorTree.NodeState.SUCCESS, BehaviorTree.NodeState.FAILURE):
+                _stop_moving()
+            return BehaviorTree.NodeState.RUNNING
+
+        return BehaviorTree(
+            BehaviorTree.ActionNode(
+                name="FightLeashService",
+                action_fn=_tick_fight_leash,
+                aftercast_ms=0,
+            )
+        )
