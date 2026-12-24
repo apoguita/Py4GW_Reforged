@@ -16,7 +16,7 @@ Use the direction and header together. The executable contains 674 distinct pair
 
 ## Client behavior labels
 
-Ghidra analysis supports **72 descriptive labels** among the 222 records without a dictionary name. The other 150 remain unidentified. These labels describe the observed client code. They are not original protocol symbols. The two dictionary columns below remain unchanged.
+Ghidra analysis supports **79 descriptive labels** among the 222 records without a dictionary name. The other 143 remain unidentified. These labels describe the observed client code. They are not original protocol symbols. The two dictionary columns below remain unchanged.
 
 | Direction | Header | Descriptive label | Evidence from the client |
 |---|---|---|---|
@@ -71,7 +71,14 @@ Ghidra analysis supports **72 descriptive labels** among the 222 records without
 | StoC | `0x010F` (271) | `PROP_COLOR_UPDATE` | A nonzero color ID goes through the color lookup before the prop update. Zero takes the alternate path. |
 | StoC | `0x0114` (276) | `GADGET_TEAM_TOKEN` | The handler selects a gadget and the client validates the incoming team token before applying a conditional update. |
 | StoC | `0x0116` (278) | `GUILD_ALLIANCE_RANK_DATA` | The handler looks up a guild, forwards its data to the alliance routine and identifies the rank in its diagnostic. |
+| StoC | `0x011B` (283) | `TOWN_ALLIANCE_LIST_SORT` | The client updates list state and sorts the same town alliance array populated by the object handler, then posts a notification. |
+| StoC | `0x011D` (285) | `PLAYER_GUILD_RANK_UPDATE` | The handler stores the incoming value in the player guild rank field and forwards it to a notification. |
+| StoC | `0x011E` (286) | `GUILD_QUALIFIER_POINTS_UPDATE` | The handler updates the indexed guild's qualifier points and notifies the client if the index matches the player's guild. |
+| StoC | `0x0124` (292) | `GUILD_INVITATION_REMOVE` | The client matches a four word key and invitation type in the invitation list. A match clears the slot and decrements the count for that type. |
+| StoC | `0x0125` (293) | `GUILD_RANK_UPDATE` | The client writes the rank on the indexed guild record and conditionally notifies the player's guild. This field is separate from the player's rank within the guild. |
 | StoC | `0x012F` (303) | `CONDITIONAL_CHAT_LOG_ENTRY` | The handler copies two text fields. A nonempty first field causes it to format a message and pass it to the coded chat log routine. |
+| StoC | `0x0130` (304) | `GUILD_RATING_UPDATE` | The client writes the rating on the indexed guild record. The notification is conditional on the player's guild index. |
+| StoC | `0x0131` (305) | `PLAYER_GUILD_STATE_RESET` | The client clears the player guild index, hall key, announcement, author and player rank before notifying listeners. |
 | StoC | `0x0151` (337) | `INVENTORY_REFERENCE_UPDATE` | The handler looks up an optional entry, then stores the resolved reference or a null value in the selected inventory. |
 | StoC | `0x0152` (338) | `INVENTORY_ITEM_SWAP` | The handler resolves two items. The inventory routine takes each item out of its original location and puts it in the other location. |
 | StoC | `0x0155` (341) | `ITEM_FIELD_SET` | The handler passes an item ID and a supplied value to the item setter, then notifies the client. The field meaning is unresolved. |
