@@ -14,6 +14,35 @@ Use the direction and header together. The executable contains 674 distinct pair
 | [Server to client](#server-to-client) | 483 | 246 | 69 | 168 |
 | Total | 674 | 350 | 102 | 222 |
 
+## Client behavior labels
+
+Ghidra analysis supports **20 descriptive labels** among the 222 records without a dictionary name. The other 202 remain unidentified. These labels describe the observed client code. They are not original protocol symbols. The two dictionary columns below remain unchanged.
+
+| Direction | Header | Descriptive label | Evidence from the client |
+|---|---|---|---|
+| CtoS | `0x0066` (102) | `SOURCE_AND_TARGET_ITEM_IDS` | The caller validates two distinct item roles and passes both IDs to the record builder. |
+| CtoS | `0x0067` (103) | `ITEM_INVENTORY_PAGE` | The caller checks the source item and page, then passes the selected page and inventory context to the builder. |
+| CtoS | `0x006A` (106) | `ITEM_DYE_MIX` | The caller validates the destination item and dye count. The builder copies the dye list into the record. |
+| CtoS | `0x007F` (127) | `UPGRADE_ITEM_REFERENCE` | The caller requires an existing upgrade item and passes its ID to the builder. |
+| CtoS | `0x0080` (128) | `TARGET_INVENTORY_AND_ITEM` | The caller validates the target inventory and item. The builder carries both identifiers. |
+| CtoS | `0x0086` (134) | `PVP_ITEM_EQUIPMENT_SELECTION` | The caller validates a PvP item index, unlocks and equipment slot. The builder copies the selected unlocks. |
+| CtoS | `0x008E` (142) | `OBSERVED_GAME_KEY` | The caller looks up a game key in the observation table and forwards that key to the builder. |
+| CtoS | `0x00C0` (192) | `CHARACTER_VOTE` | The caller checks the vote range. The builder pairs a text field with the vote value. |
+| StoC | `0x0011` (17) | `ACCOUNT_UNLOCK_ENTRY_REMOVAL` | The account unlock routine removes the matching entry and decreases the list count. |
+| StoC | `0x0023` (35) | `AGENT_POSITION_SYNC_CHECK` | The handler checks an agent and compares local state with the incoming value. A mismatch can trigger a position diagnostic. |
+| StoC | `0x0032` (50) | `ACCOUNT_NAME_DATA_UPDATE` | The handler forwards six values to a routine that updates account name data and issues a notification. |
+| StoC | `0x007A` (122) | `SERVER_HINT` | The handler passes a hint ID and content to a UI routine that rejects client-only hint IDs. |
+| StoC | `0x0116` (278) | `GUILD_ALLIANCE_RANK_DATA` | The handler looks up a guild, forwards its data to the alliance routine and identifies the rank in its diagnostic. |
+| StoC | `0x0152` (338) | `INVENTORY_ITEM_SWAP` | The handler resolves two items. The inventory routine takes each item out of its original location and puts it in the other location. |
+| StoC | `0x0158` (344) | `ITEM_MARKET_ENTRY_UPDATE` | The market routine selects an entry by index, stores the incoming value and issues a notification. |
+| StoC | `0x015C` (348) | `EQUIPMENT_SPECIFICATION_UPDATE` | The handler copies a counted list into equipment state and calls the equipment specification routine. |
+| StoC | `0x015E` (350) | `ITEM_FILE_REFERENCE` | The item handler checks a file ID, reports the type on failure and forwards the file reference with the item data. |
+| StoC | `0x0173` (371) | `TOURNAMENT_STATE_RESET` | The tournament routine looks up an entry, clears its state and notifies the client. |
+| StoC | `0x0175` (373) | `TOURNAMENT_LIST_APPEND` | The tournament routine populates a record, appends it to a list and increments its count. |
+| StoC | `0x01D4` (468) | `PARTY_ASSEMBLY_COMPLETE` | The party routine checks the pending party ID, installs the assembled record and clears the pending reference. |
+
+For incoming records, the review followed the registered handler and checked the state change, diagnostic or directly called routine. For outgoing records, it matched the header assignment to the record builder and traced the caller's checks. A label that describes fields alone leaves the action unspecified. No live traffic or server behavior was tested.
+
 ## Evidence and limits
 
 The table scan grouped records by descriptor structure and checked incoming handler references. A second pass followed the registration calls and checked their group lengths. Both passes returned the same 23 groups and the same set of IDs. Seven records have separately initialized counts. The group lengths include them.
