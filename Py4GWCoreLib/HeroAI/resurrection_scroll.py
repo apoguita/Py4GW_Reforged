@@ -1,7 +1,10 @@
+import time
+
 import Py4GW
 import PyImGui
 
 from .settings import Settings
+from .types import SkillNature
 from Py4GWCoreLib import Agent
 from Py4GWCoreLib import GLOBAL_CACHE
 from Py4GWCoreLib import ImGui
@@ -33,21 +36,6 @@ _USE_COOLDOWN_MS = 8000
 _AFTERCAST_MS = 500
 _CACHE_DELAY_MS = 8000
 
-_RES_SKILLS = {
-    2: "resurrection signet",
-    52: "rebirth",
-    58: "restore life",
-    247: "resurrection chant",
-    509: "we shall return!",
-    878: "flesh of my flesh",
-    894: "death pact signet",
-    1180: "lively was naomei",
-    1264: "sunspear rebirth signet",
-    1778: "signet of return",
-}
-_RES_SKILL_IDS = set(_RES_SKILLS.keys())
-_RES_SKILL_NAMES = set(_RES_SKILLS.values())
-
 _BROADCAST_INTERVAL_MS = 1000
 
 # SetResurrectionScroll message payload (leader -> account command):
@@ -67,9 +55,46 @@ _explorable_entry_timer = Timer()
 
 _status_text = ""
 _res_cache: list[tuple[int, str, str]] = []
+# Res skill holders only a bot lease counts: this client's heroes.
+_lease_res_cache: list[tuple[int, str, str]] = []
 _cache_built = False
 _last_was_explorable = False
 _on_cooldown = False
+
+# Bot lease: a running bot may ask, for as long as it keeps renewing the lease, for the
+# "skip if a res skill is available" check (its own heroes and GwAu3's res skill ids
+# included) and for the scroll to wait while enemies are near. Runtime only: never written
+# to the account's settings, and it lapses on its own once the bot stops renewing it.
+_lease_until = 0.0
+_lease_skip_if_res_available = False
+_lease_enemies_within = 0.0
+_lease_enemy_limit = 1
+
+
+def lease_bot_policy(
+    *,
+    skip_if_res_available: bool = True,
+    enemies_within: float = 0.0,
+    enemy_limit: int = 1,
+    lease_ms: int = 5000,
+) -> None:
+    """Apply a bot's scroll policy on this client for the next lease_ms.
+
+    skip_if_res_available forces the "skip if a res skill is available" check on
+    (False leaves the account setting in charge) and, while the lease holds, also
+    counts this client's heroes. enemies_within > 0 holds
+    the scroll while enemy_limit or more living enemies are within that range of the
+    player (1: any enemy).
+    """
+    global _lease_until, _lease_skip_if_res_available, _lease_enemies_within, _lease_enemy_limit
+    _lease_until = time.monotonic() + max(0, int(lease_ms)) / 1000.0
+    _lease_skip_if_res_available = bool(skip_if_res_available)
+    _lease_enemies_within = max(0.0, float(enemies_within))
+    _lease_enemy_limit = max(1, int(enemy_limit))
+
+
+def _lease_active() -> bool:
+    return time.monotonic() < _lease_until
 
 
 def _get_same_party_accounts() -> list[AccountStruct]:
@@ -140,9 +165,33 @@ def _get_same_party_accounts() -> list[AccountStruct]:
     )
 
 
+def _is_res_skill(skill_id: int) -> bool:
+    """A resurrection skill as HeroAI's skill data marks it, the same data its combat uses."""
+    from .combat import custom_skill_data_handler
+
+    if not 0 < skill_id < custom_skill_data_handler.MaxSkillData:
+        return False
+    return custom_skill_data_handler.get_skill(skill_id).Nature == SkillNature.Resurrection.value
+
+
+def _find_res_skill(skill_ids: list[int]) -> str | None:
+    """The name of the first res skill on a bar, or None."""
+    for skill_id in skill_ids:
+        if _is_res_skill(skill_id):
+            return Skill.GetNameFromWiki(skill_id)
+    return None
+
+
+def _cache_holder(agent_id: int, name: str, skill_ids: list[int]) -> None:
+    skill_name = _find_res_skill(skill_ids)
+    if skill_name is not None:
+        _res_cache.append((agent_id, name, skill_name))
+
+
 def _build_res_cache() -> None:
-    global _res_cache, _cache_built
+    global _res_cache, _lease_res_cache, _cache_built
     _res_cache = []
+    _lease_res_cache = []
 
     player_id = Player.GetAgentID()
     if player_id != 0:
@@ -153,11 +202,7 @@ def _build_res_cache() -> None:
                 ConsoleLog(MODULE_NAME, f"[Cache] {player_name}: skillbar empty (not loaded yet?)", Console.MessageType.Warning, log=False)
                 return
 
-            for skill_id in player_skills:
-                skill_name = Skill.GetNameFromWiki(skill_id)
-                if skill_id in _RES_SKILL_IDS or skill_name.lower() in _RES_SKILL_NAMES:
-                    _res_cache.append((player_id, player_name, skill_name))
-                    break
+            _cache_holder(player_id, player_name, list(player_skills))
         except Exception as exc:
             ConsoleLog(MODULE_NAME, f"[Cache] Error reading local skillbar: {exc}", Console.MessageType.Error)
             return
@@ -177,19 +222,36 @@ def _build_res_cache() -> None:
                 ConsoleLog(MODULE_NAME, f"[Cache] {char_name}: shared memory skillbar empty (not synced yet?)", Console.MessageType.Warning, log=False)
                 return
 
-            for skill_id in account_skill_ids:
-                skill_name = Skill.GetNameFromWiki(skill_id)
-                if skill_id in _RES_SKILL_IDS or skill_name.lower() in _RES_SKILL_NAMES:
-                    _res_cache.append((account_agent_id, char_name, skill_name))
-                    break
+            _cache_holder(account_agent_id, char_name, account_skill_ids)
     except Exception as exc:
         ConsoleLog(MODULE_NAME, f"[Cache] Error reading shared memory: {exc}", Console.MessageType.Error)
         return
 
-    if not _res_cache:
+    # This client's heroes (bot lease only): their bars are readable locally (other accounts'
+    # heroes are not).
+    try:
+        for hero_position in range(1, int(Party.GetHeroCount() or 0) + 1):
+            hero_agent_id = int(Party.Heroes.GetHeroAgentIDByPartyPosition(hero_position) or 0)
+            if hero_agent_id == 0:
+                continue
+            hero_skill_ids = [
+                skill_id
+                for hero_skill in SkillBar.GetHeroSkillbar(hero_position) or []
+                if (skill_id := int(getattr(getattr(hero_skill, "id", None), "id", 0) or 0)) != 0
+            ]
+            skill_name = _find_res_skill(hero_skill_ids)
+            if skill_name is not None:
+                hero_name = Agent.GetNameByID(hero_agent_id) or f"Hero {hero_position}"
+                _lease_res_cache.append((hero_agent_id, hero_name, skill_name))
+    except Exception as exc:
+        # Only a bot lease counts heroes: carry on, so the account setting's cache is unaffected.
+        ConsoleLog(MODULE_NAME, f"[Cache] Error reading hero skillbars: {exc}", Console.MessageType.Error)
+
+    if not _res_cache and not _lease_res_cache:
         ConsoleLog(MODULE_NAME, "[Cache] No party members have a res skill equipped", Console.MessageType.Info)
     else:
-        ConsoleLog(MODULE_NAME, f"[Cache] {len(_res_cache)} party member(s) with res skills cached", Console.MessageType.Info)
+        lease_note = f" (+{len(_lease_res_cache)} counted while a bot runs)" if _lease_res_cache else ""
+        ConsoleLog(MODULE_NAME, f"[Cache] {len(_res_cache)} party member(s) with res skills cached{lease_note}", Console.MessageType.Info)
 
     _cache_built = True
 
@@ -199,8 +261,9 @@ def rebuild_cache() -> None:
     _cache_built = False
 
 
-def _alive_party_member_has_res_skill() -> bool:
-    for agent_id, _, _ in _res_cache:
+def _alive_party_member_has_res_skill(include_lease: bool = False) -> bool:
+    holders = _res_cache + _lease_res_cache if include_lease else _res_cache
+    for agent_id, _, _ in holders:
         if agent_id == 0:
             continue
         try:
@@ -349,6 +412,11 @@ def toggle_all_accounts() -> bool:
     return new_enabled
 
 
+def _enemies_near(max_distance: float) -> int:
+    player_x, player_y = Player.GetXY()
+    return len(Routines.Agents.GetFilteredEnemyArray(player_x, player_y, max_distance))
+
+
 def tick() -> None:
     global _on_cooldown, _status_text, _cache_built, _last_was_explorable
 
@@ -381,7 +449,10 @@ def tick() -> None:
         _last_was_explorable = False
         return
 
-    skip_if_res_available = _settings.get_account_resurrection_scroll_skip_if_res_available()
+    lease_active = _lease_active()
+    skip_if_res_available = _settings.get_account_resurrection_scroll_skip_if_res_available() or (
+        lease_active and _lease_skip_if_res_available
+    )
     if skip_if_res_available and not _cache_built:
         if Routines.Checks.Map.IsMapReady() and Routines.Checks.Party.IsPartyLoaded():
             if not _last_was_explorable:
@@ -410,8 +481,16 @@ def tick() -> None:
 
     # A client that cannot actually use a scroll must NOT reserve the dead
     # ally on the shared Whiteboard: that starves other accounts in multibox.
-    if skip_if_res_available and _alive_party_member_has_res_skill():
+    if skip_if_res_available and _alive_party_member_has_res_skill(lease_active and _lease_skip_if_res_available):
         _status_text = "Dead party member - res skill available"
+        return
+
+    if lease_active and _lease_enemies_within > 0 and _enemies_near(_lease_enemies_within) >= _lease_enemy_limit:
+        _status_text = (
+            "Dead party member - waiting for no enemies nearby"
+            if _lease_enemy_limit == 1
+            else f"Dead party member - waiting for fewer than {_lease_enemy_limit} enemies nearby"
+        )
         return
 
     if not _aftercast_timer.HasElapsed(_AFTERCAST_MS):
@@ -487,17 +566,20 @@ def draw_settings() -> None:
         PyImGui.spacing()
         PyImGui.separator()
         PyImGui.text(f"Local status: {_status_text}")
+        if _lease_active():
+            PyImGui.text_disabled("A running bot is steering the scroll (skip if res available, wait while enemies are near).")
 
-        if _res_cache:
+        if _res_cache or _lease_res_cache:
             PyImGui.spacing()
             PyImGui.text("Local cached res skill holders:")
-            for agent_id, name, skill_name in _res_cache:
-                alive = "?"
-                try:
-                    alive = "alive" if Agent.IsValid(agent_id) and not Agent.IsDead(agent_id) else "dead"
-                except Exception:
-                    pass
-                PyImGui.bullet_text(f"{name}: {skill_name} ({alive})")
+            for holders, suffix in ((_res_cache, ""), (_lease_res_cache, ", while a bot runs")):
+                for agent_id, name, skill_name in holders:
+                    alive = "?"
+                    try:
+                        alive = "alive" if Agent.IsValid(agent_id) and not Agent.IsDead(agent_id) else "dead"
+                    except Exception:
+                        pass
+                    PyImGui.bullet_text(f"{name}: {skill_name} ({alive}{suffix})")
 
         PyImGui.spacing()
         if PyImGui.button(f"{IconsFontAwesome5.ICON_SCROLL} Rebuild local cache"):

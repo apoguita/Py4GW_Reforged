@@ -47,7 +47,7 @@ class SkillBar:
         return skill_ids
     
     @staticmethod
-    def GetHeroSkillbar(hero_index):
+    def GetHeroSkillbar(hero_index: int):
         """
         Purpose: Retrieve the skill bar of a hero.
         Args:
