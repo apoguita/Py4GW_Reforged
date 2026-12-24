@@ -126,7 +126,6 @@ def _is_multibox() -> bool:
 
 # ── Merchant / inventory maintenance ──────────────────────────────────────────────
 MERCHANT_RULES_WIDGET_NAME = "MerchantRules"
-INVENTORY_PLUS_WIDGET_NAME = "InventoryPlus"
 INVENTORY_BAG_IDS = frozenset((1, 2, 3, 4))
 ID_KIT_MODEL_IDS = (int(ModelID.Identification_Kit.value), int(ModelID.Superior_Identification_Kit.value))
 SALVAGE_KIT_MODEL_IDS = (int(ModelID.Expert_Salvage_Kit.value),)
@@ -1104,14 +1103,8 @@ def _set_local_auto_inventory_handler(enabled: bool) -> BehaviorTree:
     return BehaviorTree(BehaviorTree.ActionNode(name="Enable Local Auto Inventory Handler" if enabled else "Disable Local Auto Inventory Handler", action_fn=_set, aftercast_ms=0))
 
 
-def _restore_inventoryplus_after_merchant(attempt_key: str) -> BehaviorTree:
-    return BT.Sequence(
-        name="Restore InventoryPlus After MerchantRules",
-        children=[
-            _send_widget_state(INVENTORY_PLUS_WIDGET_NAME, enabled=True, refs_key=f"{attempt_key}_enable_inventoryplus_refs"),
-            _set_local_auto_inventory_handler(True),
-        ],
-    )
+def _restore_local_auto_inventory_after_merchant(_attempt_key: str) -> BehaviorTree:
+    return _set_local_auto_inventory_handler(True)
 
 
 def _run_merchant_rules(attempt_key: str) -> BehaviorTree:
@@ -1136,10 +1129,10 @@ def _run_merchant_rules(attempt_key: str) -> BehaviorTree:
         )
 
         return BT.Selector(
-            name="Execute MerchantRules And Restore InventoryPlus",
+            name="Execute MerchantRules And Restore Local Auto Inventory Handler",
             children=[
-                BT.Sequence(name="MerchantRules Completed", children=[execute, _restore_inventoryplus_after_merchant(attempt_key)]),
-                BT.Sequence(name="Restore InventoryPlus After MerchantRules Failure", children=[_restore_inventoryplus_after_merchant(f"{attempt_key}_failure"), BehaviorTree(BehaviorTree.FailerNode(name="Propagate MerchantRules Failure"))]),
+                BT.Sequence(name="MerchantRules Completed", children=[execute, _restore_local_auto_inventory_after_merchant(attempt_key)]),
+                BT.Sequence(name="Restore Local Auto Inventory Handler After MerchantRules Failure", children=[_restore_local_auto_inventory_after_merchant(f"{attempt_key}_failure"), BehaviorTree(BehaviorTree.FailerNode(name="Propagate MerchantRules Failure"))]),
             ],
         )
 
@@ -1153,7 +1146,6 @@ def _inventory_maintenance_attempt(attempt_number: int) -> BehaviorTree:
         children=[
             BT.LogMessage(message=f"Inventory maintenance attempt {attempt_number}/{INVENTORY_MAINTENANCE_RETRY_COUNT}.", module_name=MODULE_NAME),
             _set_local_auto_inventory_handler(False),
-            _send_widget_state(INVENTORY_PLUS_WIDGET_NAME, enabled=False, refs_key=f"{attempt_key}_disable_inventoryplus_refs"),
             _send_widget_state(MERCHANT_RULES_WIDGET_NAME, enabled=True, refs_key=f"{attempt_key}_enable_merchant_rules_refs"),
             BT.Wait(1_000),
             _run_merchant_rules(attempt_key),
@@ -1182,13 +1174,6 @@ def _stop_for_inventory_failure_node() -> BehaviorTree:
                         fn(True)
                     except Exception:
                         pass
-
-            sender_email = str(Player.GetAccountEmail() or "").strip()
-            for account in _all_active_accounts():
-                receiver_email = str(getattr(account, "AccountEmail", "") or "").strip()
-                if not sender_email or not receiver_email:
-                    continue
-                GLOBAL_CACHE.ShMem.SendMessage(sender_email, receiver_email, SharedCommandType.EnableWidget, (0.0, 0.0, 0.0, 0.0), (INVENTORY_PLUS_WIDGET_NAME, "", "", ""))
 
             if _botting_tree is not None:
                 fn = getattr(_botting_tree, "Pause", None)

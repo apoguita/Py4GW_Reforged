@@ -82,7 +82,6 @@ _DEFAULT_ALT_SETTLE_WAIT_MS    = 2000
 _MAX_ALT_SETTLE_WAIT_MS        = 5000
 _merchant_alt_wait_ms:                int  = _DEFAULT_ALT_SETTLE_WAIT_MS
 _POST_RETURN_TO_ARBOR_SETTLE_MS = 4000
-_POST_WIDGET_REENABLE_SETTLE_MS = 2500
 
 # ==================== FROGGY STATISTICS ====================
 FROGGY_MODEL_IDS    = list(range(1953, 1975))  # all FROGGY variants (domination -> channeling)
@@ -189,7 +188,6 @@ def farm_froggy_routine(bot: Botting) -> None:
     bot.States.AddCustomState(lambda: _coro_travel_random_district(GADDS_ENCAMPMENT), "Travel to Vlox's Falls")
     bot.States.AddCustomState(loop_marker, "Reset Post Merchant")
     bot.States.AddCustomState(lambda: _summon_and_invite_party(), "Initial Party Invite")
-    bot.States.AddCustomState(lambda: _reenable_merchant_widgets(), "Re-enable widgets (all in Vlox's Falls)")
     bot.Multibox.RestockAllPcons()
     bot.Multibox.RestockConset()
     bot.Multibox.RestockResurrectionScroll(250)
@@ -728,7 +726,7 @@ def _coro_sell_scrolls(mx: float, my: float) -> Generator:
                         for mid in _SCROLL_MODEL_IDS]
         storage_hits = [(mid, cnt) for mid, cnt in storage_hits if cnt > 0]
         if storage_hits:
-            ConsoleLog(BOT_NAME, f"[Merchant] WARNING: scrolls found in STORAGE (InventoryPlus deposited them): {storage_hits}")
+            ConsoleLog(BOT_NAME, f"[Merchant] WARNING: scrolls found in STORAGE: {storage_hits}")
         yield
         return
     for item_id in sell_ids:
@@ -767,28 +765,6 @@ def _coro_sell_nonsalvageable_golds(mx: float, my: float) -> Generator:
     yield from Routines.Yield.Merchant.SellItems(sell_ids, log=True)
     yield from Routines.Yield.wait(300)
 
-
-_MERCHANT_MANAGED_WIDGETS = ("InventoryPlus",)
-_PRETRAVEL_DISABLE_WIDGETS = ("InventoryPlus",)  # disable before GH travel so deposit cycle doesn't run on GH entry
-
-
-def _disable_merchant_widgets() -> Generator:
-    """Disable InventoryPlus on leader + all alts during GH merchant ops."""
-    from Py4GWCoreLib.py4gwcorelib_src.WidgetManager import get_widget_handler as _get_wh
-    ConsoleLog(BOT_NAME, "[Merchant] Disabling managed widgets on all accounts")
-    wh = _get_wh()
-    for name in _MERCHANT_MANAGED_WIDGETS:
-        wh.disable_widget(name)
-    _my_email = Player.GetAccountEmail()
-    for acc in GLOBAL_CACHE.ShMem.GetAllAccountData():
-        if acc.AccountEmail != _my_email:
-            for name in _MERCHANT_MANAGED_WIDGETS:
-                GLOBAL_CACHE.ShMem.SendMessage(
-                    _my_email, acc.AccountEmail,
-                    SharedCommandType.DisableWidget, (0, 0, 0, 0), (name, "", "", ""),
-                )
-    ConsoleLog(BOT_NAME, f"[Merchant] Disabled {_MERCHANT_MANAGED_WIDGETS} on all accounts")
-    yield
 
 def _move_to(x: float, y: float, tolerance: float = 180.0, max_tries: int = 60):
     Player.Move(x, y)
@@ -1046,77 +1022,6 @@ def _set_l2_boss_route_flag() -> Generator:
     yield
 
 
-def _disable_inventoryplus_pretravel() -> Generator:
-    """Disable InventoryPlus on leader + alts BEFORE GH travel, so InventoryPlus cannot
-    run its auto-deposit cycle when accounts enter GH (which would send scrolls to storage)."""
-    from Py4GWCoreLib.py4gwcorelib_src.WidgetManager import get_widget_handler as _get_wh
-    ConsoleLog(BOT_NAME, "[Merchant] Pre-travel: disabling InventoryPlus on all accounts")
-    wh = _get_wh()
-    for name in _PRETRAVEL_DISABLE_WIDGETS:
-        wh.disable_widget(name)
-    _my_email = Player.GetAccountEmail()
-    for acc in GLOBAL_CACHE.ShMem.GetAllAccountData():
-        if acc.AccountEmail != _my_email:
-            for name in _PRETRAVEL_DISABLE_WIDGETS:
-                GLOBAL_CACHE.ShMem.SendMessage(
-                    _my_email, acc.AccountEmail,
-                    SharedCommandType.DisableWidget, (0, 0, 0, 0), (name, "", "", ""),
-                )
-    ConsoleLog(BOT_NAME, "[Merchant] Pre-travel: InventoryPlus disabled â€” waiting 1.5s for alts to process")
-    yield from Routines.Yield.wait(1500)
-
-
-def _reenable_merchant_widgets() -> Generator:
-    """Re-enable InventoryPlus on leader + all alts after GH merchant ops.
-    Called once all accounts are back in Vlox's Falls, ready to enter the dungeon."""
-    from Py4GWCoreLib.py4gwcorelib_src.WidgetManager import get_widget_handler as _get_wh
-    ConsoleLog(BOT_NAME, "[Merchant] Re-enabling managed widgets on all accounts")
-
-    # Enable on leader immediately
-    wh = _get_wh()
-    for name in _MERCHANT_MANAGED_WIDGETS:
-        wh.enable_widget(name)
-
-    # Send EnableWidget to each alt for each widget, collecting message refs
-    _my_email = Player.GetAccountEmail()
-    _refs: list[tuple[str, int]] = []
-    for acc in GLOBAL_CACHE.ShMem.GetAllAccountData():
-        if acc.AccountEmail != _my_email:
-            for name in _MERCHANT_MANAGED_WIDGETS:
-                msg_index = int(GLOBAL_CACHE.ShMem.SendMessage(
-                    _my_email, acc.AccountEmail,
-                    SharedCommandType.EnableWidget, (0, 0, 0, 0), (name, "", "", ""),
-                ))
-                if msg_index >= 0:
-                    _refs.append((acc.AccountEmail, msg_index))
-
-    # Wait for every alt to call MarkMessageAsFinished (sets Active=False)
-    ConsoleLog(BOT_NAME, f"[Merchant] Waiting for {len(_refs)} EnableWidget message(s) to complete")
-    _pending = {(email, idx): None for email, idx in _refs}
-    _deadline = time.time() + 15.0
-    while _pending and time.time() < _deadline:
-        for _key in list(_pending):
-            _email, _idx = _key
-            _msg = GLOBAL_CACHE.ShMem.GetInbox(_idx)
-            _still_active = (
-                bool(getattr(_msg, "Active", False))
-                and str(getattr(_msg, "ReceiverEmail", "") or "") == _email
-                and str(getattr(_msg, "SenderEmail", "") or "") == _my_email
-                and int(getattr(_msg, "Command", -1)) == int(SharedCommandType.EnableWidget)
-            )
-            if not _still_active:
-                _pending.pop(_key, None)
-        if _pending:
-            yield from Routines.Yield.wait(100)
-
-    if _pending:
-        ConsoleLog(BOT_NAME, f"[Merchant] EnableWidget timeout â€” {len(_pending)} message(s) unconfirmed. Proceeding.", PySystem.Console.MessageType.Warning)
-        yield from Routines.Yield.wait(_POST_WIDGET_REENABLE_SETTLE_MS)
-    else:
-        ConsoleLog(BOT_NAME, "[Merchant] All widgets successfully re-enabled on all accounts")
-    yield
-
-
 def _gh_merchant_setup(leave_party: bool = True) -> Generator:
     """Travel to Guild Hall (all accounts via SharedMemory), restock kits, sell materials,
     sell leftover stacks and optionally buy ectos. Mirrors the FoW modular bot pattern."""
@@ -1188,10 +1093,6 @@ def _gh_merchant_setup(leave_party: bool = True) -> Generator:
         GLOBAL_CACHE.Party.LeaveParty()
         yield from Routines.Yield.wait(2000)
 
-    # â€”â€” Pre-travel: Disable InventoryPlus BEFORE GH entry so its auto-deposit cycle
-    #    cannot send scrolls (or other items) to storage when accounts enter GH. â€”â€”
-    yield from _disable_inventoryplus_pretravel()
-
     # â€”â€” Step 1: Send ALL accounts to their own Guild Hall â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”
     # Snapshot alt count BEFORE dispatching travel â€” alts temporarily drop out of
     # ShMem during map transitions so the count must be captured while everyone
@@ -1245,9 +1146,6 @@ def _gh_merchant_setup(leave_party: bool = True) -> Generator:
             ConsoleLog(BOT_NAME, "[Merchant] Merchant NPC not found after 20s â€” proceeding anyway", PySystem.Console.MessageType.Warning)
             break
         yield from Routines.Yield.wait(500)
-
-    # â€”â€” Disable InventoryPlus on all accounts during merchant ops â€”â€”
-    yield from _disable_merchant_widgets()
 
     # â€”â€” Step 2: Find NPC coordinates â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”
     _RARE_MAT_MODELS = {935, 936}  # Diamond=935, Onyx Gemstone=936

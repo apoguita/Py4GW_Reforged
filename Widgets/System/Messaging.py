@@ -1526,9 +1526,6 @@ def MerchantItems(index: int, message: SharedMessageStruct):
         salvage_kits_target = 0
 
     SnapshotHeroAIOptions(message.ReceiverEmail)
-    _inv_widget_mi = get_widget_handler().get_widget_info("Inventory Plus")
-    if _inv_widget_mi:
-        _inv_widget_mi.pause()
     try:
         DisableHeroAIOptions(message.ReceiverEmail)
         yield from Routines.Yield.wait(100)
@@ -1548,8 +1545,6 @@ def MerchantItems(index: int, message: SharedMessageStruct):
         )
     finally:
         _merchant_busy = False
-        if _inv_widget_mi:
-            _inv_widget_mi.resume()
         RestoreHeroAISnapshot(message.ReceiverEmail)
         GLOBAL_CACHE.ShMem.MarkMessageAsFinished(message.ReceiverEmail, index)
 # endregion
@@ -1623,9 +1618,6 @@ def MerchantMaterials(index: int, message: SharedMessageStruct):
         return
 
     SnapshotHeroAIOptions(message.ReceiverEmail)
-    _inv_widget = get_widget_handler().get_widget_info("Inventory Plus")
-    if _inv_widget:
-        _inv_widget.pause()
     try:
         DisableHeroAIOptions(message.ReceiverEmail)
         yield from Routines.Yield.wait(100)
@@ -1796,8 +1788,6 @@ def MerchantMaterials(index: int, message: SharedMessageStruct):
             )
     finally:
         _merchant_busy = False
-        if _inv_widget:
-            _inv_widget.resume()
         RestoreHeroAISnapshot(message.ReceiverEmail)
         GLOBAL_CACHE.ShMem.MarkMessageAsFinished(message.ReceiverEmail, index)
 # endregion

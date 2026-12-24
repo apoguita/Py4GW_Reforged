@@ -44,7 +44,6 @@ from Py4GWCoreLib.enums_src.Title_enums import TitleID
 from Py4GWCoreLib.mods_types import ItemUpgrade
 from Py4GWCoreLib.mods_types import ItemUpgradeId
 from Py4GWCoreLib.mods_types import ModifierIdentifier
-from Py4GWCoreLib.py4gwcorelib_src.WidgetManager import get_widget_handler
 from Sources.marks_sources.mods_parser import ModDatabase
 from Sources.marks_sources.mods_parser import parse_modifiers
 from Py4GWCoreLib.routines_src.behaviourtrees_src.botting_inventory import DEFAULT_NPC_SELECTORS
@@ -8679,7 +8678,6 @@ class MerchantRulesWidget:
         quantity: int,
         item_label: str,
     ):
-        paused_inventory_plus = None
         try:
             live_item, reason = self._get_inventory_shortcut_live_item_for_action(item_id, model_id)
             if live_item is None:
@@ -8692,7 +8690,6 @@ class MerchantRulesWidget:
                 self.status_message = f"Could not deposit {item_label} because its stack count changed."
                 return
 
-            paused_inventory_plus = self._pause_inventory_plus()
             transfer = PlannedStorageTransfer(
                 direction=STORAGE_TRANSFER_DEPOSIT,
                 key=f"right_click:{int(item_id)}",
@@ -8729,8 +8726,6 @@ class MerchantRulesWidget:
             ConsoleLog(MODULE_NAME, f"Right-click deposit error: {exc}", Console.MessageType.Error)
             ConsoleLog(MODULE_NAME, traceback.format_exc(), Console.MessageType.Error)
         finally:
-            if paused_inventory_plus is not None:
-                paused_inventory_plus.resume()
             self.inventory_shortcuts_live_action_running = False
             yield
 
@@ -8773,7 +8768,6 @@ class MerchantRulesWidget:
         model_id: int,
         item_name: str,
     ):
-        paused_inventory_plus = None
         try:
             live_item, reason = self._get_inventory_shortcut_live_item_for_action(item_id, model_id)
             if live_item is None:
@@ -8824,7 +8818,6 @@ class MerchantRulesWidget:
                 return
 
             requested_quantity = sum(max(0, int(transfer.quantity)) for transfer in transfers)
-            paused_inventory_plus = self._pause_inventory_plus()
             outcome = yield from self._execute_storage_transfers(
                 transfers,
                 phase_label="Right-click Deposit All Matching",
@@ -8852,8 +8845,6 @@ class MerchantRulesWidget:
             ConsoleLog(MODULE_NAME, f"Right-click Deposit All Matching error: {exc}", Console.MessageType.Error)
             ConsoleLog(MODULE_NAME, traceback.format_exc(), Console.MessageType.Error)
         finally:
-            if paused_inventory_plus is not None:
-                paused_inventory_plus.resume()
             self.inventory_shortcuts_live_action_running = False
             yield
 
@@ -8932,7 +8923,6 @@ class MerchantRulesWidget:
         model_id: int,
         item_name: str,
     ):
-        paused_inventory_plus = None
         try:
             live_item, reason = self._get_inventory_shortcut_live_item_for_action(item_id, model_id)
             if live_item is None:
@@ -8974,7 +8964,6 @@ class MerchantRulesWidget:
                 return
 
             requested_quantity = sum(max(0, int(transfer.quantity)) for transfer in transfers)
-            paused_inventory_plus = self._pause_inventory_plus()
             outcome = yield from self._execute_storage_transfers(
                 transfers,
                 phase_label="Right-click Xunlai Withdraw",
@@ -9005,8 +8994,6 @@ class MerchantRulesWidget:
             ConsoleLog(MODULE_NAME, f"Right-click Xunlai pane withdraw error: {exc}", Console.MessageType.Error)
             ConsoleLog(MODULE_NAME, traceback.format_exc(), Console.MessageType.Error)
         finally:
-            if paused_inventory_plus is not None:
-                paused_inventory_plus.resume()
             self.inventory_shortcuts_live_action_running = False
             yield
 
@@ -9049,7 +9036,6 @@ class MerchantRulesWidget:
         model_id: int,
         item_name: str,
     ):
-        paused_inventory_plus = None
         try:
             live_item, reason = self._get_inventory_shortcut_live_item_for_action(item_id, model_id)
             if live_item is None:
@@ -9115,7 +9101,6 @@ class MerchantRulesWidget:
                 return
 
             requested_quantity = sum(max(0, int(transfer.quantity)) for transfer in transfers)
-            paused_inventory_plus = self._pause_inventory_plus()
             outcome = yield from self._execute_storage_transfers(
                 transfers,
                 phase_label="Right-click Material Storage Withdraw",
@@ -9146,8 +9131,6 @@ class MerchantRulesWidget:
             ConsoleLog(MODULE_NAME, f"Right-click Material Storage withdraw error: {exc}", Console.MessageType.Error)
             ConsoleLog(MODULE_NAME, traceback.format_exc(), Console.MessageType.Error)
         finally:
-            if paused_inventory_plus is not None:
-                paused_inventory_plus.resume()
             self.inventory_shortcuts_live_action_running = False
             yield
 
@@ -9190,7 +9173,6 @@ class MerchantRulesWidget:
         model_id: int,
         item_name: str,
     ):
-        paused_inventory_plus = None
         try:
             live_item, reason = self._get_inventory_shortcut_live_item_for_action(item_id, model_id)
             if live_item is None:
@@ -9235,7 +9217,6 @@ class MerchantRulesWidget:
                 return
 
             pane_requested = sum(max(0, int(transfer.quantity)) for transfer in pane_transfers)
-            paused_inventory_plus = self._pause_inventory_plus()
             pane_outcome = yield from self._execute_storage_transfers(
                 pane_transfers,
                 phase_label="Right-click Combined Withdraw: Xunlai Panes",
@@ -9358,8 +9339,6 @@ class MerchantRulesWidget:
             ConsoleLog(MODULE_NAME, f"Right-click combined withdraw error: {exc}", Console.MessageType.Error)
             ConsoleLog(MODULE_NAME, traceback.format_exc(), Console.MessageType.Error)
         finally:
-            if paused_inventory_plus is not None:
-                paused_inventory_plus.resume()
             self.inventory_shortcuts_live_action_running = False
             yield
 
@@ -9486,7 +9465,6 @@ class MerchantRulesWidget:
         quantity: int,
         item_label: str,
     ):
-        paused_inventory_plus = None
         try:
             live_item, reason = self._get_inventory_shortcut_live_item_for_action(item_id, model_id)
             if live_item is None:
@@ -9499,7 +9477,6 @@ class MerchantRulesWidget:
                 self.status_message = f"Could not destroy {item_label} because its stack count changed."
                 return
 
-            paused_inventory_plus = self._pause_inventory_plus()
             action = PlannedDestroyAction(
                 item_id=int(item_id),
                 model_id=max(0, int(model_id)),
@@ -9523,8 +9500,6 @@ class MerchantRulesWidget:
             ConsoleLog(MODULE_NAME, f"Right-click destroy error: {exc}", Console.MessageType.Error)
             ConsoleLog(MODULE_NAME, traceback.format_exc(), Console.MessageType.Error)
         finally:
-            if paused_inventory_plus is not None:
-                paused_inventory_plus.resume()
             self.inventory_shortcuts_live_action_running = False
             yield
 
@@ -21757,16 +21732,6 @@ class MerchantRulesWidget:
         self.last_plan_build_duration_ms = max(0.0, (time.perf_counter() - started_at) * 1000.0)
         return plan
 
-    def _pause_inventory_plus(self):
-        widget_handler = get_widget_handler()
-        inv_widget = widget_handler.get_widget_info("Inventory Plus")
-        if inv_widget is None:
-            inv_widget = widget_handler.get_widget_info("InventoryPlus")
-        if inv_widget and inv_widget.enabled and not inv_widget.is_paused:
-            inv_widget.pause()
-            return inv_widget
-        return None
-
     def _wait_for_merchant_inventory(self, timeout_ms: int = 2500, step_ms: int = 10):
         waited = 0
         while waited < timeout_ms:
@@ -25144,7 +25109,6 @@ class MerchantRulesWidget:
         self.manual_vendor_running = True
         self.last_error = ""
         self.last_manual_vendor_summary = ""
-        paused_inventory_plus = None
         completed_any = False
         phase_summaries: list[str] = []
         try:
@@ -25191,7 +25155,6 @@ class MerchantRulesWidget:
                 supported_context_override=self._build_manual_vendor_supported_context(context),
             )
 
-            paused_inventory_plus = self._pause_inventory_plus()
             normal_merchant_sales: dict[int, PlannedManualMerchantSale] = {}
             material_fallback_item_ids = self._get_manual_material_fallback_merchant_sell_item_ids(plan)
             matching_merchant_sell_item_ids = self._get_manual_matching_merchant_sell_item_ids(plan)
@@ -25383,8 +25346,6 @@ class MerchantRulesWidget:
         finally:
             self.manual_vendor_running = False
             self.manual_vendor_cooldown_until_ms = int(time.time() * 1000) + MANUAL_VENDOR_COOLDOWN_MS
-            if paused_inventory_plus is not None:
-                paused_inventory_plus.resume()
             if not self._is_merchant_window_open():
                 self.manual_vendor_handled_signature = ""
             yield
@@ -25426,7 +25387,6 @@ class MerchantRulesWidget:
         self.last_execution_phase_durations_ms = {}
         self._clear_preview_inventory_diff()
         self._clear_preview_projection_state()
-        paused_inventory_plus = None
         phase_summaries: list[str] = []
         try:
             destination_outpost_id, destination_name = self._get_consumable_crafter_multi_stop_target()
@@ -25474,9 +25434,6 @@ class MerchantRulesWidget:
             consumable_craft_outcome = ExecutionPhaseOutcome(label="Consumable crafters", measure_label="crafts")
             consumable_crafts_started_at = time.perf_counter()
             if consumable_plan.consumable_crafter_buys:
-                paused_inventory_plus = self._pause_inventory_plus()
-                if paused_inventory_plus is not None:
-                    self._debug_log("Multi-stop execution: paused Inventory Plus for consumable crafting.")
                 consumable_craft_outcome = yield from self._craft_planned_consumables(
                     consumable_plan.consumable_crafter_buys,
                     phase_label="Consumable crafters",
@@ -25488,10 +25445,6 @@ class MerchantRulesWidget:
             consumable_craft_summary = self._format_execution_phase_summary(consumable_craft_outcome)
             if consumable_craft_summary:
                 phase_summaries.append(consumable_craft_summary)
-            if paused_inventory_plus is not None:
-                paused_inventory_plus.resume()
-                paused_inventory_plus = None
-                self._debug_log("Multi-stop execution: resumed Inventory Plus after consumable crafting.")
 
             remaining_preview = self._build_plan(
                 projected_preview=True,
@@ -25547,9 +25500,6 @@ class MerchantRulesWidget:
             ConsoleLog(MODULE_NAME, traceback.format_exc(), Console.MessageType.Error)
         finally:
             self.execution_running = False
-            if paused_inventory_plus is not None:
-                paused_inventory_plus.resume()
-                self._debug_log("Multi-stop execution: resumed Inventory Plus.")
             yield
 
     def _execute_now(
@@ -25585,7 +25535,6 @@ class MerchantRulesWidget:
         self.last_cleanup_summary = ""
         self.last_execution_phase_durations_ms = {}
         self._clear_preview_inventory_diff()
-        paused_inventory_plus = None
         phase_summaries: list[str] = []
         try:
             self._invalidate_supported_context_cache()
@@ -25802,10 +25751,6 @@ class MerchantRulesWidget:
                         self.preview_ready = False
                         self._debug_log(self.last_execution_summary)
                         return
-
-            paused_inventory_plus = self._pause_inventory_plus()
-            if paused_inventory_plus is not None:
-                self._debug_log("Execution: paused Inventory Plus for merchant handling.")
 
             merchant_coords = plan.coords.get(MERCHANT_TYPE_MERCHANT)
             destroy_started_at = time.perf_counter()
@@ -26147,9 +26092,6 @@ class MerchantRulesWidget:
         finally:
             self.execution_running = False
             self._end_execute_reservation_scope(owned_reservation_scope)
-            if paused_inventory_plus is not None:
-                paused_inventory_plus.resume()
-                self._debug_log("Execution: resumed Inventory Plus.")
             yield
 
     def _execute_cleanup_now(self, *, auto_triggered: bool = False):
@@ -26158,7 +26100,6 @@ class MerchantRulesWidget:
         self.auto_cleanup_running = True
         self.last_error = ""
         self.last_cleanup_summary = ""
-        paused_inventory_plus = None
         try:
             self._invalidate_supported_context_cache()
             plan = self._build_plan(cleanup_only=True)
@@ -26170,10 +26111,6 @@ class MerchantRulesWidget:
                 )
                 self.status_message = self.last_cleanup_summary
                 return
-
-            paused_inventory_plus = self._pause_inventory_plus()
-            if paused_inventory_plus is not None:
-                self._debug_log("Xunlai Deposits: paused Inventory Plus.")
 
             storage_ready = self._is_storage_open()
             if not storage_ready:
@@ -26226,9 +26163,6 @@ class MerchantRulesWidget:
             ConsoleLog(MODULE_NAME, traceback.format_exc(), Console.MessageType.Error)
         finally:
             self.auto_cleanup_running = False
-            if paused_inventory_plus is not None:
-                paused_inventory_plus.resume()
-                self._debug_log("Xunlai Deposits: resumed Inventory Plus.")
             yield
 
     def _update_auto_cleanup_runtime(self):
@@ -26395,7 +26329,6 @@ class MerchantRulesWidget:
         self.identify_running = True
         self.last_error = ""
         self.last_identify_summary = ""
-        paused_inventory_plus = None
         outcome = ExecutionPhaseOutcome(label=summary_subject, measure_label="items")
         blocked_counts: dict[str, int] = {}
         try:
@@ -26435,10 +26368,6 @@ class MerchantRulesWidget:
                 self.status_message = self.last_identify_summary
                 self._debug_log(self.last_identify_summary)
                 return outcome
-
-            paused_inventory_plus = self._pause_inventory_plus()
-            if paused_inventory_plus is not None:
-                self._debug_log("MR Identify: paused Inventory Plus.")
 
             for candidate in candidates:
                 status = yield from self._identify_one_item(
@@ -26492,9 +26421,6 @@ class MerchantRulesWidget:
             ConsoleLog(MODULE_NAME, traceback.format_exc(), Console.MessageType.Error)
             outcome.timeout_failures += 1
         finally:
-            if paused_inventory_plus is not None:
-                paused_inventory_plus.resume()
-                self._debug_log("MR Identify: resumed Inventory Plus.")
             self.identify_running = False
             self.identify_rescan_requested = False
             self.identify_poll_timer.Reset()
@@ -27523,7 +27449,6 @@ class MerchantRulesWidget:
         self.salvage_running = True
         self.last_error = ""
         self.last_salvage_summary = ""
-        paused_inventory_plus = None
         try:
             mode = "auto" if auto_triggered else "manual"
             if (
@@ -27609,10 +27534,6 @@ class MerchantRulesWidget:
                     self._debug_log(self.last_salvage_summary)
                 return outcome
 
-            paused_inventory_plus = self._pause_inventory_plus()
-            if paused_inventory_plus is not None:
-                self._debug_log("MR Salvage: paused Inventory Plus.")
-
             outcome = ExecutionPhaseOutcome(
                 label="MR Salvage",
                 measure_label="items",
@@ -27651,9 +27572,6 @@ class MerchantRulesWidget:
             ConsoleLog(MODULE_NAME, traceback.format_exc(), Console.MessageType.Error)
             return ExecutionPhaseOutcome(label="MR Salvage", measure_label="items", timeout_failures=1)
         finally:
-            if paused_inventory_plus is not None:
-                paused_inventory_plus.resume()
-                self._debug_log("MR Salvage: resumed Inventory Plus.")
             self.salvage_running = False
             self.salvage_rescan_requested = False
             self.salvage_poll_timer.Reset()
@@ -27721,7 +27639,6 @@ class MerchantRulesWidget:
             return
 
         self.instant_destroy_running = True
-        paused_inventory_plus = None
         subject = str(summary_subject or "Auto Destroy").strip() or "Auto Destroy"
         try:
             enabled_destroy_rules = self._collect_enabled_destroy_rules()
@@ -27784,7 +27701,6 @@ class MerchantRulesWidget:
                     self.last_instant_destroy_summary = f"{subject} found no matching items."
                 return
 
-            paused_inventory_plus = self._pause_inventory_plus()
             destroy_outcome = yield from self._execute_destroy_phase(destroy_actions)
             if destroy_outcome.completed > 0:
                 self._mark_preview_dirty(dirty_reason)
@@ -27802,8 +27718,6 @@ class MerchantRulesWidget:
                 summary_parts.append(f"{destroy_outcome.depleted} item(s) were already gone.")
             self.last_instant_destroy_summary = " ".join(summary_parts)
         finally:
-            if paused_inventory_plus is not None:
-                paused_inventory_plus.resume()
             self.instant_destroy_running = False
             self.instant_destroy_rescan_requested = False
             self.instant_destroy_poll_timer.Reset()
@@ -30757,7 +30671,6 @@ class MerchantRulesWidget:
         preview_label, preview_color, preview_detail = self._get_preview_state()
         actionable_entries, skipped_entries = self._split_preview_entries(self.preview_plan.entries)
         direct_count, conditional_count, skipped_count = self._get_preview_entry_counts(self.preview_plan.entries)
-        inventory_plus = get_widget_handler().get_widget_info("Inventory Plus")
 
         self._draw_section_heading("Status")
         self._draw_subsection_label("Map:")
@@ -30894,8 +30807,6 @@ class MerchantRulesWidget:
             if PyImGui.small_button("Open Rules##merchant_rules_open_rules"):
                 self._set_active_workspace(WORKSPACE_RULES)
 
-        if inventory_plus and inventory_plus.enabled:
-            self._draw_warning_text("Inventory Plus will pause while merchant actions run.")
         if self._is_destroy_auto_enabled():
             PyImGui.text_colored("Auto Destroy is active.", UI_COLOR_DANGER)
         if _normalize_salvage_settings(self.salvage_settings).on_inventory_change:
@@ -35071,8 +34982,6 @@ class MerchantRulesWidget:
             PyImGui.text_colored("Identify is running.", UI_COLOR_INFO)
         if self.last_identify_summary:
             self._draw_secondary_text(self.last_identify_summary)
-        if settings.on_inventory_change:
-            self._draw_secondary_text("Identify pauses Inventory Plus while it runs.")
 
         PyImGui.separator()
         self._draw_section_heading("Rarities to Identify")
@@ -35725,8 +35634,6 @@ class MerchantRulesWidget:
             self._draw_secondary_text(f"Run Salvage Now: {run_salvage_reason}")
         if self.last_salvage_summary:
             self._draw_secondary_text(self.last_salvage_summary)
-        if settings.on_inventory_change:
-            self._draw_secondary_text("Salvage pauses Inventory Plus while it runs.")
 
         PyImGui.separator()
         self._draw_section_heading("Rules")
