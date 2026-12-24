@@ -15,6 +15,7 @@ from Py4GWCoreLib import (
     HeroType,
     Map,
     Player,
+    Routines,
     Utils,
 )
 from Py4GWCoreLib.AgentArray import AgentArray
@@ -25,6 +26,7 @@ from Py4GWCoreLib.py4gwcorelib_src.Color import Color
 from Py4GWCoreLib.Context import GWContext
 from Py4GWCoreLib.enums_src.GameData_enums import Attribute, Profession, Range
 from Py4GWCoreLib.enums_src.Model_enums import ModelID
+from Py4GWCoreLib.enums import outpost_name_to_id
 from Py4GWCoreLib.enums_src.Multiboxing_enums import SharedCommandType
 from Py4GWCoreLib.FrameTree import Frame
 from Py4GWCoreLib.native_src.internals.types import Vec2f
@@ -520,322 +522,6 @@ def _pixel_stack() -> BehaviorTree:
 
 PathPoint = Vec2f | tuple[float, float] | tuple[int, int]
 PlannerStep = tuple[str, Callable[[], BehaviorTree]]
-
-
-# ---------------------------------------------------------------------------
-# Temporary loot diagnostics
-# ---------------------------------------------------------------------------
-
-EOTN_LOOT_DIAGNOSTIC_MODEL_IDS = (25413,)
-_eotn_loot_diag_last_signature: dict[int, tuple[object, ...]] = {}
-_eotn_loot_diag_next_tick_at = 0.0
-
-
-def _collect_eotn_loot_diag(model_id: int) -> tuple[tuple[object, ...], str]:
-    """Collect the LIVE loot state without changing it."""
-    model_id = int(model_id)
-    map_id = int(Map.GetMapID() or 0)
-    account_email = str(Player.GetAccountEmail() or "")
-
-    public_loot = None
-    controller_loot = None
-    import_error = ""
-
-    try:
-        from Py4GWCoreLib.py4gwcorelib_src.system_settings.loot_filters import (
-            LootFilters as PublicLootFilters,
-        )
-        public_loot = PublicLootFilters()
-    except Exception as exc:
-        import_error = f"public_import={exc!r}"
-
-    try:
-        from Py4GWCoreLib.py4gwcorelib_src.system_settings.loot_filters.controller import (
-            LootFilters as ControllerLootFilters,
-        )
-        controller_loot = ControllerLootFilters()
-    except Exception as exc:
-        import_error = (
-            f"{import_error}; controller_import={exc!r}"
-            if import_error
-            else f"controller_import={exc!r}"
-        )
-
-    loot = controller_loot or public_loot
-    if loot is None:
-        signature = (map_id, model_id, "lootfilters-unavailable", import_error)
-        return signature, (
-            f"[LootDiag] map={map_id} model={model_id} "
-            f"LootFilters unavailable: {import_error}"
-        )
-
-    live = getattr(loot, "live", None)
-    enabled = getattr(live, "enabled", None)
-
-    added_models = set(getattr(live, "added_model_ids", ()) or ())
-    blacklisted_models = set(getattr(live, "blacklist_model_ids", ()) or ())
-    blacklisted_types = set(getattr(live, "blacklist_item_types", ()) or ())
-
-    added = model_id in added_models
-    model_blacklisted = model_id in blacklisted_models
-
-    item_type = None
-    type_vetoed = None
-    try:
-        from Py4GWCoreLib.py4gwcorelib_src.system_settings.loot_filters.expected_types import (
-            expected_type,
-        )
-        item_type = expected_type(model_id)
-        type_vetoed = (
-            item_type is not None
-            and int(item_type) in blacklisted_types
-        )
-    except Exception:
-        pass
-
-    public_controller_same = (
-        public_loot is not None
-        and controller_loot is not None
-        and public_loot is controller_loot
-    )
-
-    # Crucial hot-reload probe:
-    # inspect the LootFilters class actually captured by the BT wrapper chain.
-    bt_loot_class = None
-    bt_loot = None
-    bt_class_same = None
-    bt_instance_same = None
-    bt_added = None
-    bt_probe_error = ""
-
-    try:
-        wrapper_routines = BT.AddModelToLootWhitelist.__globals__.get("RoutinesBT")
-        wrapper_items = getattr(wrapper_routines, "Items", None)
-        wrapper_add_fn = getattr(wrapper_items, "AddModelToLootWhitelist", None)
-        wrapper_globals = getattr(wrapper_add_fn, "__globals__", {})
-        bt_loot_class = wrapper_globals.get("LootFilters")
-
-        if bt_loot_class is not None:
-            bt_loot = bt_loot_class()
-            bt_class_same = (
-                controller_loot is not None
-                and bt_loot_class is controller_loot.__class__
-            )
-            bt_instance_same = (
-                controller_loot is not None
-                and bt_loot is controller_loot
-            )
-            bt_live = getattr(bt_loot, "live", None)
-            bt_added = model_id in set(
-                getattr(bt_live, "added_model_ids", ()) or ()
-            )
-    except Exception as exc:
-        bt_probe_error = repr(exc)
-
-    try:
-        wanted_loot = {
-            int(agent_id)
-            for agent_id in (loot.GetLootArray(Range.Earshot.value) or [])
-            if int(agent_id or 0) > 0
-        }
-    except Exception:
-        wanted_loot = set()
-
-    player_x, player_y = Player.GetXY()
-    ground_details: list[str] = []
-    ground_signature: list[tuple[int, int, bool]] = []
-
-    try:
-        ground_item_agents = AgentArray.GetItemArray() or []
-    except Exception:
-        ground_item_agents = []
-
-    for raw_agent_id in ground_item_agents:
-        agent_id = int(raw_agent_id or 0)
-        if agent_id <= 0:
-            continue
-
-        try:
-            item_id = int(Agent.GetItemAgentItemID(agent_id) or 0)
-            if item_id <= 0:
-                continue
-
-            ground_model_id = int(GLOBAL_CACHE.Item.GetModelID(item_id) or 0)
-            if ground_model_id != model_id:
-                continue
-
-            owner_id = int(Agent.GetItemAgentOwnerID(agent_id) or 0)
-            item_x, item_y = Agent.GetXY(agent_id)
-            dx = float(item_x) - float(player_x)
-            dy = float(item_y) - float(player_y)
-            distance = (dx * dx + dy * dy) ** 0.5
-            in_wanted_loot = agent_id in wanted_loot
-
-            ground_signature.append((agent_id, owner_id, in_wanted_loot))
-            ground_details.append(
-                (
-                    f"agent={agent_id},item={item_id},owner={owner_id},"
-                    f"dist={distance:.0f},in_GetLootArray={in_wanted_loot}"
-                )
-            )
-        except Exception as exc:
-            ground_details.append(f"agent={agent_id},probe_error={exc!r}")
-
-    pickup_message_indices: list[int] = []
-    try:
-        pickup_command = int(SharedCommandType.PickUpLoot)
-        for message_index, message in GLOBAL_CACHE.ShMem.GetAllMessages():
-            if message is None:
-                continue
-            if not bool(getattr(message, "Active", False)):
-                continue
-            if str(getattr(message, "ReceiverEmail", "") or "") != account_email:
-                continue
-            if int(getattr(message, "Command", -1)) != pickup_command:
-                continue
-            pickup_message_indices.append(int(message_index))
-    except Exception:
-        pickup_message_indices = []
-
-    looting_enabled = None
-    looting_active = None
-    if botting_tree is not None:
-        try:
-            looting_enabled = bool(botting_tree.looting_enabled)
-        except Exception:
-            pass
-        try:
-            looting_active = bool(botting_tree.GetBlackboardValue("LOOTING_ACTIVE", False))
-        except Exception:
-            pass
-
-    signature = (
-        map_id,
-        model_id,
-        enabled,
-        added,
-        model_blacklisted,
-        item_type,
-        type_vetoed,
-        public_controller_same,
-        bt_class_same,
-        bt_instance_same,
-        bt_added,
-        tuple(sorted(ground_signature)),
-        tuple(sorted(pickup_message_indices)),
-        looting_enabled,
-        looting_active,
-    )
-
-    ground_text = "none" if not ground_details else " | ".join(ground_details)
-    message = (
-        f"[LootDiag] map={map_id} model={model_id} "
-        f"master={enabled} added={added} "
-        f"model_blacklisted={model_blacklisted} "
-        f"item_type={item_type} type_vetoed={type_vetoed} "
-        f"same_public_controller={public_controller_same} "
-        f"bt_class_same={bt_class_same} "
-        f"bt_instance_same={bt_instance_same} "
-        f"bt_added={bt_added} "
-        f"looting_enabled={looting_enabled} looting_active={looting_active} "
-        f"pickup_messages={pickup_message_indices} "
-        f"ground=[{ground_text}]"
-    )
-    if import_error:
-        message += f" import_note={import_error}"
-    if bt_probe_error:
-        message += f" bt_probe_error={bt_probe_error}"
-
-    return signature, message
-
-
-def _emit_eotn_loot_diag(
-    model_id: int,
-    context: str,
-    *,
-    force: bool = False,
-) -> None:
-    model_id = int(model_id)
-    signature, message = _collect_eotn_loot_diag(model_id)
-
-    if (
-        not force
-        and _eotn_loot_diag_last_signature.get(model_id) == signature
-    ):
-        return
-
-    _eotn_loot_diag_last_signature[model_id] = signature
-    ConsoleLog(
-        MODULE_NAME,
-        f"{context}: {message}",
-        log=True,
-    )
-
-
-def _tick_eotn_loot_diagnostics() -> None:
-    """Watch the loot state at 250 ms and log only meaningful changes."""
-    global _eotn_loot_diag_next_tick_at
-
-    now = time.monotonic()
-    if now < _eotn_loot_diag_next_tick_at:
-        return
-
-    _eotn_loot_diag_next_tick_at = now + 0.25
-
-    for model_id in EOTN_LOOT_DIAGNOSTIC_MODEL_IDS:
-        try:
-            _emit_eotn_loot_diag(
-                model_id,
-                "Runtime",
-                force=False,
-            )
-        except Exception as exc:
-            ConsoleLog(
-                MODULE_NAME,
-                f"[LootDiag] runtime probe failed for model {model_id}: {exc!r}",
-                log=True,
-            )
-
-
-def _loot_diag_once(model_id: int, context: str) -> BehaviorTree:
-    def _probe() -> BehaviorTree.NodeState:
-        try:
-            _emit_eotn_loot_diag(
-                int(model_id),
-                str(context),
-                force=True,
-            )
-        except Exception as exc:
-            ConsoleLog(
-                MODULE_NAME,
-                f"[LootDiag] one-shot probe failed in {context}: {exc!r}",
-                log=True,
-            )
-        return BehaviorTree.NodeState.SUCCESS
-
-    return BehaviorTree(
-        BehaviorTree.ActionNode(
-            name=f"Loot Diagnostic - {context}",
-            action_fn=_probe,
-            aftercast_ms=0,
-        )
-    )
-
-
-def _add_model_to_loot_whitelist_with_diag(
-    model_id: int,
-    context: str,
-) -> BehaviorTree:
-    """Use the stock helper, with a before/after proof of the LIVE state."""
-    return BT.Sequence(
-        name=f"{context} - Add Loot Whitelist With Diagnostic",
-        children=[
-            _loot_diag_once(model_id, f"{context} BEFORE add"),
-            BT.AddModelToLootWhitelist(int(model_id)),
-            _loot_diag_once(model_id, f"{context} AFTER add"),
-        ],
-    )
-
 
 
 def _planner_map_prep_step(
@@ -2551,18 +2237,18 @@ def _steps_WarbandOfBrothers() -> list[PlannerStep]:
         ('Warband Of Brothers - 01 Aggressive', lambda: _aggressive()),
         ('Warband Of Brothers - 02 Move And Dialog', lambda: BT.MoveAndDialog(Vec2f(-19094.0, 17945.0), 132)),
         ('Warband Of Brothers - 03 Wait For Map Load', lambda: BT.WaitForMapLoad(map_id=666)),
-        ('Warband Of Brothers - 04 Add Loot Whitelist', lambda: _add_model_to_loot_whitelist_with_diag(25413, "Warband 04")),
+        ('Warband Of Brothers - 04 Add Loot Whitelist', lambda: BT.AddModelToLootWhitelist(int(ModelID.Prison_Key))),
         *_planner_vanquish_point_steps('Warband Of Brothers - 05 Vanquish Route 01', [(-13404.0, -2958.0), (-7696.0, 4576.0), (-5939.0, 3668.0), (-7823.0, 6395.0), (-5790.0, 7957.0),(-4569.23, 6526.14), (-12068.0, 3611.0),(-4043.76, 6405.57) ]),
         ('Warband Of Brothers - 06 Move And Interact With Gadget', lambda: BT.MoveAndInteractWithGadget(Vec2f(-4043.76, 6405.57), log=True)),
         ('Warband Of Brothers - 07 Wait', lambda: BT.Wait(2000)),
         *_planner_vanquish_point_steps('Warband Of Brothers - 08 Vanquish Route 02', [(3038,8357),(-629,9052),(-4345,6631),(-14125,2723),(-18800,853),(-19452,498)]),
         ('Warband Of Brothers - 09 Wait For Map Load', lambda: BT.WaitForMapLoad(map_id=667)),
-        ('Warband Of Brothers - 10 Add Loot Whitelist', lambda: _add_model_to_loot_whitelist_with_diag(25413, "Warband 10")),
+        ('Warband Of Brothers - 10 Add Loot Whitelist', lambda: BT.AddModelToLootWhitelist(int(ModelID.Prison_Key))),
         *_planner_vanquish_point_steps('Warband Of Brothers - 11 Vanquish Route 03', [(-3290.88, 15187.92), (-1760.07, 12088.74), (-475.83, 11932.78), (-2164.81, 11785.08), (-2061.81, 12930.91), (-2407.16, 14068.22), (-2030.78, 12776.65)]),
         ('Warband Of Brothers - 12 Move And Interact With Gadget', lambda: BT.MoveAndInteractWithGadget(Vec2f(-2254.0, 11176.0), log=True)),
         *_planner_vanquish_point_steps('Warband Of Brothers - 13 Vanquish Route 04', [(-2404.72, 9076.48), (-1563.08, 11763.31), (6634.5, 17973.61), (7429.3, 13458.01), (13162.54, 9219.06), (15923.27, 8823.71), (16782.0, 8642.0)]),
         ('Warband Of Brothers - 14 Wait For Map Load', lambda: BT.WaitForMapLoad(map_id=668)),
-        ('Warband Of Brothers - 15 Add Loot Whitelist', lambda: _add_model_to_loot_whitelist_with_diag(25413, "Warband 15")),
+        ('Warband Of Brothers - 15 Add Loot Whitelist', lambda: BT.AddModelToLootWhitelist(int(ModelID.Prison_Key))),
         *_planner_vanquish_point_steps('Warband Of Brothers - 16 Vanquish Route 05', [(17337.79, -5963.91), (16669.06, -4763.91), (16089.83, -3724.5), (17007.08, -5518.76), (17159.0, -6461.0)]),
         ('Warband Of Brothers - 17 Move And Interact With Gadget', lambda: BT.MoveAndInteractWithGadget(Vec2f(17159.0, -6461.0), log=True)),
         ('Warband Of Brothers - 18 Wait', lambda: BT.Wait(2000)),
@@ -2688,7 +2374,7 @@ def _steps_LabSpace() -> list[PlannerStep]:
         ('LabSpace - 2', lambda: BT.MoveAndExitMap(Vec2f(16376,13436), target_map_name="Magus Stones")),
         ('LabSpace - 3', lambda: BT.MoveAndDialog(Vec2f(10228.0, 11488.0), 8596484)),
         *_planner_vanquish_point_steps('LabSpace - 4', [(8329.03, 9954.58), (7258.69, 10987.36), (4812.16, 11197.93), (2778.98, 13297.53), (499.76, 14253.58), (-4305.25, 13044.76), (-11493.07, 16584.55), (-17671.37, 14695.37)]),
-        ('LabSpace - 5', lambda: _add_model_to_loot_whitelist_with_diag(24628, "LabSpace 6")),
+        ('LabSpace - 5', lambda: BT.AddModelToLootWhitelist(24628)),
         ('LabSpace - 6', lambda: BT.WaitUntilOutOfCombat(timeout_ms=120_000)),
         ('LabSpace - 7', lambda:BT.TargetAgentByName(agent_name='Blimm', log=True)),
         ('LabSpace - 8', lambda:BT.InteractTargetAndSendDialog(0x832C07, log=True)),
@@ -2934,7 +2620,7 @@ def _alittlehelp_wipe_restart_service() -> BehaviorTree:
         node.blackboard["restart_step_name_request"] = ""
 
         # Une fois revenu à Rata Sum, reprendre au dialogue qui relance la mission.
-        if Map.IsMapReady() and Map.IsOutpost() and int(Map.GetMapID() or 0) == 640 and GLOBAL_CACHE.Party.IsPartyLoaded():
+        if Map.IsMapReady() and Map.IsOutpost() and int(Map.GetMapID() or 0) == outpost_name_to_id["Rata Sum"] and GLOBAL_CACHE.Party.IsPartyLoaded():
             node.blackboard["party_wipe_recovery_suppressed"] = False
             node.blackboard["restart_step_name_request"] = ALITTLEHELP_WIPE_RESTART_STEP
             state["armed"] = False
@@ -3172,20 +2858,9 @@ def _heart_destroy_wall(
     )
 
 
-def _heart_find_agent_by_model_id(model_id: int) -> int:
-    try:
-        for agent_id in AgentArray.GetAgentArray():
-            agent_id = int(agent_id or 0)
-            if agent_id > 0 and int(Agent.GetModelID(agent_id) or 0) == int(model_id):
-                return agent_id
-    except Exception:
-        pass
-    return 0
-
-
 def _heart_wait_for_cyndr(timeout_ms: int = 15_000) -> BehaviorTree:
     def _find(node: BehaviorTree.Node) -> BehaviorTree.NodeState:
-        agent_id = _heart_find_agent_by_model_id(HEART_CYNDR_MODEL_ID)
+        agent_id = Routines.Agents.GetAgentIDByModelID(HEART_CYNDR_MODEL_ID)
         if agent_id <= 0:
             return BehaviorTree.NodeState.FAILURE
 
@@ -3206,7 +2881,7 @@ def _heart_cyndr_is_dead() -> BehaviorTree:
     def _check(node: BehaviorTree.Node) -> BehaviorTree.NodeState:
         agent_id = int(node.blackboard.get(HEART_CYNDR_BLACKBOARD_KEY, 0) or 0)
         if agent_id <= 0:
-            agent_id = _heart_find_agent_by_model_id(HEART_CYNDR_MODEL_ID)
+            agent_id = Routines.Agents.GetAgentIDByModelID(HEART_CYNDR_MODEL_ID)
             if agent_id > 0:
                 node.blackboard[HEART_CYNDR_BLACKBOARD_KEY] = agent_id
 
@@ -4056,7 +3731,6 @@ def main() -> None:
 
     tree = ensure_botting_tree()
     tree.tick()
-    _tick_eotn_loot_diagnostics()
     tree.UI.draw_window(
         icon_path=ICON_PATH,
         main_child_dimensions=(550, 350),
