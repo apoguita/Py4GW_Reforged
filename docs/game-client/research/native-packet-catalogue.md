@@ -16,13 +16,14 @@ Use the direction and header together. The executable contains 674 distinct pair
 
 ## Client behavior labels
 
-Ghidra analysis supports **95 descriptive labels** among the 222 records without a dictionary name. The other 127 remain unidentified. These labels describe the observed client code. They are not original protocol symbols. The two dictionary columns below remain unchanged.
+Ghidra analysis supports **110 descriptive labels** among the 222 records without a dictionary name. The other 112 remain unidentified. These labels describe the observed client code. They are not original protocol symbols. The two dictionary columns below remain unchanged.
 
 | Direction | Header | Descriptive label | Evidence from the client |
 |---|---|---|---|
 | CtoS | `0x0004` (4) | `TRADE_STATE_REQUEST` | The trade state machine reaches this header-only builder after a state check and records a pending state. The exact action is unresolved. |
 | CtoS | `0x0013` (19) | `QUEST_LOG_STATE_RESET` | The quest log path resets a local field to the unset value and posts a notification before invoking the header-only builder. |
 | CtoS | `0x0036` (54) | `GUILD_REGISTRATION_REQUEST` | The guild registration screen checks the registration service and forwards a selection and two text fields to the builder. |
+| CtoS | `0x003C` (60) | `SKILL_PLACEMENT_CHOICE` | The skill placement dialog passes the selected slot on confirmation. The alternate path passes a sentinel through the same submission routine. |
 | CtoS | `0x0065` (101) | `BOOK_ITEM_REFERENCE` | The book interface passes an item ID through an item-table check to this single-ID builder. |
 | CtoS | `0x0066` (102) | `SOURCE_AND_TARGET_ITEM_IDS` | The caller validates two distinct item roles and passes both IDs to the record builder. |
 | CtoS | `0x0067` (103) | `ITEM_INVENTORY_PAGE` | The caller checks the source item and page, then passes the selected page and inventory context to the builder. |
@@ -39,14 +40,26 @@ Ghidra analysis supports **95 descriptive labels** among the 222 records without
 | CtoS | `0x0094` (148) | `LANGUAGE_SELECTION_FIRST_USE` | The language selector routes its first usage branch to this builder when the preference changes and a client flag permits it. |
 | CtoS | `0x0095` (149) | `LANGUAGE_SELECTION_SECOND_USE` | The same selector routes its second usage branch to a different builder with the selected language. |
 | CtoS | `0x0096` (150) | `TOURNAMENT_INSTANCE_REQUEST` | The caller checks the tournament and instance IDs. The request routine consults a timestamp and can suppress a repeat. |
+| CtoS | `0x00B5` (181) | `GUILD_TRANSACTION_TEXT_AND_MODE` | Three guild transaction branches supply a bounded string and transaction ID to one builder. Each branch selects a different mode. |
 | CtoS | `0x00B6` (182) | `GUILD_INVITATION_ACCEPT` | The invitation list stores the returned transaction ID in its acceptance field. Both invitation variants use this builder with the selected invitation data. |
 | CtoS | `0x00B7` (183) | `GUILD_INVITATION_ALTERNATE_RESPONSE` | The other invitation list action submits the same invitation fields through a distinct builder without setting the acceptance field. The specific outcome is unresolved. |
 | CtoS | `0x00B9` (185) | `GUILD_ALLIANCE_SELECTED_GUILD_ID` | The alliance dialog passes the selected guild ID through the transaction dispatcher. The builder pairs that ID with the transaction ID. |
+| CtoS | `0x00BB` (187) | `GUILD_MEMBER_TRANSACTION_WITHOUT_TARGET` | Two member dialog actions route through the guild dispatcher without a target operand. The builder includes only the transaction ID. The precise actions remain unresolved. |
 | CtoS | `0x00BC` (188) | `GUILD_ALLIANCE_TRANSACTION_ONLY` | This alliance dialog branch supplies no target operand. The builder includes only the transaction ID after the header. |
+| CtoS | `0x00BE` (190) | `GUILD_ANNOUNCEMENT_SUBMIT` | The guild editor loads the current announcement into its text control. Confirming reads the edited text and submits it after a guild rank check. |
 | CtoS | `0x00BF` (191) | `GUILD_ALLIANCE_TEXT_AND_MODE` | The alliance dialog routes text derived from the selection to a bounded wide string copy. Two dispatcher branches share this builder and supply different mode values. |
 | CtoS | `0x00C0` (192) | `CHARACTER_VOTE` | The caller checks the vote range. The builder pairs a text field with the vote value. |
+| StoC | `0x0007` (7) | `TRADE_SINGLE_OFFER_RESET` | The client clears the offer record used for incoming item updates, clears one session flag and notifies listeners. |
+| StoC | `0x0009` (9) | `TRADE_SESSION_RESET` | The client clears the trade session fields and releases both offer collections. The reason for the reset is unresolved. |
+| StoC | `0x0010` (16) | `ACCOUNT_PRIMARY_UNLOCK_BIT_CLEAR` | The client clears one bit in the first account unlock set, trims empty trailing words and notifies listeners with the index. |
 | StoC | `0x0011` (17) | `ACCOUNT_UNLOCK_ENTRY_REMOVAL` | The account unlock routine removes the matching entry and decreases the list count. |
+| StoC | `0x0012` (18) | `ACCOUNT_SECONDARY_UNLOCK_BIT_CLEAR` | The same clear routine operates on a separate account unlock set and sends a distinct notification. |
+| StoC | `0x0013` (19) | `ACCOUNT_TIMER_REMOVE` | The client removes a matching timed record from the account list and recalculates timing for the first remaining entry. |
+| StoC | `0x0014` (20) | `ACCOUNT_TIMER_UPDATE` | The client uses an ID and two relative intervals to compute deadlines from the client clock and initializes the reminder mask. |
+| StoC | `0x0015` (21) | `ACCOUNT_TIMER_THRESHOLD_CHECK` | The handler finds an account timer by ID, checks the remaining interval and tracks which notification thresholds have been reached. |
+| StoC | `0x0017` (23) | `ACCOUNT_PRIMARY_UNLOCK_BIT_SET` | The handler sets an indexed bit in the same account unlock set cleared by the primary removal path and conditionally posts additional details. |
 | StoC | `0x0019` (25) | `ACCOUNT_UNLOCK_LIST_UPDATE` | The handler copies a counted list and the account unlock routine updates the entry and posts a notification. |
+| StoC | `0x001C` (28) | `ACCOUNT_SECONDARY_UNLOCK_BIT_SET` | The handler sets a bit in the second account unlock set and conditionally reports the index. |
 | StoC | `0x0023` (35) | `AGENT_POSITION_SYNC_CHECK` | The handler checks an agent and compares local state with the incoming value. A mismatch can trigger a position diagnostic. |
 | StoC | `0x0026` (38) | `AGENT_MOVEMENT_FLAGS_UPDATE` | The handler resolves the agent and passes the incoming flags to a routine that checks movement state and merges selected bits. |
 | StoC | `0x0032` (50) | `ACCOUNT_NAME_DATA_UPDATE` | The handler forwards six values to a routine that updates account name data and issues a notification. |
@@ -79,6 +92,8 @@ Ghidra analysis supports **95 descriptive labels** among the 222 records without
 | StoC | `0x012F` (303) | `CONDITIONAL_CHAT_LOG_ENTRY` | The handler copies two text fields. A nonempty first field causes it to format a message and pass it to the coded chat log routine. |
 | StoC | `0x0130` (304) | `GUILD_RATING_UPDATE` | The client writes the rating on the indexed guild record. The notification is conditional on the player's guild index. |
 | StoC | `0x0131` (305) | `PLAYER_GUILD_STATE_RESET` | The client clears the player guild index, hall key, announcement, author and player rank before notifying listeners. |
+| StoC | `0x0142` (322) | `INVENTORY_RELEASE` | The client looks up the inventory by key, clears the active reference if it matches and releases the inventory and its entries. |
+| StoC | `0x0149` (329) | `INVENTORY_SLOT_ARRAY_RESIZE` | After validating both input references, the client resizes the slot array, preserves entries that fit and clears any new slots. |
 | StoC | `0x0151` (337) | `INVENTORY_REFERENCE_UPDATE` | The handler looks up an optional entry, then stores the resolved reference or a null value in the selected inventory. |
 | StoC | `0x0152` (338) | `INVENTORY_ITEM_SWAP` | The handler resolves two items. The inventory routine takes each item out of its original location and puts it in the other location. |
 | StoC | `0x0155` (341) | `ITEM_FIELD_SET` | The handler passes an item ID and a supplied value to the item setter, then notifies the client. The field meaning is unresolved. |
