@@ -16,7 +16,7 @@ Use the direction and header together. The executable contains 674 distinct pair
 
 ## Client behavior labels
 
-Ghidra analysis supports **125 descriptive labels** among the 222 records without a dictionary name. The other 97 remain unidentified. These labels describe the observed client code. They are not original protocol symbols. The two dictionary columns below remain unchanged.
+Ghidra analysis supports **135 descriptive labels** among the 222 records without a dictionary name. The other 87 remain unidentified. These labels describe the observed client code. They are not original protocol symbols. The two dictionary columns below remain unchanged.
 
 | Direction | Header | Descriptive label | Evidence from the client |
 |---|---|---|---|
@@ -77,8 +77,10 @@ Ghidra analysis supports **125 descriptive labels** among the 222 records withou
 | StoC | `0x0076` (118) | `HERO_DISABLE` | HeroDisable looks up the hero in the pool and sets the disabled flag. |
 | StoC | `0x0077` (119) | `HERO_ENABLE` | HeroEnable looks up the hero and clears the flag set by the disable routine. |
 | StoC | `0x007A` (122) | `SERVER_HINT` | The handler passes a hint ID and content to a UI routine that rejects client-only hint IDs. |
+| StoC | `0x008D` (141) | `MISSION_MAP_ICON_WRITE` | The client populates an indexed mission map icon with coordinates, option, model and additional data before notifying listeners. |
 | StoC | `0x008E` (142) | `MISSION_MAP_ICON_CLEAR` | The handler validates the icon index, releases associated storage, clears the record and announces the index. |
 | StoC | `0x008F` (143) | `MISSION_MAP_ICON_OPTION_UPDATE` | The client checks the indexed map icon, writes its option field and notifies listeners. |
+| StoC | `0x0095` (149) | `MISSION_COMPLETION_AND_BONUS_UPDATE` | One flag selects normal or hard mode. Two other flags independently set or clear mission completion and bonus completion in the corresponding bitsets. |
 | StoC | `0x009C` (156) | `MORALE_ENTRY_UPDATE` | The morale routine finds or creates an entry, writes the supplied value and posts a notification. |
 | StoC | `0x00A8` (168) | `POSITIONAL_SOUND_ENTRY` | The handler assembles a position. Its helper resolves a sound resource and stores the resulting audio handle with that position. |
 | StoC | `0x00AB` (171) | `MISSION_OBJECTIVES_RESET` | The client releases the mission objective array, clears its count and resets associated state before posting a notification. |
@@ -86,12 +88,18 @@ Ghidra analysis supports **125 descriptive labels** among the 222 records withou
 | StoC | `0x00B3` (179) | `PET_REMOVE` | PetRemove resolves the pet by agent and decreases the active entry count. |
 | StoC | `0x00B4` (180) | `PET_RENAME` | PetRename resolves the pet by agent and copies the new name into its record. |
 | StoC | `0x00C1` (193) | `SCORE_DATA_FINALIZATION` | The handler passes two fields and buffered data into the score routine, then releases and clears the staging state. |
+| StoC | `0x00C7` (199) | `VENDOR_WINDOW_INLINE_LIST` | The handler copies a counted inline list and passes it with two values to the same vendor window notification that can consume the merchant item buffer. |
+| StoC | `0x00C8` (200) | `VENDOR_WINDOW_THREE_VALUES` | The client supplies three packet values to the shared vendor window event and leaves the optional field empty. |
+| StoC | `0x00C9` (201) | `VENDOR_WINDOW_TWO_VALUES` | The compact variant supplies two packet values and shared window state without a list. |
+| StoC | `0x00CA` (202) | `VENDOR_WINDOW_BUFFERED_ITEMS` | The handler includes the accumulated merchant item list and count in the vendor window event and resets the count afterwards. |
 | StoC | `0x00CF` (207) | `SKILLBAR_ADRENALINE_GAIN` | The client adds the supplied amount to eligible skill slots and caps the result at each skill's adrenaline requirement. |
 | StoC | `0x00D0` (208) | `SKILLBAR_ADRENALINE_RESET` | The handler clears both adrenaline fields across all eight slots of the matching skillbar. |
 | StoC | `0x00D1` (209) | `SKILL_COUNTER_PAIR_SET` | The skill routine matches an entry and sets both counters to the supplied value. |
 | StoC | `0x00D2` (210) | `SKILL_COUNTER_PAIR_REDUCTION` | The skill routine clears both counters on a match and reduces the other active counters with a zero floor. |
 | StoC | `0x00D3` (211) | `LEARNABLE_SKILLS_BITSET_LOAD` | The client resizes the learnable skill bitset and copies a supplied block of skill flags into it. |
+| StoC | `0x00D4` (212) | `MERCHANT_ITEM_LISTS_FLUSH` | The client sends both merchant item lists and their counts to a single notification, then clears both counts. |
 | StoC | `0x00D6` (214) | `SKILL_COPY_REPLACEMENT` | The routine checks distinct source and target skills, validates the copy index and updates the skill inventory. |
+| StoC | `0x00D7` (215) | `MERCHANT_ITEM_LIST_APPEND` | The handler appends the incoming batch of item IDs to the merchant list used by the buffered vendor window event. |
 | StoC | `0x00DE` (222) | `LEARNABLE_SKILL_BIT_CLEAR` | The routine clears the indexed bit in the learnable skill set and checks for an associated count record. |
 | StoC | `0x00E7` (231) | `SKILL_SLOT_ADRENALINE_AND_RECHARGE_RESET` | The client matches a skill ID and event within one skillbar, clears both adrenaline fields and writes a sentinel to the recharge field. |
 | StoC | `0x00FC` (252) | `FOE_COUNTERS_UPDATE` | The client updates the foes killed and foes to kill fields and passes the pair to a notification. |
@@ -122,6 +130,8 @@ Ghidra analysis supports **125 descriptive labels** among the 222 records withou
 | StoC | `0x0179` (377) | `TOURNAMENT_LIST_REINDEX` | The tournament routine uses the incoming selection to rebuild a list, updates entry positions and posts a notification. |
 | StoC | `0x0183` (387) | `MISSION_CONFIG_SCALAR_ENTRY` | The mission configuration routine stores a single value in a new entry and links it into the configuration collection. |
 | StoC | `0x0184` (388) | `MISSION_CONFIG_TEXT_ENTRY` | The parallel configuration routine copies a bounded wide string into the entry before linking it. |
+| StoC | `0x0192` (402) | `MISSION_FEAT_RECORD_UPDATE` | The mission feat routine constructs a composite key and looks up or creates a record for the incoming data. |
+| StoC | `0x0193` (403) | `MISSION_FEAT_STATE_AND_TIMESTAMP` | The handler looks up a mission feat by the same composite key, sets its state, records the time and posts a notification when found. |
 | StoC | `0x019A` (410) | `CHARACTER_MAP_AND_DISTRICT_STATE` | The client sets the player number, district, language and observer map fields. A branch also sets the current map ID and type. |
 | StoC | `0x019E` (414) | `OBSERVER_MATCH_LIST_ENTRY` | The observer routine allocates and links a record in the character's observer match collection. |
 | StoC | `0x01A7` (423) | `MISSION_SCORE_ENTRY_UPDATE` | The mission score routine populates an indexed entry from the packet fields and the handler announces the update. |
