@@ -244,14 +244,15 @@ class LootFilters:
             return False
 
         from Py4GWCoreLib.Item import Item
+        from Py4GWCoreLib.enums import ItemType, ModelID
 
-        # Trick-or-Treat Bags (28434) have inconsistent item-type metadata:
-        # ItemHandling catalog: Usable (9); LootEx catalog: Present (33).
+        # Trick-or-Treat Bags have inconsistent item-type metadata:
+        # ItemHandling catalog: Usable; LootEx catalog: Present.
         # Accept either reported type for this exact hand-list entry only.
         # The global blacklist/type veto in wants() still takes precedence.
-        if model_id == 28434:
+        if model_id == int(ModelID.Trick_Or_Treat_Bag):
             try:
-                return int(Item.GetItemType(item_id)[0]) in (9, 33)
+                return int(Item.GetItemType(item_id)[0]) in (int(ItemType.Usable), int(ItemType.Present))
             except Exception:
                 return True
 
