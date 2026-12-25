@@ -1,3 +1,5 @@
+from Py4GWCoreLib.GlobalCache.shared_memory_src.AccountStruct import AccountStruct
+from Py4GWCoreLib.HeroAI.utils import SameMapAsAccount
 from Py4GWCoreLib import *
 from Py4GWCoreLib.ImGui_src.ImGuisrc import ImGui
 from Py4GWCoreLib.BottingTree import BottingTree
@@ -668,15 +670,13 @@ def _all_active_accounts() -> list[object]:
     return unique
 
 
-def _account_map_id(account: object) -> int:
-    agent_data = getattr(account, "AgentData", None)
-    map_data = getattr(agent_data, "Map", None)
-    return int(getattr(map_data, "MapID", 0) or 0)
-
-
 def _all_accounts_on_map(map_id: int) -> bool:
     accounts = _all_active_accounts()
-    return bool(accounts) and all(_account_map_id(a) == int(map_id) for a in accounts)
+    return (
+        int(Map.GetMapID() or 0) == int(map_id)
+        and bool(accounts)
+        and all(isinstance(account, AccountStruct) and SameMapAsAccount(account) for account in accounts)
+    )
 
 
 def _all_accounts_on_map_node(map_id: int, name: str) -> BehaviorTree:
@@ -1238,9 +1238,8 @@ def _resign_node() -> BehaviorTree:
     """Ensure every active account is back at the outpost — full port of Shards of
     Orr's _return_all_accounts_to_vlox, not just its inner BT.Resign + wait pair:
     skip if everyone's already at the outpost, resign the party from the explorable
-    if that's where everyone still is, and fall back to an explicit map-travel
-    dispatch (SharedCommandType.TravelToMap, include_self=True) if resigning
-    doesn't apply.
+    if that's where everyone still is, and otherwise travel there and summon every
+    account into the same district.
     """
     currently_in_explorable = BT.IsCurrentMap(map_id=BotSettings.EXPLORABLE_TO_TRAVEL, log=False)
 
@@ -1262,10 +1261,9 @@ def _resign_node() -> BehaviorTree:
     travel_all_accounts_to_outpost = BT.Sequence(
         name="Travel Every Account To Outpost",
         children=[
-            BTShared.SendAndWait(
-                command=SharedCommandType.TravelToMap,
-                params=(float(BotSettings.OUTPOST_TO_TRAVEL), 0.0, 0.0, 0.0),
-                include_self=True,
+            # Travel here first, then summon the others into this exact district.
+            BT.Travel(target_map_id=BotSettings.OUTPOST_TO_TRAVEL, log=True),
+            BTShared.SummonAllAccounts(
                 refs_blackboard_key="resign_travel_outpost_refs",
                 timeout_ms=60000,
                 poll_interval_ms=250,

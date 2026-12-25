@@ -7,8 +7,11 @@ from typing import Callable
 import PySystem
 import PyImGui
 
+from Py4GWCoreLib.GlobalCache.shared_memory_src.AccountStruct import AccountStruct
+from Py4GWCoreLib.HeroAI.utils import SameMapAsAccount
 from Py4GWCoreLib.BottingTree import BottingTree
 from Py4GWCoreLib.py4gwcorelib_src.Settings import Settings
+from Py4GWCoreLib.Map import Map
 from Py4GWCoreLib.Player import Player
 from Py4GWCoreLib.GlobalCache import GLOBAL_CACHE
 from Py4GWCoreLib.Inventory import Inventory
@@ -1308,15 +1311,13 @@ def _all_active_accounts() -> list[object]:
     return unique
 
 
-def _account_map_id(account: object) -> int:
-    agent_data = getattr(account, "AgentData", None)
-    map_data = getattr(agent_data, "Map", None)
-    return int(getattr(map_data, "MapID", 0) or 0)
-
-
 def _all_accounts_on_map(map_id: int) -> bool:
     accounts = _all_active_accounts()
-    return bool(accounts) and all(_account_map_id(a) == int(map_id) for a in accounts)
+    return (
+        int(Map.GetMapID() or 0) == int(map_id)
+        and bool(accounts)
+        and all(isinstance(account, AccountStruct) and SameMapAsAccount(account) for account in accounts)
+    )
 
 
 def _wait_for_all_accounts_on_map(map_id: int, *, name: str, timeout_ms: int = 60000) -> BehaviorTree:

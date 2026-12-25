@@ -31,6 +31,8 @@ from collections.abc import Callable, Sequence
 import os
 import time
 import math
+from Py4GWCoreLib.GlobalCache.shared_memory_src.AccountStruct import AccountStruct
+from Py4GWCoreLib.HeroAI.utils import SameMapAsAccount
 from Py4GWCoreLib.Listeners import Listeners
 from Py4GWCoreLib.py4gwcorelib_src.system_settings.name_obfuscation import display_account_name
 import PySystem
@@ -1082,12 +1084,6 @@ def _shared_account_label(account: object) -> str:
     return display_account_name(character_name, fallback)
 
 
-def _shared_account_map_id(account: object) -> int:
-    agent_data = getattr(account, "AgentData", None)
-    map_data = getattr(agent_data, "Map", None)
-    return int(getattr(map_data, "MapID", 0) or 0)
-
-
 def _shared_account_map_instance(account: object) -> tuple[int, int, int, int]:
     agent_data = getattr(account, "AgentData", None)
     map_data = getattr(agent_data, "Map", None)
@@ -1505,7 +1501,11 @@ def _inventory_is_healthy_node(name: str, *, log_success: bool=True) -> Behavior
 
 def _all_accounts_on_map(map_id: int) -> bool:
     accounts = _inventory_accounts()
-    return bool(accounts) and all((_shared_account_map_id(account) == int(map_id) for account in accounts))
+    return (
+        int(Map.GetMapID() or 0) == int(map_id)
+        and bool(accounts)
+        and all(isinstance(account, AccountStruct) and SameMapAsAccount(account) for account in accounts)
+    )
 
 
 def _all_accounts_on_map_instance(map_id: int, region: int, district: int, language: int) -> bool:
