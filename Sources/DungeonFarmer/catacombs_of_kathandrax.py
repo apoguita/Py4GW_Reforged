@@ -22,6 +22,7 @@ from Py4GWCoreLib.Agent import Agent
 from Py4GWCoreLib.AgentArray import AgentArray
 from Py4GWCoreLib.EnemyBlacklist import EnemyBlacklist
 from Py4GWCoreLib.enums_src.Hero_enums import HeroType
+from Py4GWCoreLib.enums_src.Model_enums import AgentModelID
 from Py4GWCoreLib.enums_src.Model_enums import ModelID
 from Py4GWCoreLib.enums_src.Title_enums import TitleID
 from Py4GWCoreLib.Player import Player
@@ -59,7 +60,7 @@ KEYS = (ModelID.Dungeon_Key.value, ModelID.Boss_Key.value)
 KEY_EXPECTED_MS = 3_000
 # Dungeon chest ids not given to any dungeon yet; the Kathandrax chest is assumed to be one of them.
 # Ilsundur, level 29, stands still in his arena (model read live 2026-12-13).
-ILSUNDUR_MODEL_ID = 6865
+ILSUNDUR_MODEL_ID = AgentModelID.ILSUNDUR_LORD_OF_FIRE.value
 # 8921 seen live at (-277, -529) once Ilsundur died (2026-12-13); the others are fallbacks.
 CHEST_ID_CANDIDATES = (8921, 8924, 8928, 8929)
 CHEST_NAME_WORD = 'chest'
@@ -345,7 +346,7 @@ def _handle_quest() -> BehaviorTree:
 
 # Boulders rolling through the Level 3 trap field and Ilsundur's arena are targetable foes:
 # chasing them got the party flattened (live, 2026-12-13).
-ROLLING_BOULDER_MODEL_ID = 6837
+ROLLING_BOULDER_MODEL_ID = AgentModelID.ROLLING_BOULDER.value
 
 
 # The HeroAI enemy blacklist is saved and global, so the boulders are taken off it again after the end

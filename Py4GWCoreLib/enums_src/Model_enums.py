@@ -16,6 +16,8 @@ class AgentModelID(IntEnum):
     CRYSTAL_ETTIN = 6871
     BUDGER_BLACKPOWDER = 6230 # in Heart of the Shiverpeaks
     COMMANDER_HIXX = 6756
+    ILSUNDUR_LORD_OF_FIRE = 6865 # in Catacombs of Kathandrax
+    ROLLING_BOULDER = 6837 # rolling boulder trap in Catacombs of Kathandrax
     
 class GadgetModelID(IntEnum):
     CHEST_HIDDEN_STASH = 9 #ID for Hidden Stash (Pre-Searing)
