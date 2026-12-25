@@ -6,7 +6,6 @@ from typing import Callable
 from typing import cast
 
 PORTAL_EXTENSION_DISTANCE = 450.0
-JUNUNDU_STRIKE_SKILL_ID = 1439
 
 # Time limits for route postconditions; a timeout stops the route instead of hanging it.
 BLESSING_EFFECT_TIMEOUT_MS = 10_000
@@ -120,18 +119,26 @@ def _party_slot_one() -> tuple[int | None, tuple[int | None, ...]]:
     return player_skill, tuple(_hero_slot_skill(position, 1) for position, _hero in enumerate(heroes, start=1))
 
 
+def _junundu_strike_id() -> int:
+    from Py4GWCoreLib import GLOBAL_CACHE
+
+    return int(GLOBAL_CACHE.Skill.GetID("Junundu_Strike") or 0)
+
+
 def full_hero_party_in_junundu() -> bool:
+    strike_id = _junundu_strike_id()
     player_skill, hero_skills = _party_slot_one()
     return bool(
-        player_skill == JUNUNDU_STRIKE_SKILL_ID and all(skill == JUNUNDU_STRIKE_SKILL_ID for skill in hero_skills)
+        strike_id and player_skill == strike_id and all(skill == strike_id for skill in hero_skills)
     )
 
 
 def full_hero_party_in_human_form() -> bool:
+    strike_id = _junundu_strike_id()
     player_skill, hero_skills = _party_slot_one()
     observed = (player_skill,) + hero_skills
     return bool(
-        all(skill is not None for skill in observed) and all(skill != JUNUNDU_STRIKE_SKILL_ID for skill in observed)
+        strike_id and all(skill is not None for skill in observed) and all(skill != strike_id for skill in observed)
     )
 
 
