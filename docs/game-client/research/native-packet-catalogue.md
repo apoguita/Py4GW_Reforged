@@ -234,7 +234,11 @@ For incoming records, the review followed the registered handler and checked the
 
 ### Unidentified records with partial client evidence
 
-These observations do not count as names. The five guild roster commands below each have a separate confirmation prompt. The client submits the selected name and a transaction ID, then matches the result by ID. Each command selects a distinct success message. The message references alone do not establish which action the player confirmed.
+The 13 unidentified records fall into three groups. These observations do not count as names.
+
+#### Guild roster commands
+
+The five commands below each have a separate confirmation prompt. The client submits the selected name and a transaction ID, then matches the result by ID. Each command selects a distinct success message. The history window displays text supplied with the event. Neither that display path nor the message references establish which action the player confirmed.
 
 | CtoS ID | Local rank in the menu | Selected rank in the menu |
 |---|---|---|
@@ -244,7 +248,15 @@ These observations do not count as names. The five guild roster commands below e
 | 186 | At least 4 | 3 or 4 and below the local rank |
 | 189 | At least 4 | 3 |
 
-The following handlers dispatch distinct UI events. The table describes what reaches the UI, not the full network payload. Matching argument counts do not establish matching gameplay effects.
+#### Unconfirmed game requests
+
+No game sender was confirmed for CtoS 55, 84, 97, 110 or 111 in the two submission routines reviewed. The character rename request with ID 55 uses the authentication channel. Its name cannot be transferred to game ID 55. The absence of a confirmed sender does not establish that any of these IDs is unused.
+
+#### UI notifications
+
+All three events below reach the default branch of the main game view. As a cross-check, the same dispatch table routes StoC 361, 362 and 363 to three distinct item upgrade branches. The main view registers for the event from 365, but that registration alone does not establish its purpose. Other consumers may exist.
+
+The table describes what reaches the UI, not the full network payload.
 
 | StoC ID | Data passed to the UI |
 |---|---|
