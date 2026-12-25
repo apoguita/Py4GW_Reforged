@@ -16,14 +16,19 @@ Use the direction and header together. The executable contains 674 distinct pair
 
 ## Client behavior labels
 
-Ghidra analysis supports **154 descriptive labels** among the 222 records without a dictionary name. The other 68 remain unidentified. These labels describe the observed client code. They are not original protocol symbols. The two dictionary columns below remain unchanged.
+Ghidra analysis supports **167 descriptive labels** among the 222 records without a dictionary name. The other 55 remain unidentified. These labels describe the observed client code. They are not original protocol symbols. The two dictionary columns below remain unchanged.
 
 | Direction | Header | Descriptive label | Evidence from the client |
 |---|---|---|---|
 | CtoS | `0x0004` (4) | `TRADE_STATE_REQUEST` | The trade state machine reaches this header-only builder after a state check and records a pending state. The exact action is unresolved. |
 | CtoS | `0x0013` (19) | `QUEST_LOG_STATE_RESET` | The quest log path resets a local field to the unset value and posts a notification before invoking the header-only builder. |
+| CtoS | `0x0017` (23) | `AGENT_COMMANDER_OTHER_AGENT` | The agent commander checks the selected character and sends its agent ID only on the branch for a character other than the local player. |
+| CtoS | `0x0031` (49) | `SOURCE_ITEM_TO_OTHER_AGENT` | The item helper checks the source item and target agent IDs. It uses this builder for a validated nonlocal target and a separate single-item builder for the local player. |
 | CtoS | `0x0036` (54) | `GUILD_REGISTRATION_REQUEST` | The guild registration screen checks the registration service and forwards a selection and two text fields to the builder. |
 | CtoS | `0x003C` (60) | `SKILL_PLACEMENT_CHOICE` | The skill placement dialog passes the selected slot on confirmation. The alternate path passes a sentinel through the same submission routine. |
+| CtoS | `0x0042` (66) | `VIEW_AGENT_ID_REQUEST` | The view handler passes the agent ID through this branch when the paired player login number route is unavailable and the agent passes validation. |
+| CtoS | `0x0044` (68) | `VIEW_PLAYER_LOGIN_NUMBER_REQUEST` | The view handler sends the validated player login number. When omitted by the caller it first looks up that number on the character agent. |
+| CtoS | `0x005A` (90) | `SKILL_CAPTURE_DISMISS` | The skill capture interface sends this header without a skill on dismissal. Confirming a selected skill invokes a different builder. |
 | CtoS | `0x0065` (101) | `BOOK_ITEM_REFERENCE` | The book interface passes an item ID through an item-table check to this single-ID builder. |
 | CtoS | `0x0066` (102) | `SOURCE_AND_TARGET_ITEM_IDS` | The caller validates two distinct item roles and passes both IDs to the record builder. |
 | CtoS | `0x0067` (103) | `ITEM_INVENTORY_PAGE` | The caller checks the source item and page, then passes the selected page and inventory context to the builder. |
@@ -61,6 +66,7 @@ Ghidra analysis supports **154 descriptive labels** among the 222 records withou
 | StoC | `0x0019` (25) | `ACCOUNT_UNLOCK_LIST_UPDATE` | The handler copies a counted list and the account unlock routine updates the entry and posts a notification. |
 | StoC | `0x001C` (28) | `ACCOUNT_SECONDARY_UNLOCK_BIT_SET` | The handler sets a bit in the second account unlock set and conditionally reports the index. |
 | StoC | `0x0023` (35) | `AGENT_POSITION_SYNC_CHECK` | The handler checks an agent and compares local state with the incoming value. A mismatch can trigger a position diagnostic. |
+| StoC | `0x0024` (36) | `AGENT_SYNC_AND_ASYNC_FIELD_UPDATE` | The client checks both agent records, applies the same value to each through a shared setter and invokes the agent notification routine. The field meaning remains unknown. |
 | StoC | `0x0026` (38) | `AGENT_MOVEMENT_FLAGS_UPDATE` | The handler resolves the agent and passes the incoming flags to a routine that checks movement state and merges selected bits. |
 | StoC | `0x0032` (50) | `ACCOUNT_NAME_DATA_UPDATE` | The handler forwards six values to a routine that updates account name data and issues a notification. |
 | StoC | `0x0035` (53) | `AVATAR_CHARACTER_MODIFIERS` | The avatar routine looks up the character and stores two floating point modifiers after checking that neither is zero. |
@@ -81,6 +87,8 @@ Ghidra analysis supports **154 descriptive labels** among the 222 records withou
 | StoC | `0x0077` (119) | `HERO_ENABLE` | HeroEnable looks up the hero and clears the flag set by the disable routine. |
 | StoC | `0x0078` (120) | `HERO_UNLOCK_LIST_NOTIFICATION` | The handler transforms a counted list into records for an event handled by the hero unlock interface. |
 | StoC | `0x007A` (122) | `SERVER_HINT` | The handler passes a hint ID and content to a UI routine that rejects client-only hint IDs. |
+| StoC | `0x0087` (135) | `PLAYER_COMPOSITE_REBUILD` | The client releases existing handles in an indexed slot, creates a player composite and applies a counted series of component updates. |
+| StoC | `0x0088` (136) | `PLAYER_COMPOSITE_RELEASE` | The handler checks the same slot array used by the composite builder and releases and clears both handles if present. |
 | StoC | `0x008B` (139) | `MAP_INITIALIZATION_BUFFER_SETUP` | The client stores two map dimensions, sizes the accumulation buffer and resets the write position. A zero length invokes map initialization immediately. |
 | StoC | `0x008C` (140) | `MAP_BIT_REGION_UPDATE` | The handler bounds the region against map dimensions and marks spans in the map bit array before notifying map and compass listeners. |
 | StoC | `0x008D` (141) | `MISSION_MAP_ICON_WRITE` | The client populates an indexed mission map icon with coordinates, option, model and additional data before notifying listeners. |
@@ -114,8 +122,13 @@ Ghidra analysis supports **154 descriptive labels** among the 222 records withou
 | StoC | `0x00DE` (222) | `LEARNABLE_SKILL_BIT_CLEAR` | The routine clears the indexed bit in the learnable skill set and checks for an associated count record. |
 | StoC | `0x00E7` (231) | `SKILL_SLOT_ADRENALINE_AND_RECHARGE_RESET` | The client matches a skill ID and event within one skillbar, clears both adrenaline fields and writes a sentinel to the recharge field. |
 | StoC | `0x00FC` (252) | `FOE_COUNTERS_UPDATE` | The client updates the foes killed and foes to kill fields and passes the pair to a notification. |
+| StoC | `0x0107` (263) | `GADGET_TABLE_ENTRY_WRITE` | The handler grows the gadget table as needed and stores two values, a byte and optional wide text in the indexed record. |
+| StoC | `0x0108` (264) | `GADGET_TABLE_ENTRY_MARK` | The handler ensures the indexed gadget record exists and sets its second field to one. The meaning of the marker remains unresolved. |
 | StoC | `0x010F` (271) | `PROP_COLOR_UPDATE` | A nonzero color ID goes through the color lookup before the prop update. Zero takes the alternate path. |
+| StoC | `0x0112` (274) | `GADGET_COLOR_UPDATE` | The client resolves a gadget and conditionally updates its visual data. A nonzero color ID selects a palette entry for the texture update. |
+| StoC | `0x0113` (275) | `GADGET_TEXT_UPDATE` | The client verifies the agent is a gadget and copies the supplied wide text into its record. |
 | StoC | `0x0114` (276) | `GADGET_TEAM_TOKEN` | The handler selects a gadget and the client validates the incoming team token before applying a conditional update. |
+| StoC | `0x0115` (277) | `GADGET_FLAGS_UPDATE` | The handler replaces gadget flags, selects a visual update from the new flags and checks for a change in a separate flag. |
 | StoC | `0x0116` (278) | `GUILD_ALLIANCE_RANK_DATA` | The handler looks up a guild, forwards its data to the alliance routine and identifies the rank in its diagnostic. |
 | StoC | `0x011B` (283) | `TOWN_ALLIANCE_LIST_SORT` | The client updates list state and sorts the same town alliance array populated by the object handler, then posts a notification. |
 | StoC | `0x011D` (285) | `PLAYER_GUILD_RANK_UPDATE` | The handler stores the incoming value in the player guild rank field and forwards it to a notification. |
