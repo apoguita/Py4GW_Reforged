@@ -16,7 +16,7 @@ Use the direction and header together. The executable contains 674 distinct pair
 
 ## Client behavior labels
 
-Ghidra analysis supports **167 descriptive labels** among the 222 records without a dictionary name. The other 55 remain unidentified. These labels describe the observed client code. They are not original protocol symbols. The two dictionary columns below remain unchanged.
+Ghidra analysis supports **184 descriptive labels** among the 222 records without a dictionary name. The other 38 remain unidentified. These labels describe the observed client code. They are not original protocol symbols. The two dictionary columns below remain unchanged.
 
 | Direction | Header | Descriptive label | Evidence from the client |
 |---|---|---|---|
@@ -27,6 +27,7 @@ Ghidra analysis supports **167 descriptive labels** among the 222 records withou
 | CtoS | `0x0036` (54) | `GUILD_REGISTRATION_REQUEST` | The guild registration screen checks the registration service and forwards a selection and two text fields to the builder. |
 | CtoS | `0x003C` (60) | `SKILL_PLACEMENT_CHOICE` | The skill placement dialog passes the selected slot on confirmation. The alternate path passes a sentinel through the same submission routine. |
 | CtoS | `0x0042` (66) | `VIEW_AGENT_ID_REQUEST` | The view handler passes the agent ID through this branch when the paired player login number route is unavailable and the agent passes validation. |
+| CtoS | `0x0043` (67) | `OBSERVER_MAP_WINDOW_REQUEST` | The map window callback resolves a nonzero value and submits the value only if the client observer check succeeds. |
 | CtoS | `0x0044` (68) | `VIEW_PLAYER_LOGIN_NUMBER_REQUEST` | The view handler sends the validated player login number. When omitted by the caller it first looks up that number on the character agent. |
 | CtoS | `0x005A` (90) | `SKILL_CAPTURE_DISMISS` | The skill capture interface sends this header without a skill on dismissal. Confirming a selected skill invokes a different builder. |
 | CtoS | `0x0065` (101) | `BOOK_ITEM_REFERENCE` | The book interface passes an item ID through an item-table check to this single-ID builder. |
@@ -56,6 +57,7 @@ Ghidra analysis supports **167 descriptive labels** among the 222 records withou
 | CtoS | `0x00C0` (192) | `CHARACTER_VOTE` | The caller checks the vote range. The builder pairs a text field with the vote value. |
 | StoC | `0x0007` (7) | `TRADE_SINGLE_OFFER_RESET` | The client clears the offer record used for incoming item updates, clears one session flag and notifies listeners. |
 | StoC | `0x0009` (9) | `TRADE_SESSION_RESET` | The client clears the trade session fields and releases both offer collections. The reason for the reset is unresolved. |
+| StoC | `0x000B` (11) | `GAME_COMMAND_RESULT_LATCH` | The game command code resets a shared result when starting a transaction. The handler stores the incoming value only while that result is zero. |
 | StoC | `0x0010` (16) | `ACCOUNT_PRIMARY_UNLOCK_BIT_CLEAR` | The client clears one bit in the first account unlock set, trims empty trailing words and notifies listeners with the index. |
 | StoC | `0x0011` (17) | `ACCOUNT_UNLOCK_ENTRY_REMOVAL` | The account unlock routine removes the matching entry and decreases the list count. |
 | StoC | `0x0012` (18) | `ACCOUNT_SECONDARY_UNLOCK_BIT_CLEAR` | The same clear routine operates on a separate account unlock set and sends a distinct notification. |
@@ -72,6 +74,7 @@ Ghidra analysis supports **167 descriptive labels** among the 222 records withou
 | StoC | `0x0035` (53) | `AVATAR_CHARACTER_MODIFIERS` | The avatar routine looks up the character and stores two floating point modifiers after checking that neither is zero. |
 | StoC | `0x0036` (54) | `ATTRIBUTE_MODIFIER_SEQUENCE_REMOVAL` | The attribute routine checks the pending modifier sequence, removes the matching entry and records the sequence. |
 | StoC | `0x0038` (56) | `AVAILABLE_ATTRIBUTE_POINTS_UPDATE` | The routine applies pending modifiers to the incoming point balance and prevents a negative available total. |
+| StoC | `0x0039` (57) | `PARTY_ATTRIBUTE_STATE_UPDATE` | The attribute routine looks up a party attribute record by agent ID, writes its final word and reports the ID and value. The precise field meaning is unresolved. |
 | StoC | `0x003C` (60) | `PLAYER_FLAG_MASK_UPDATE` | The handler uses the player index to clear and set bits in a player flags field and reports the resulting mask. |
 | StoC | `0x004A` (74) | `QUEST_MARK_AND_REMOVE` | The client sets a quest bit consulted by map location tags, removes the matching log entry and clears the active quest if it matches. |
 | StoC | `0x004D` (77) | `QUEST_MARKER_AND_DESTINATION_UPDATE` | The client looks up the quest, sets a log state flag, copies the marker data and updates the destination map before reporting the change. |
@@ -86,7 +89,9 @@ Ghidra analysis supports **167 descriptive labels** among the 222 records withou
 | StoC | `0x0076` (118) | `HERO_DISABLE` | HeroDisable looks up the hero in the pool and sets the disabled flag. |
 | StoC | `0x0077` (119) | `HERO_ENABLE` | HeroEnable looks up the hero and clears the flag set by the disable routine. |
 | StoC | `0x0078` (120) | `HERO_UNLOCK_LIST_NOTIFICATION` | The handler transforms a counted list into records for an event handled by the hero unlock interface. |
+| StoC | `0x0079` (121) | `HERO_POOL_VALUE_UPDATE` | The handler finds an existing hero in the pool and writes the supplied value to a separate field from the enable and disable flag before notifying listeners. |
 | StoC | `0x007A` (122) | `SERVER_HINT` | The handler passes a hint ID and content to a UI routine that rejects client-only hint IDs. |
+| StoC | `0x007C` (124) | `WORLD_CHARACTER_SUMMARY_INPUT` | The handler stores a world value that the character summary builder reads and passes into summary construction. Its specific meaning is unresolved. |
 | StoC | `0x0087` (135) | `PLAYER_COMPOSITE_REBUILD` | The client releases existing handles in an indexed slot, creates a player composite and applies a counted series of component updates. |
 | StoC | `0x0088` (136) | `PLAYER_COMPOSITE_RELEASE` | The handler checks the same slot array used by the composite builder and releases and clears both handles if present. |
 | StoC | `0x008B` (139) | `MAP_INITIALIZATION_BUFFER_SETUP` | The client stores two map dimensions, sizes the accumulation buffer and resets the write position. A zero length invokes map initialization immediately. |
@@ -99,12 +104,14 @@ Ghidra analysis supports **167 descriptive labels** among the 222 records withou
 | StoC | `0x0096` (150) | `MAP_LOCATION_TAG_FLAGS` | The handler decodes two pairs of flags and optional detail fields for a notification registered by the map location tag control. |
 | StoC | `0x0097` (151) | `MISSION_COMPLETE_NOTIFICATION` | The client dispatches the mission completion event with buffered data, then releases the buffer and resets its counters. |
 | StoC | `0x009C` (156) | `MORALE_ENTRY_UPDATE` | The morale routine finds or creates an entry, writes the supplied value and posts a notification. |
+| StoC | `0x00A7` (167) | `CHARACTER_OR_GADGET_VIEW_EVENT` | The client selects the character or gadget view by agent type. Both paths record the same two incoming values in a view event. |
 | StoC | `0x00A8` (168) | `POSITIONAL_SOUND_ENTRY` | The handler assembles a position. Its helper resolves a sound resource and stores the resulting audio handle with that position. |
 | StoC | `0x00AB` (171) | `MISSION_OBJECTIVES_RESET` | The client releases the mission objective array, clears its count and resets associated state before posting a notification. |
 | StoC | `0x00B2` (178) | `PET_ADD` | PetAdd checks for an existing pet and creates the record for the incoming agent. |
 | StoC | `0x00B3` (179) | `PET_REMOVE` | PetRemove resolves the pet by agent and decreases the active entry count. |
 | StoC | `0x00B4` (180) | `PET_RENAME` | PetRename resolves the pet by agent and copies the new name into its record. |
 | StoC | `0x00BE` (190) | `PLAYER_AGENT_RERENDER_NOTIFICATION` | The client issues the model rerender event when the supplied agent ID matches the local player agent lookup. |
+| StoC | `0x00BF` (191) | `SCORE_DATA_APPEND` | The handler appends a counted block to the buffer consumed by the score finalization and time slice routines. |
 | StoC | `0x00C1` (193) | `SCORE_DATA_FINALIZATION` | The handler passes two fields and buffered data into the score routine, then releases and clears the staging state. |
 | StoC | `0x00C7` (199) | `VENDOR_WINDOW_INLINE_LIST` | The handler copies a counted inline list and passes it with two values to the same vendor window notification that can consume the merchant item buffer. |
 | StoC | `0x00C8` (200) | `VENDOR_WINDOW_THREE_VALUES` | The client supplies three packet values to the shared vendor window event and leaves the optional field empty. |
@@ -122,6 +129,7 @@ Ghidra analysis supports **167 descriptive labels** among the 222 records withou
 | StoC | `0x00DE` (222) | `LEARNABLE_SKILL_BIT_CLEAR` | The routine clears the indexed bit in the learnable skill set and checks for an associated count record. |
 | StoC | `0x00E7` (231) | `SKILL_SLOT_ADRENALINE_AND_RECHARGE_RESET` | The client matches a skill ID and event within one skillbar, clears both adrenaline fields and writes a sentinel to the recharge field. |
 | StoC | `0x00FC` (252) | `FOE_COUNTERS_UPDATE` | The client updates the foes killed and foes to kill fields and passes the pair to a notification. |
+| StoC | `0x0106` (262) | `RECENT_CHAT_ENTRY_LOOKUP` | The handler checks an index into the sixteen entry ring populated by outgoing chat and forwards the stored text if present. |
 | StoC | `0x0107` (263) | `GADGET_TABLE_ENTRY_WRITE` | The handler grows the gadget table as needed and stores two values, a byte and optional wide text in the indexed record. |
 | StoC | `0x0108` (264) | `GADGET_TABLE_ENTRY_MARK` | The handler ensures the indexed gadget record exists and sets its second field to one. The meaning of the marker remains unresolved. |
 | StoC | `0x010F` (271) | `PROP_COLOR_UPDATE` | A nonzero color ID goes through the color lookup before the prop update. Zero takes the alternate path. |
@@ -138,6 +146,9 @@ Ghidra analysis supports **167 descriptive labels** among the 222 records withou
 | StoC | `0x012F` (303) | `CONDITIONAL_CHAT_LOG_ENTRY` | The handler copies two text fields. A nonempty first field causes it to format a message and pass it to the coded chat log routine. |
 | StoC | `0x0130` (304) | `GUILD_RATING_UPDATE` | The client writes the rating on the indexed guild record. The notification is conditional on the player's guild index. |
 | StoC | `0x0131` (305) | `PLAYER_GUILD_STATE_RESET` | The client clears the player guild index, hall key, announcement, author and player rank before notifying listeners. |
+| StoC | `0x0132` (306) | `GUILD_TRANSACTION_RESULT` | The handler forwards two packet values through the same result notification that guild transaction callers use for local validation failures. |
+| StoC | `0x0133` (307) | `GUILD_MAP_TRANSFER_VALUE_UPDATE` | Zero clears a guild context value. Other updates retain the greater value. The client copies it into both immediate and pending map transition records. |
+| StoC | `0x0136` (310) | `BOOK_WINDOW_VALUE_NOTIFICATION` | The book window handles this event, checks the supplied value and performs a lookup when it is nonzero. |
 | StoC | `0x013B` (315) | `ITEM_FILE_DEFINITION_ENTRY` | The item file table routine processes an indexed file definition from the packet and tracks the entry in its collection. |
 | StoC | `0x013C` (316) | `WEAPON_SET_SWAP_CANCEL_NOTIFICATION` | For one status value the handler reports a cancellation with the second packet field to the weapon bar. |
 | StoC | `0x0142` (322) | `INVENTORY_RELEASE` | The client looks up the inventory by key, clears the active reference if it matches and releases the inventory and its entries. |
@@ -146,15 +157,19 @@ Ghidra analysis supports **167 descriptive labels** among the 222 records withou
 | StoC | `0x0152` (338) | `INVENTORY_ITEM_SWAP` | The handler resolves two items. The inventory routine takes each item out of its original location and puts it in the other location. |
 | StoC | `0x0155` (341) | `ITEM_FIELD_SET` | The handler passes an item ID and a supplied value to the item setter, then notifies the client. The field meaning is unresolved. |
 | StoC | `0x0156` (342) | `ITEM_FIELD_CLEAR` | The handler calls the same item setter as 341 with zero and notifies the client when the item exists. |
+| StoC | `0x0157` (343) | `ITEM_TIMED_RECORD_APPEND` | The item handler appends three supplied values and a timestamp calculated by subtracting the supplied interval from the client clock. |
 | StoC | `0x0158` (344) | `ITEM_MARKET_ENTRY_UPDATE` | The market routine selects an entry by index, stores the incoming value and issues a notification. |
+| StoC | `0x015B` (347) | `CHARACTER_CREATION_MATCH_NOTIFICATION` | The handler sends a value to an event handled by character creation only when both supplied values are equal and nonzero. |
 | StoC | `0x015C` (348) | `EQUIPMENT_SPECIFICATION_UPDATE` | The handler copies a counted list into equipment state and calls the equipment specification routine. |
 | StoC | `0x015E` (350) | `ITEM_FILE_REFERENCE` | The item handler checks a file ID, reports the type on failure and forwards the file reference with the item data. |
+| StoC | `0x0168` (360) | `AGENT_VIEW_LINK_QUEUE` | The client looks up the second ID and queues the ID pair in separate lists for character and gadget views. |
 | StoC | `0x0172` (370) | `TOURNAMENT_ENTRY_REMOVAL` | The tournament routine clears the selected entry and decrements the collection count. |
 | StoC | `0x0173` (371) | `TOURNAMENT_STATE_RESET` | The tournament routine looks up an entry, clears its state and notifies the client. |
 | StoC | `0x0174` (372) | `TOURNAMENT_TIMED_RECORD` | The handler assembles a record, computes a time value against the client clock and passes the result to the tournament manager. |
 | StoC | `0x0175` (373) | `TOURNAMENT_LIST_APPEND` | The tournament routine populates a record, appends it to a list and increments its count. |
 | StoC | `0x0176` (374) | `TOURNAMENT_LIST_REMOVE` | The client locates a tournament entry by ID and optional secondary key, releases it and compacts the list. |
 | StoC | `0x0177` (375) | `TOURNAMENT_LIST_UPDATE` | The handler finds an existing tournament entry, updates two numeric fields and a bounded string, then notifies listeners. |
+| StoC | `0x0178` (376) | `TOURNAMENT_RECORD_BUFFER_APPEND` | The handler builds a record containing numeric fields and two bounded strings and appends it to the collection consumed by tournament reindexing. |
 | StoC | `0x0179` (377) | `TOURNAMENT_LIST_REINDEX` | The tournament routine uses the incoming selection to rebuild a list, updates entry positions and posts a notification. |
 | StoC | `0x0181` (385) | `MISSION_CLOCK_VALUE_UPDATE` | The handler clears the flag set during clock initialization and replaces the same field that stores the initial time reference. |
 | StoC | `0x0182` (386) | `MISSION_CLOCK_TEXT_AND_FLAG` | The handler replaces the clock text, changes one flag and sends the same display event as the mission clock initializer. |
@@ -169,7 +184,9 @@ Ghidra analysis supports **167 descriptive labels** among the 222 records withou
 | StoC | `0x01A7` (423) | `MISSION_SCORE_ENTRY_UPDATE` | The mission score routine populates an indexed entry from the packet fields and the handler announces the update. |
 | StoC | `0x01A8` (424) | `MISSION_SCORE_ENTRY_REMOVE` | The handler uses the same score collection, clears the indexed slot and announces the index. |
 | StoC | `0x01A9` (425) | `MISSION_SCORE_TIMER_RESUME` | For a timed score entry with a stored elapsed value, the client converts it to a running timestamp. Already running entries only report elapsed time locally. |
+| StoC | `0x01AC` (428) | `CHARACTER_SUMMARY_MAP_INPUT` | The client stores a value in character state. The summary builder reads it on the branch that resolves the observer map ID. |
 | StoC | `0x01AD` (429) | `MISSION_TEAM_ACCOUNT_PARTY_DETAILS` | The team routine requires an account party and stores two values and a bounded string on its detail record. |
+| StoC | `0x01B0` (432) | `CHARACTER_TEXT_BUFFER_APPEND` | The handler appends wide text to the character buffer that two display handlers terminate, forward and release. |
 | StoC | `0x01B1` (433) | `DISTRICT_NUMBER_UPDATE` | The handler replaces the character's district number and passes the new value to a notification. |
 | StoC | `0x01B3` (435) | `PARTY_SELECTION_UPDATE` | The party client resolves a default or indexed party and stores the selected reference. A second field controls the notification. |
 | StoC | `0x01B4` (436) | `PARTY_INDEXED_ENTRY` | The party routine copies the incoming fields into a record and stores it at the supplied index. |
