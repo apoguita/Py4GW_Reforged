@@ -16,7 +16,7 @@ Use the direction and header together. The executable contains 674 distinct pair
 
 ## Client behavior labels
 
-Ghidra analysis supports **198 descriptive labels** among the 222 records without a dictionary name. The other 24 remain unidentified. These labels describe the observed client code. They are not original protocol symbols. The two dictionary columns below remain unchanged.
+Ghidra analysis supports **199 descriptive labels** among the 222 records without a dictionary name. The other 23 remain unidentified. These labels describe the observed client code. They are not original protocol symbols. The two dictionary columns below remain unchanged.
 
 | Direction | Header | Descriptive label | Evidence from the client |
 |---|---|---|---|
@@ -24,6 +24,7 @@ Ghidra analysis supports **198 descriptive labels** among the 222 records withou
 | CtoS | `0x0013` (19) | `QUEST_LOG_STATE_RESET` | The quest log path resets a local field to the unset value and posts a notification before invoking the header-only builder. |
 | CtoS | `0x0017` (23) | `AGENT_COMMANDER_OTHER_AGENT` | The agent commander checks the selected character and sends its agent ID only on the branch for a character other than the local player. |
 | CtoS | `0x0020` (32) | `OBSERVER_AUTO_CAMERA_SETTING` | The observer view checks the automatic camera preference at startup. The two UI branches send one or zero and update that same preference. |
+| CtoS | `0x0021` (33) | `EFFECT_SOURCE_AGENT_AND_BUFF` | The effect control initializes and checks the source agent ID and buff ID. Its conditional click handler passes those same two fields to this builder in that order. |
 | CtoS | `0x0031` (49) | `SOURCE_ITEM_TO_OTHER_AGENT` | The item helper checks the source item and target agent IDs. It uses this builder for a validated nonlocal target and a separate single-item builder for the local player. |
 | CtoS | `0x0036` (54) | `GUILD_REGISTRATION_REQUEST` | The guild registration screen checks the registration service and forwards a selection and two text fields to the builder. |
 | CtoS | `0x003C` (60) | `SKILL_PLACEMENT_CHOICE` | The skill placement dialog passes the selected slot on confirmation. The alternate path passes a sentinel through the same submission routine. |
