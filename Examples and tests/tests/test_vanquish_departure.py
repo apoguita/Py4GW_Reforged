@@ -59,6 +59,10 @@ FAKE_BT = types.SimpleNamespace(
     MoveAndAutoDialogByModelID=_step("MoveAndAutoDialogByModelID"),
 )
 
+FAKE_ROUTINES_BT = types.SimpleNamespace(
+    Party=types.SimpleNamespace(LoadParty=_step("LoadParty")),
+)
+
 
 class Game:
     def __init__(self) -> None:
@@ -87,8 +91,10 @@ def _install_game_modules() -> dict[str, Any]:
     module = types.ModuleType("Py4GWCoreLib")
     module.__dict__.update(
         Party=party,
-        Agent=types.SimpleNamespace(GetEncNameStrByID=lambda agent_id, literal=False: game.names.get(agent_id, "")),
-        AgentArray=types.SimpleNamespace(GetAgentArray=lambda: list(game.names)),
+        Agent=types.SimpleNamespace(
+            GetEncNameStrByID=lambda agent_id, literal=False: game.names.get(agent_id, ""),
+            GetAgentIDByEncString=lambda enc: next((a for a, n in game.names.items() if n == enc), 0),
+        ),
     )
     sys.modules["Py4GWCoreLib"] = module
     return saved
@@ -100,7 +106,7 @@ def _load_bot() -> dict[str, Any]:
         MessageType=types.SimpleNamespace(Error=3),
     )
     namespace: dict[str, Any] = {
-        "BT": FAKE_BT, "BehaviorTree": FakeBehaviorTree, "Mapping": Mapping, "Sequence": Sequence,
+        "BT": FAKE_BT, "RoutinesBT": FAKE_ROUTINES_BT, "BehaviorTree": FakeBehaviorTree, "Mapping": Mapping, "Sequence": Sequence,
         "cast": cast, "Coordinate": tuple, "MODULE_NAME": "PyQuishAI_BT",
         "Map": types.SimpleNamespace(GetMapID=lambda: game.map_id),
         "PySystem": types.SimpleNamespace(Console=console),
@@ -161,10 +167,8 @@ class DepartureTests(unittest.TestCase):
         subtree_fn = self.build()[2][2][2]
         kind, _name, children = subtree_fn(None)
         self.assertEqual(kind, "Sequence")
-        hires = [c.root for c in children if isinstance(c, FakeBehaviorTree) and isinstance(c.root, FakeBehaviorTree.ActionNode)]
-        for node in hires:
-            self.assertEqual(node.action_fn(), NodeState.SUCCESS)
-        self.assertEqual(game.hired, [13, 14])
+        # Hiring goes through the library LoadParty with only the missing henchmen.
+        self.assertEqual(children[0], ("LoadParty", (), {"henchman_ids": [13, 14], "log": True}))
         wait = children[-1].root
         self.assertIsInstance(wait, FakeBehaviorTree.WaitUntilNode)
         self.assertFalse(wait.condition_fn())

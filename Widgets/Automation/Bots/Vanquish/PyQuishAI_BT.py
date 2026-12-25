@@ -86,9 +86,13 @@ PARTY_MORALE_MODEL_IDS: frozenset[int] = frozenset(
 # on at the tree level, so an item the player simply does not own is skipped
 # instead of failing the run.
 CONSUMABLE_RESTOCK_QUANTITY = 10
+SCROLL_OF_RESURRECTION_RESTOCK_QUANTITY = 25
 RESTOCK_SETTLE_MS = 750
+REMOTE_RESTOCK_TIMEOUT_MS = 15_000
 CONSUMABLE_RESTOCK_ITEMS: tuple[tuple[int, int], ...] = tuple(
     (int(model_id), CONSUMABLE_RESTOCK_QUANTITY) for model_id in CONSUMABLE_UPKEEPS
+) + (
+    (int(ModelID.Scroll_Of_Resurrection.value), SCROLL_OF_RESURRECTION_RESTOCK_QUANTITY),
 )
 
 # Party forming budget: how long each account gets to answer the summon and the
@@ -109,6 +113,8 @@ _KEY_SELECTED_CONSET = 'SelectedConsets'
 _KEY_SELECTED_PCONS = 'SelectedPcons'
 _KEY_QUEUE_ITEMS = 'VanquishQueue'
 _KEY_KEEP_GOLD_ON_ACCOUNTS = 'KeepGoldOnAccounts'
+_KEY_RESTOCK_SCROLL_OF_RESURRECTION = 'RestockScrollOfResurrection'
+_KEY_RESTOCK_MULTI_ACCOUNT = 'RestockMultiAccount'
 
 Coordinate: TypeAlias = tuple[float, float]
 
@@ -289,6 +295,8 @@ _activate_conset = True
 _restock_pcons = True
 _activate_pcons = True
 _keep_gold_on_accounts = True
+_restock_scroll_of_resurrection = True
+_restock_multi_account = True
 
 initialized = False
 ini_key = ''
@@ -355,6 +363,7 @@ def _load_settings() -> None:
     global _restock_conset, _activate_conset
     global _restock_pcons, _activate_pcons
     global _keep_gold_on_accounts
+    global _restock_scroll_of_resurrection, _restock_multi_account
     global _selected_conset, _selected_pcons
     global vanquish_queue
 
@@ -365,6 +374,8 @@ def _load_settings() -> None:
     _restock_pcons = _settings.get_bool(_SETTINGS_SECTION, _KEY_RESTOCK_PCONS, True)
     _activate_pcons = _settings.get_bool(_SETTINGS_SECTION, _KEY_ACTIVATE_PCONS, True)
     _keep_gold_on_accounts = _settings.get_bool(_SETTINGS_SECTION, _KEY_KEEP_GOLD_ON_ACCOUNTS, True)
+    _restock_scroll_of_resurrection = _settings.get_bool(_SETTINGS_SECTION, _KEY_RESTOCK_SCROLL_OF_RESURRECTION, True)
+    _restock_multi_account = _settings.get_bool(_SETTINGS_SECTION, _KEY_RESTOCK_MULTI_ACCOUNT, True)
 
     stored_conset = _settings.get_str(_SETTINGS_SECTION, _KEY_SELECTED_CONSET, '')
     if stored_conset.strip():
@@ -385,6 +396,8 @@ def _save_settings() -> None:
     _settings.set(_SETTINGS_SECTION, _KEY_RESTOCK_PCONS, _restock_pcons)
     _settings.set(_SETTINGS_SECTION, _KEY_ACTIVATE_PCONS, _activate_pcons)
     _settings.set(_SETTINGS_SECTION, _KEY_KEEP_GOLD_ON_ACCOUNTS, _keep_gold_on_accounts)
+    _settings.set(_SETTINGS_SECTION, _KEY_RESTOCK_SCROLL_OF_RESURRECTION, _restock_scroll_of_resurrection)
+    _settings.set(_SETTINGS_SECTION, _KEY_RESTOCK_MULTI_ACCOUNT, _restock_multi_account)
     _settings.set(_SETTINGS_SECTION, _KEY_SELECTED_CONSET, _serialize_model_id_list(_selected_conset))
     _settings.set(_SETTINGS_SECTION, _KEY_SELECTED_PCONS, _serialize_model_id_list(_selected_pcons))
     _settings.set(_SETTINGS_SECTION, _KEY_QUEUE_ITEMS, _serialize_queue(vanquish_queue))
@@ -412,6 +425,8 @@ def _consumable_restock_items() -> tuple[tuple[int, int], ...]:
         wanted.update(model_id for model_id in CONSET_MODEL_IDS if model_id in _selected_conset)
     if _restock_pcons:
         wanted.update(model_id for model_id in PCON_UPKEEPS if model_id in _selected_pcons)
+    if _restock_scroll_of_resurrection:
+        wanted.add(int(ModelID.Scroll_Of_Resurrection.value))
     return tuple(
         (model_id, quantity)
         for model_id, quantity in CONSUMABLE_RESTOCK_ITEMS
@@ -505,6 +520,28 @@ def _restock_retry_guard() -> BehaviorTree:
             )
         ),
     )
+
+
+def _remote_restock_node() -> BehaviorTree:
+    """Restock the other accounts in the party with this account's restock list.
+
+    `BTShared.RestockItems` sends Messaging's `RestockItem` command once per model,
+    so the per-item checklist and quantities apply to the other accounts too.
+    """
+
+    def _build(_node: BehaviorTree.Node) -> BehaviorTree:
+        if not _restock_multi_account:
+            return BT.Succeeder('Remote Restock Disabled')
+        return RoutinesBT.Shared.RestockItems(
+            _consumable_restock_items(),
+            party_only=True,
+            include_self=False,
+            refs_blackboard_prefix='remote_restock_refs',
+            timeout_ms=REMOTE_RESTOCK_TIMEOUT_MS,
+            log=True,
+        )
+
+    return BT.Subtree(name='Restock Other Accounts', subtree_fn=_build)
 
 
 def _keep_gold_node() -> BehaviorTree:
@@ -1207,7 +1244,7 @@ def _build_departure_tree(setup: Mapping[str, object]) -> BehaviorTree:
     travels there, hires the missing henchmen, walks to the NPC, takes its
     dialog and checks the party arrived intact.
     """
-    from Py4GWCoreLib import Agent, AgentArray, Party
+    from Py4GWCoreLib import Agent, Party
 
     name = str(setup.get('name') or 'Departure')
     prepare_map_id = _integer(setup.get('prepare_map_id'), 'departure_setup.prepare_map_id')
@@ -1266,23 +1303,17 @@ def _build_departure_tree(setup: Mapping[str, object]) -> BehaviorTree:
         existing = _party_henchman_names()
         if not existing <= set(henchmen):
             return _departure_error(f'{name}: remove unrelated henchmen before departure.')
-        children: list[BehaviorTree] = []
+        to_hire: list[int] = []
         for identity in henchmen:
             if identity in existing:
                 continue
-            matches = [
-                agent_id
-                for agent_id in AgentArray.GetAgentArray()
-                if Agent.GetEncNameStrByID(agent_id, literal=True) == identity
-            ]
-            if len(matches) != 1:
-                return _departure_error(f'{name}: a required henchman was not found exactly once.')
-
-            def hire(agent_id: int = matches[0]) -> BehaviorTree.NodeState:
-                Party.Henchmen.AddHenchman(agent_id)
-                return BehaviorTree.NodeState.SUCCESS
-
-            children.extend([_action('HireHenchman', hire), BT.Wait(duration_ms=250)])
+            agent_id = int(Agent.GetAgentIDByEncString(identity) or 0)
+            if agent_id == 0:
+                return _departure_error(f'{name}: a required henchman was not found.')
+            to_hire.append(agent_id)
+        children: list[BehaviorTree] = []
+        if to_hire:
+            children.append(RoutinesBT.Party.LoadParty(henchman_ids=to_hire, log=True))
         children.append(
             BehaviorTree(
                 BehaviorTree.WaitUntilNode(
@@ -1324,8 +1355,9 @@ def _build_run_preparation(definition: VanquishDefinition) -> BehaviorTree:
         ),
     ]
 
-    if _restock_conset or _restock_pcons:
+    if _restock_conset or _restock_pcons or _restock_scroll_of_resurrection:
         children.append(_runtime_restock_node())
+        children.append(_remote_restock_node())
 
     children.append(_keep_gold_node())
 
@@ -1927,6 +1959,7 @@ def _draw_consumables() -> None:
     global _restock_conset, _activate_conset
     global _restock_pcons, _activate_pcons
     global _keep_gold_on_accounts
+    global _restock_scroll_of_resurrection, _restock_multi_account
     global _selected_conset, _selected_pcons
 
     def _persist() -> None:
@@ -2003,6 +2036,32 @@ def _draw_consumables() -> None:
     )
     if updated_pcons != _selected_pcons:
         _selected_pcons = updated_pcons
+
+    PyImGui.separator()
+
+    PyImGui.text('Scroll of Resurrection')
+    new_restock_scroll_of_resurrection = PyImGui.checkbox(
+        'Restock Scroll of Resurrection from storage##group',
+        _restock_scroll_of_resurrection,
+    )
+    if new_restock_scroll_of_resurrection != _restock_scroll_of_resurrection:
+        _restock_scroll_of_resurrection = new_restock_scroll_of_resurrection
+        _persist()
+
+    PyImGui.separator()
+
+    PyImGui.text('Multibox restock')
+    new_restock_multi_account = PyImGui.checkbox(
+        'Also restock the other accounts in the party##group',
+        _restock_multi_account,
+    )
+    if new_restock_multi_account != _restock_multi_account:
+        _restock_multi_account = new_restock_multi_account
+        _persist()
+    PyImGui.text_wrapped(
+        'The other accounts get the same items and quantities as this account. '
+        'The Messaging widget must be enabled on every client.'
+    )
 
     PyImGui.separator()
     active = _enabled_consumable_upkeeps()
