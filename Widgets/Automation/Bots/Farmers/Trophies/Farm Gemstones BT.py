@@ -27,7 +27,6 @@ from Py4GWCoreLib.py4gwcorelib_src.Settings import Settings
 from Py4GWCoreLib.routines_src.BehaviourTrees import BT as RoutinesBT
 from Py4GWCoreLib.routines_src.behaviourtrees_src.shared import BTShared
 from Sources.ApoSource.ApoBottingLib import wrappers as BT
-from Widgets.System.Messaging import get_inventory_count, reset_inventory_count
 
 from Py4GWCoreLib.enums_src.Multiboxing_enums import SharedCommandType
 from Py4GWCoreLib.enums_src.Player_enums import PlayerStatus
@@ -78,8 +77,6 @@ _GEMSTONE_DROP_SECTIONS = {
     for model_id in GEMSTONE_MODEL_IDS
 }
 
-_INVENTORY_QUERY_TIMEOUT_MS = 10_000
-_INVENTORY_QUERY_POLL_MS = 200
 
 _settings = Settings(STATISTICS_FILE, "global")
 _statistics_loaded = False
@@ -398,43 +395,6 @@ def StartRunStatistics() -> BehaviorTree:
     return _statistics_action_node("Start Gemstone Run Statistics", _start)
 
 
-def _shared_model_count(account: object, model_id: int) -> int | None:
-    inventory_bags = getattr(account, "InventoryBags", None)
-    if inventory_bags is None:
-        return None
-
-    try:
-        bags = list(inventory_bags.iter_bags())
-    except Exception:
-        return None
-
-    if not bags:
-        return None
-
-    total = 0
-    saw_slots_container = False
-
-    try:
-        for bag in bags:
-            slots = getattr(bag, "Slots", None)
-            if slots is None:
-                continue
-
-            saw_slots_container = True
-
-            for slot in slots:
-                if int(getattr(slot, "ModelID", 0) or 0) != int(model_id):
-                    continue
-                total += max(
-                    0,
-                    int(getattr(slot, "Quantity", 0) or 0),
-                )
-    except Exception:
-        return None
-
-    return total if saw_slots_container else None
-
-
 def _apply_inventory_capture(
     counts: dict[str, dict[int, int]],
     *,
@@ -506,13 +466,6 @@ def _apply_inventory_capture(
     )
 
 
-class _GemstoneInventoryState(TypedDict):
-    started: bool
-    counts: dict[str, dict[int, int]]
-    pending: dict[tuple[str, int], tuple[str, int]]
-    request_started_at: float
-
-
 def CaptureGemstoneInventory(*, after_run: bool) -> BehaviorTree:
     node_name = (
         "Capture Gemstones After Run"
@@ -520,165 +473,34 @@ def CaptureGemstoneInventory(*, after_run: bool) -> BehaviorTree:
         else "Snapshot Gemstones Before Run"
     )
 
-    state: _GemstoneInventoryState = {
-        "started": False,
-        "counts": {},
-        "pending": {},
-        "request_started_at": 0.0,
-    }
-
-    def _reset() -> None:
-        state["started"] = False
-        state["counts"] = {}
-        state["pending"] = {}
-        state["request_started_at"] = 0.0
-
-    def _store(
-        account_key: str,
-        model_id: int,
-        count: int,
-    ) -> None:
-        counts: dict[str, dict[int, int]] = state["counts"]
-        account = counts.setdefault(account_key, {})
-        account[int(model_id)] = max(0, int(count))
-
-    def _start() -> bool:
-        _load_statistics()
-        _refresh_character_names()
-
-        local_email = str(Player.GetAccountEmail() or "").strip()
-        if not local_email:
-            return False
-
-        local_key = _account_key(local_email)
-
-        for model_id in GEMSTONE_MODEL_IDS:
-            _store(
-                local_key,
-                int(model_id),
-                int(GLOBAL_CACHE.Inventory.GetModelCount(int(model_id))),
-            )
-
-        pending: dict[tuple[str, int], tuple[str, int]] = {}
-        mirror_reads = 0
-
-        for account in _statistics_accounts():
-            email = str(
-                getattr(account, "AccountEmail", "") or ""
-            ).strip()
-
-            if not email or email == local_email:
-                continue
-
-            account_key = _account_key(email)
-
-            for model_id in GEMSTONE_MODEL_IDS:
-                model_id = int(model_id)
-                mirrored = _shared_model_count(account, model_id)
-
-                if mirrored is not None:
-                    _store(account_key, model_id, mirrored)
-                    mirror_reads += 1
-                    continue
-
-                reset_inventory_count(email, model_id, model_id)
-
-                try:
-                    GLOBAL_CACHE.ShMem.SendMessage(
-                        local_email,
-                        email,
-                        SharedCommandType.InventoryQuery,
-                        (
-                            float(model_id),
-                            float(model_id),
-                            0.0,
-                            0.0,
-                        ),
-                        ("report_inventory_count",),
-                    )
-                    pending[(email, model_id)] = (
-                        account_key,
-                        model_id,
-                    )
-                except Exception:
-                    continue
-
-        state["pending"] = pending
-        state["started"] = True
-        state["request_started_at"] = (
-            time.monotonic() if pending else 0.0
-        )
-
-        if pending:
-            PySystem.Console.Log(
-                MODULE_NAME,
-                (
-                    "[Statistics] Inventory snapshot: "
-                    f"{mirror_reads} mirrored gemstone count(s), "
-                    f"{len(pending)} IPC fallback request(s)."
-                ),
-                PySystem.Console.MessageType.Info,
-            )
-
-        return True
-
     def _tick(node: BehaviorTree.Node) -> BehaviorTree.NodeState:
         try:
             if bool(node.blackboard.get("USER_INTERRUPT_ACTIVE", False)):
-                _reset()
                 return BehaviorTree.NodeState.FAILURE
 
-            if not bool(state["started"]):
-                if not _start():
-                    return BehaviorTree.NodeState.RUNNING
+            _load_statistics()
+            _refresh_character_names()
 
-            pending: dict[
-                tuple[str, int],
-                tuple[str, int],
-            ] = state["pending"]
+            local_email = str(Player.GetAccountEmail() or "").strip()
+            if not local_email:
+                return BehaviorTree.NodeState.RUNNING
 
-            for request_key in list(pending):
-                email, model_id = request_key
-                account_key, _ = pending[request_key]
-
-                count = int(
-                    get_inventory_count(
-                        email,
-                        int(model_id),
-                        int(model_id),
-                    )
-                )
-
-                if count < 0:
+            counts: dict[str, dict[int, int]] = {
+                _account_key(local_email): {
+                    int(model_id): max(0, int(GLOBAL_CACHE.Inventory.GetModelCount(int(model_id))))
+                    for model_id in GEMSTONE_MODEL_IDS
+                }
+            }
+            for account in _statistics_accounts():
+                email = str(getattr(account, "AccountEmail", "") or "").strip()
+                if not email or email == local_email:
                     continue
+                counts[_account_key(email)] = {
+                    int(model_id): GLOBAL_CACHE.ShMem.GetAccountInventoryModelCount(email, int(model_id))
+                    for model_id in GEMSTONE_MODEL_IDS
+                }
 
-                _store(account_key, int(model_id), count)
-                pending.pop(request_key, None)
-
-            if pending:
-                elapsed_ms = (
-                    time.monotonic()
-                    - float(state["request_started_at"] or 0.0)
-                ) * 1000.0
-
-                if elapsed_ms < _INVENTORY_QUERY_TIMEOUT_MS:
-                    return BehaviorTree.NodeState.RUNNING
-
-                for email, model_id in list(pending):
-                    PySystem.Console.Log(
-                        MODULE_NAME,
-                        (
-                            "[Statistics] Inventory query timeout: "
-                            f"{email}, model={model_id}."
-                        ),
-                        PySystem.Console.MessageType.Warning,
-                    )
-                    pending.pop((email, model_id), None)
-
-            counts: dict[str, dict[int, int]] = state["counts"]
             _apply_inventory_capture(counts, after_run=after_run)
-
-            _reset()
             return BehaviorTree.NodeState.SUCCESS
 
         except Exception as exc:
@@ -687,14 +509,12 @@ def CaptureGemstoneInventory(*, after_run: bool) -> BehaviorTree:
                 f"[Statistics] {node_name} failed: {exc}",
                 PySystem.Console.MessageType.Warning,
             )
-            _reset()
             return BehaviorTree.NodeState.SUCCESS
 
     return BehaviorTree(
         BehaviorTree.ActionNode(
             name=node_name,
             action_fn=_tick,
-            aftercast_ms=_INVENTORY_QUERY_POLL_MS,
         )
     )
 
