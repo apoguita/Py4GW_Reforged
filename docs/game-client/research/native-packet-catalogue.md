@@ -16,7 +16,7 @@ Use the direction and header together. The executable contains 674 distinct pair
 
 ## Client behavior labels
 
-Ghidra analysis supports **135 descriptive labels** among the 222 records without a dictionary name. The other 87 remain unidentified. These labels describe the observed client code. They are not original protocol symbols. The two dictionary columns below remain unchanged.
+Ghidra analysis supports **154 descriptive labels** among the 222 records without a dictionary name. The other 68 remain unidentified. These labels describe the observed client code. They are not original protocol symbols. The two dictionary columns below remain unchanged.
 
 | Direction | Header | Descriptive label | Evidence from the client |
 |---|---|---|---|
@@ -63,10 +63,13 @@ Ghidra analysis supports **135 descriptive labels** among the 222 records withou
 | StoC | `0x0023` (35) | `AGENT_POSITION_SYNC_CHECK` | The handler checks an agent and compares local state with the incoming value. A mismatch can trigger a position diagnostic. |
 | StoC | `0x0026` (38) | `AGENT_MOVEMENT_FLAGS_UPDATE` | The handler resolves the agent and passes the incoming flags to a routine that checks movement state and merges selected bits. |
 | StoC | `0x0032` (50) | `ACCOUNT_NAME_DATA_UPDATE` | The handler forwards six values to a routine that updates account name data and issues a notification. |
+| StoC | `0x0035` (53) | `AVATAR_CHARACTER_MODIFIERS` | The avatar routine looks up the character and stores two floating point modifiers after checking that neither is zero. |
 | StoC | `0x0036` (54) | `ATTRIBUTE_MODIFIER_SEQUENCE_REMOVAL` | The attribute routine checks the pending modifier sequence, removes the matching entry and records the sequence. |
 | StoC | `0x0038` (56) | `AVAILABLE_ATTRIBUTE_POINTS_UPDATE` | The routine applies pending modifiers to the incoming point balance and prevents a negative available total. |
 | StoC | `0x003C` (60) | `PLAYER_FLAG_MASK_UPDATE` | The handler uses the player index to clear and set bits in a player flags field and reports the resulting mask. |
+| StoC | `0x004A` (74) | `QUEST_MARK_AND_REMOVE` | The client sets a quest bit consulted by map location tags, removes the matching log entry and clears the active quest if it matches. |
 | StoC | `0x004D` (77) | `QUEST_MARKER_AND_DESTINATION_UPDATE` | The client looks up the quest, sets a log state flag, copies the marker data and updates the destination map before reporting the change. |
+| StoC | `0x005B` (91) | `CHARACTER_CLIENT_FLAGS_UPDATE` | The handler replaces the client flags word. Character routines explicitly check its synthetic character flag when resolving agents. |
 | StoC | `0x0066` (102) | `HERO_COMMAND_MOVE_TO_POINT` | The CommandMoveToPoint diagnostic names the action. The routine resolves an active hero and stores the incoming destination. |
 | StoC | `0x0067` (103) | `ALL_FLAG_POSITION_UPDATE` | The client copies three coordinates into the shared flag position and stores an additional value alongside them. |
 | StoC | `0x0068` (104) | `SKILL_HOTKEY_SELECTION` | The skill routine matches a slot by two inputs, checks the hotkey index and notifies the client about the selection. |
@@ -76,22 +79,30 @@ Ghidra analysis supports **135 descriptive labels** among the 222 records withou
 | StoC | `0x0075` (117) | `HERO_DEACTIVATE` | HeroDeactivate resolves the agent and removes the active hero entry. |
 | StoC | `0x0076` (118) | `HERO_DISABLE` | HeroDisable looks up the hero in the pool and sets the disabled flag. |
 | StoC | `0x0077` (119) | `HERO_ENABLE` | HeroEnable looks up the hero and clears the flag set by the disable routine. |
+| StoC | `0x0078` (120) | `HERO_UNLOCK_LIST_NOTIFICATION` | The handler transforms a counted list into records for an event handled by the hero unlock interface. |
 | StoC | `0x007A` (122) | `SERVER_HINT` | The handler passes a hint ID and content to a UI routine that rejects client-only hint IDs. |
+| StoC | `0x008B` (139) | `MAP_INITIALIZATION_BUFFER_SETUP` | The client stores two map dimensions, sizes the accumulation buffer and resets the write position. A zero length invokes map initialization immediately. |
+| StoC | `0x008C` (140) | `MAP_BIT_REGION_UPDATE` | The handler bounds the region against map dimensions and marks spans in the map bit array before notifying map and compass listeners. |
 | StoC | `0x008D` (141) | `MISSION_MAP_ICON_WRITE` | The client populates an indexed mission map icon with coordinates, option, model and additional data before notifying listeners. |
 | StoC | `0x008E` (142) | `MISSION_MAP_ICON_CLEAR` | The handler validates the icon index, releases associated storage, clears the record and announces the index. |
 | StoC | `0x008F` (143) | `MISSION_MAP_ICON_OPTION_UPDATE` | The client checks the indexed map icon, writes its option field and notifies listeners. |
+| StoC | `0x0092` (146) | `COMPASS_COORDINATE_NOTIFICATION` | The handler expands a signed coordinate pair and forwards it with two more values to an event registered by the compass. |
 | StoC | `0x0095` (149) | `MISSION_COMPLETION_AND_BONUS_UPDATE` | One flag selects normal or hard mode. Two other flags independently set or clear mission completion and bonus completion in the corresponding bitsets. |
+| StoC | `0x0096` (150) | `MAP_LOCATION_TAG_FLAGS` | The handler decodes two pairs of flags and optional detail fields for a notification registered by the map location tag control. |
+| StoC | `0x0097` (151) | `MISSION_COMPLETE_NOTIFICATION` | The client dispatches the mission completion event with buffered data, then releases the buffer and resets its counters. |
 | StoC | `0x009C` (156) | `MORALE_ENTRY_UPDATE` | The morale routine finds or creates an entry, writes the supplied value and posts a notification. |
 | StoC | `0x00A8` (168) | `POSITIONAL_SOUND_ENTRY` | The handler assembles a position. Its helper resolves a sound resource and stores the resulting audio handle with that position. |
 | StoC | `0x00AB` (171) | `MISSION_OBJECTIVES_RESET` | The client releases the mission objective array, clears its count and resets associated state before posting a notification. |
 | StoC | `0x00B2` (178) | `PET_ADD` | PetAdd checks for an existing pet and creates the record for the incoming agent. |
 | StoC | `0x00B3` (179) | `PET_REMOVE` | PetRemove resolves the pet by agent and decreases the active entry count. |
 | StoC | `0x00B4` (180) | `PET_RENAME` | PetRename resolves the pet by agent and copies the new name into its record. |
+| StoC | `0x00BE` (190) | `PLAYER_AGENT_RERENDER_NOTIFICATION` | The client issues the model rerender event when the supplied agent ID matches the local player agent lookup. |
 | StoC | `0x00C1` (193) | `SCORE_DATA_FINALIZATION` | The handler passes two fields and buffered data into the score routine, then releases and clears the staging state. |
 | StoC | `0x00C7` (199) | `VENDOR_WINDOW_INLINE_LIST` | The handler copies a counted inline list and passes it with two values to the same vendor window notification that can consume the merchant item buffer. |
 | StoC | `0x00C8` (200) | `VENDOR_WINDOW_THREE_VALUES` | The client supplies three packet values to the shared vendor window event and leaves the optional field empty. |
 | StoC | `0x00C9` (201) | `VENDOR_WINDOW_TWO_VALUES` | The compact variant supplies two packet values and shared window state without a list. |
 | StoC | `0x00CA` (202) | `VENDOR_WINDOW_BUFFERED_ITEMS` | The handler includes the accumulated merchant item list and count in the vendor window event and resets the count afterwards. |
+| StoC | `0x00CE` (206) | `ITEM_UNLOCK_DIALOG_NOTIFICATION` | The client sends a fixed discriminator and two supplied values to a notification registered by the item unlock dialog. |
 | StoC | `0x00CF` (207) | `SKILLBAR_ADRENALINE_GAIN` | The client adds the supplied amount to eligible skill slots and caps the result at each skill's adrenaline requirement. |
 | StoC | `0x00D0` (208) | `SKILLBAR_ADRENALINE_RESET` | The handler clears both adrenaline fields across all eight slots of the matching skillbar. |
 | StoC | `0x00D1` (209) | `SKILL_COUNTER_PAIR_SET` | The skill routine matches an entry and sets both counters to the supplied value. |
@@ -114,6 +125,8 @@ Ghidra analysis supports **135 descriptive labels** among the 222 records withou
 | StoC | `0x012F` (303) | `CONDITIONAL_CHAT_LOG_ENTRY` | The handler copies two text fields. A nonempty first field causes it to format a message and pass it to the coded chat log routine. |
 | StoC | `0x0130` (304) | `GUILD_RATING_UPDATE` | The client writes the rating on the indexed guild record. The notification is conditional on the player's guild index. |
 | StoC | `0x0131` (305) | `PLAYER_GUILD_STATE_RESET` | The client clears the player guild index, hall key, announcement, author and player rank before notifying listeners. |
+| StoC | `0x013B` (315) | `ITEM_FILE_DEFINITION_ENTRY` | The item file table routine processes an indexed file definition from the packet and tracks the entry in its collection. |
+| StoC | `0x013C` (316) | `WEAPON_SET_SWAP_CANCEL_NOTIFICATION` | For one status value the handler reports a cancellation with the second packet field to the weapon bar. |
 | StoC | `0x0142` (322) | `INVENTORY_RELEASE` | The client looks up the inventory by key, clears the active reference if it matches and releases the inventory and its entries. |
 | StoC | `0x0149` (329) | `INVENTORY_SLOT_ARRAY_RESIZE` | After validating both input references, the client resizes the slot array, preserves entries that fit and clears any new slots. |
 | StoC | `0x0151` (337) | `INVENTORY_REFERENCE_UPDATE` | The handler looks up an optional entry, then stores the resolved reference or a null value in the selected inventory. |
@@ -127,13 +140,19 @@ Ghidra analysis supports **135 descriptive labels** among the 222 records withou
 | StoC | `0x0173` (371) | `TOURNAMENT_STATE_RESET` | The tournament routine looks up an entry, clears its state and notifies the client. |
 | StoC | `0x0174` (372) | `TOURNAMENT_TIMED_RECORD` | The handler assembles a record, computes a time value against the client clock and passes the result to the tournament manager. |
 | StoC | `0x0175` (373) | `TOURNAMENT_LIST_APPEND` | The tournament routine populates a record, appends it to a list and increments its count. |
+| StoC | `0x0176` (374) | `TOURNAMENT_LIST_REMOVE` | The client locates a tournament entry by ID and optional secondary key, releases it and compacts the list. |
+| StoC | `0x0177` (375) | `TOURNAMENT_LIST_UPDATE` | The handler finds an existing tournament entry, updates two numeric fields and a bounded string, then notifies listeners. |
 | StoC | `0x0179` (377) | `TOURNAMENT_LIST_REINDEX` | The tournament routine uses the incoming selection to rebuild a list, updates entry positions and posts a notification. |
+| StoC | `0x0181` (385) | `MISSION_CLOCK_VALUE_UPDATE` | The handler clears the flag set during clock initialization and replaces the same field that stores the initial time reference. |
+| StoC | `0x0182` (386) | `MISSION_CLOCK_TEXT_AND_FLAG` | The handler replaces the clock text, changes one flag and sends the same display event as the mission clock initializer. |
 | StoC | `0x0183` (387) | `MISSION_CONFIG_SCALAR_ENTRY` | The mission configuration routine stores a single value in a new entry and links it into the configuration collection. |
 | StoC | `0x0184` (388) | `MISSION_CONFIG_TEXT_ENTRY` | The parallel configuration routine copies a bounded wide string into the entry before linking it. |
 | StoC | `0x0192` (402) | `MISSION_FEAT_RECORD_UPDATE` | The mission feat routine constructs a composite key and looks up or creates a record for the incoming data. |
 | StoC | `0x0193` (403) | `MISSION_FEAT_STATE_AND_TIMESTAMP` | The handler looks up a mission feat by the same composite key, sets its state, records the time and posts a notification when found. |
 | StoC | `0x019A` (410) | `CHARACTER_MAP_AND_DISTRICT_STATE` | The client sets the player number, district, language and observer map fields. A branch also sets the current map ID and type. |
 | StoC | `0x019E` (414) | `OBSERVER_MATCH_LIST_ENTRY` | The observer routine allocates and links a record in the character's observer match collection. |
+| StoC | `0x01A3` (419) | `MISSION_PROGRESS_ENTRY_UPDATE` | The handler looks up an indexed progress entry, replaces its values and notifies the mission progress display with the entry identifier. |
+| StoC | `0x01A6` (422) | `MAP_CHANGE_IMMEDIATE_OR_PENDING` | Depending on character world state the client stores a pending transition or applies the new map ID and explorable state through the map change routine. |
 | StoC | `0x01A7` (423) | `MISSION_SCORE_ENTRY_UPDATE` | The mission score routine populates an indexed entry from the packet fields and the handler announces the update. |
 | StoC | `0x01A8` (424) | `MISSION_SCORE_ENTRY_REMOVE` | The handler uses the same score collection, clears the indexed slot and announces the index. |
 | StoC | `0x01A9` (425) | `MISSION_SCORE_TIMER_RESUME` | For a timed score entry with a stored elapsed value, the client converts it to a running timestamp. Already running entries only report elapsed time locally. |
