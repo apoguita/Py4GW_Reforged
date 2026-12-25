@@ -16,7 +16,7 @@ Use the direction and header together. The executable contains 674 distinct pair
 
 ## Client behavior labels
 
-Ghidra analysis supports **199 descriptive labels** among the 222 records without a dictionary name. The other 23 remain unidentified. These labels describe the observed client code. They are not original protocol symbols. The two dictionary columns below remain unchanged.
+Ghidra analysis supports **201 descriptive labels** among the 222 records without a dictionary name. The other 21 remain unidentified. These labels describe the observed client code. They are not original protocol symbols. The two dictionary columns below remain unchanged.
 
 | Direction | Header | Descriptive label | Evidence from the client |
 |---|---|---|---|
@@ -40,6 +40,8 @@ Ghidra analysis supports **199 descriptive labels** among the 222 records withou
 | CtoS | `0x0070` (112) | `INVENTORY_OR_TRADE_ITEM_REFERENCE` | Inventory bag and trade cart paths call the same item validator and pass one item ID to this builder. |
 | CtoS | `0x007F` (127) | `UPGRADE_ITEM_REFERENCE` | The caller requires an existing upgrade item and passes its ID to the builder. |
 | CtoS | `0x0080` (128) | `TARGET_INVENTORY_AND_ITEM` | The caller validates the target inventory and item. The builder carries both identifiers. |
+| CtoS | `0x0081` (129) | `ITEM_UPGRADE_DIALOG_CLOSE` | The item upgrade window sends this header from its pre-destroy handler. The first button invokes the frame close routine that dispatches that event. |
+| CtoS | `0x0082` (130) | `ITEM_UPGRADE_DIALOG_ALTERNATE_BUTTON` | The second button on the same item upgrade dialog sends a distinct header before calling the frame teardown routine. The server outcome is unconfirmed. |
 | CtoS | `0x0085` (133) | `EQUIPMENT_SPECIFICATION_REQUEST` | The template save path resolves an inventory and clears its equipment specification readiness flag before submitting the inventory ID. Incoming 348 sets the flag. |
 | CtoS | `0x0086` (134) | `PVP_ITEM_EQUIPMENT_SELECTION` | The caller validates a PvP item index, unlocks and equipment slot. The builder copies the selected unlocks. |
 | CtoS | `0x008C` (140) | `MAP_LOAD_CONTEXT_FALLBACK` | After the map context event, the client checks its result and performs file archive lookups on the zero result path before sending this header. |
