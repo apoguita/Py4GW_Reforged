@@ -947,20 +947,18 @@ class BTConsumables:
         return False
 
     @staticmethod
-    def _account_map_id(account) -> int:
-        map_obj = getattr(getattr(account, "AgentData", None), "Map", None)
-        return int(getattr(account, "MapID", 0) or getattr(map_obj, "MapID", 0) or 0)
-
-    @staticmethod
     def send_consumable_to_accounts(model_id: int, effect_id: int, *, include_self: bool = False) -> list[tuple[str, int]]:
+        # Same map instance means map, region, district and language; map id alone
+        # matches other districts. Isolated accounts are already excluded here.
+        from Py4GWCoreLib.HeroAI.utils import SameMapAsAccount
+
         sender_email = str(Player.GetAccountEmail() or "")
-        current_map_id = int(Map.GetMapID() or 0)
         refs: list[tuple[str, int]] = []
         for account in GLOBAL_CACHE.ShMem.GetAllAccountData():
             email = str(getattr(account, "AccountEmail", "") or "")
             if not email or (email == sender_email and not include_self):
                 continue
-            if current_map_id > 0 and BTConsumables._account_map_id(account) != current_map_id:
+            if not SameMapAsAccount(account):
                 continue
             idx = GLOBAL_CACHE.ShMem.SendMessage(
                 sender_email,
