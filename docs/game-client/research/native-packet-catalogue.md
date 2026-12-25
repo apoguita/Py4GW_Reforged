@@ -16,11 +16,12 @@ Use the direction and header together. The executable contains 674 distinct pair
 
 ## Client behavior labels
 
-Ghidra analysis supports **201 descriptive labels** among the 222 records without a dictionary name. The other 21 remain unidentified. These labels describe the observed client code. They are not original protocol symbols. The two dictionary columns below remain unchanged.
+Ghidra analysis supports **202 descriptive labels** among the 222 records without a dictionary name. The other 20 remain unidentified. These labels describe the observed client code. They are not original protocol symbols. The two dictionary columns below remain unchanged.
 
 | Direction | Header | Descriptive label | Evidence from the client |
 |---|---|---|---|
 | CtoS | `0x0004` (4) | `TRADE_STATE_REQUEST` | The trade state machine reaches this header-only builder after a state check and records a pending state. The exact action is unresolved. |
+| CtoS | `0x000A` (10) | `CLIENT_SYSTEM_INFORMATION` | The game connection callback collects system information and copies the total physical memory value into this record. It submits the record on the same game channel as the regular client requests, before a separate follow-up report. |
 | CtoS | `0x0013` (19) | `QUEST_LOG_STATE_RESET` | The quest log path resets a local field to the unset value and posts a notification before invoking the header-only builder. |
 | CtoS | `0x0017` (23) | `AGENT_COMMANDER_OTHER_AGENT` | The agent commander checks the selected character and sends its agent ID only on the branch for a character other than the local player. |
 | CtoS | `0x0020` (32) | `OBSERVER_AUTO_CAMERA_SETTING` | The observer view checks the automatic camera preference at startup. The two UI branches send one or zero and update that same preference. |
