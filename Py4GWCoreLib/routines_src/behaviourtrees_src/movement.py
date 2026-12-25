@@ -45,7 +45,7 @@ Docstring parsing rules
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 import math
 import random
 import time
@@ -181,6 +181,10 @@ class BTMovement:
         avoidance_no_detour_blocker_id: int
         avoidance_no_detour_last_log_ms: int | None
         avoidance_logged_ignored_target_ids: set[int]
+        avoidance_holding: bool
+        avoidance_hold_id: int
+        avoidance_hold_last_eval_ms: int | None
+        avoidance_extra_error_logged: bool
         combat_release_pending: bool
         combat_release_started_ms: int | None
         deadline_started_ms: int | None
@@ -222,9 +226,17 @@ class BTMovement:
         waypoint_jitter: float = 10.0,
         stop_when: Callable[[BehaviorTree.Node], bool] | None = None,
         destination: Callable[[], Point2D | None] | None = None,
+        extra_obstacles: Callable[[], Sequence[CircularObstacle]] | None = None,
     ) -> BehaviorTree:
         """
         Build a tree that moves the player to target coordinates using autopathing, proactive local avoidance, and runtime recovery logic.
+
+        extra_obstacles returns circles the caller wants avoided on top of the
+        agents and gadgets Move finds itself; it is asked on every avoidance
+        update and is honoured even with avoid_obstacles=False. A circle with
+        hazard=True is never walked through: Move goes around it on a ring, or
+        waits (as a pause) while no way around exists or the circle has
+        detour=False.
 
         Set log_avoidance=False to suppress routine local-avoidance messages
         while retaining other movement logs and failure diagnostics.
@@ -264,6 +276,7 @@ class BTMovement:
             if destination_obstacle_position is not None
             else (float(x), float(y))
         )
+        avoidance_enabled = bool(avoid_obstacles) or extra_obstacles is not None
         state: BTMovement._MoveState = {
             "path_gen": None,
             "path_points": None,
@@ -304,6 +317,10 @@ class BTMovement:
             "avoidance_no_detour_blocker_id": 0,
             "avoidance_no_detour_last_log_ms": None,
             "avoidance_logged_ignored_target_ids": set(),
+            "avoidance_holding": False,
+            "avoidance_hold_id": 0,
+            "avoidance_hold_last_eval_ms": None,
+            "avoidance_extra_error_logged": False,
             "combat_release_pending": bool(pause_on_combat and int(combat_release_delay_ms) > 0),
             "combat_release_started_ms": None,
             "deadline_started_ms": None,
@@ -357,6 +374,10 @@ class BTMovement:
             state["avoidance_no_detour_blocker_id"] = 0
             state["avoidance_no_detour_last_log_ms"] = None
             state["avoidance_logged_ignored_target_ids"] = set()
+            state["avoidance_holding"] = False
+            state["avoidance_hold_id"] = 0
+            state["avoidance_hold_last_eval_ms"] = None
+            state["avoidance_extra_error_logged"] = False
             state["combat_release_pending"] = bool(pause_on_combat and int(combat_release_delay_ms) > 0)
             state["combat_release_started_ms"] = None
             state["deadline_started_ms"] = None
@@ -548,6 +569,8 @@ class BTMovement:
                     return "combat"
             if bool(node.blackboard.get(pause_flag_key, False)):
                 return "external_pause"
+            if _avoidance_hold_active(node):
+                return "avoidance_hold"
             if Checks.Player.IsCasting():
                 return "casting"
             return ""
@@ -668,7 +691,7 @@ class BTMovement:
 
         def _tick_avoidance_navmesh(node: BehaviorTree.Node) -> bool:
             """Lazily prepare static geometry used to validate local detours."""
-            if not avoid_obstacles or state["avoidance_navmesh_checked"]:
+            if not avoidance_enabled or state["avoidance_navmesh_checked"]:
                 return False
 
             from ...Pathing import AutoPathing
@@ -698,6 +721,88 @@ class BTMovement:
             return max(32.0, min(160.0, width * 0.5))
 
         def _collect_avoidance_obstacles(
+            node: BehaviorTree.Node,
+            current_pos: Point2D,
+        ) -> list[CircularObstacle]:
+            """Collect the agent obstacles (when enabled) and the caller's extra circles."""
+            obstacles = _collect_agent_obstacles(node, current_pos) if avoid_obstacles else []
+            if extra_obstacles is not None:
+                try:
+                    obstacles.extend(extra_obstacles())
+                except Exception as exc:
+                    if not state["avoidance_extra_error_logged"]:
+                        _fail_log("Move", f"extra_obstacles failed: {exc}")
+                        state["avoidance_extra_error_logged"] = True
+            return obstacles
+
+        def _blocker_kind(blocker: CircularObstacle) -> str:
+            if blocker.hazard:
+                return "hazard"
+            return "gadget" if Agent.IsGadget(int(blocker.agent_id)) else "living agent"
+
+        def _stop_in_place() -> None:
+            stop_x, stop_y = Player.GetXY()
+            Player.Move(float(stop_x), float(stop_y))
+
+        def _is_held_by(blocker: CircularObstacle | None, current_pos: Point2D, waypoint: Point2D, obstacles: list[CircularObstacle]) -> bool:
+            """A hazard in the way that cannot (or must not) be gone around holds the move."""
+            if blocker is None or not blocker.hazard:
+                return False
+            return choose_avoidance_target(
+                current_pos,
+                waypoint,
+                obstacles,
+                lookahead=max(100.0, float(avoidance_lookahead)),
+                steering_distance=max(150.0, float(avoidance_steering_distance)),
+                preferred_side=int(state["avoidance_side"]),
+                is_walkable=_is_local_segment_walkable,
+                ring_margin=max(0.0, float(avoidance_clearance)),
+            ) is None
+
+        def _avoidance_hold_active(node: BehaviorTree.Node) -> bool:
+            """Keep a hazard hold until the hazard is gone or a way around it opens."""
+            if not state["avoidance_holding"]:
+                return False
+            from ...Py4GWcorelib import Utils
+
+            now = Utils.GetBaseTimestamp()
+            last_eval_ms = state["avoidance_hold_last_eval_ms"]
+            if last_eval_ms is not None and now - last_eval_ms < max(50, int(avoidance_update_ms)):
+                return True
+            state["avoidance_hold_last_eval_ms"] = now
+
+            path_points = state["path_points"]
+            held = False
+            if path_points is not None and 0 <= state["path_index"] < len(path_points):
+                current_pos: Point2D = Player.GetXY()
+                waypoint_x, waypoint_y = path_points[state["path_index"]]
+                waypoint = (float(waypoint_x), float(waypoint_y))
+                obstacles = _collect_avoidance_obstacles(node, current_pos)
+                blocker = find_first_blocker(
+                    current_pos,
+                    waypoint,
+                    obstacles,
+                    lookahead=max(100.0, float(avoidance_lookahead)),
+                )
+                held = _is_held_by(blocker, current_pos, waypoint, obstacles)
+            if held:
+                _stop_in_place()
+                return True
+
+            if log and log_avoidance:
+                _log(
+                    "Move",
+                    f"Hazard {state['avoidance_hold_id']} no longer blocks the way; resuming.",
+                    message_type=Console.MessageType.Info,
+                    log=True,
+                )
+            state["avoidance_holding"] = False
+            state["avoidance_hold_id"] = 0
+            state["avoidance_hold_last_eval_ms"] = None
+            node.blackboard.pop("move_avoidance_holding", None)
+            return False
+
+        def _collect_agent_obstacles(
             node: BehaviorTree.Node,
             current_pos: Point2D,
         ) -> list[CircularObstacle]:
@@ -879,7 +984,7 @@ class BTMovement:
             now: int,
         ) -> bool:
             """Proactively steer around a dynamic obstacle before movement is blocked."""
-            if not avoid_obstacles:
+            if not avoidance_enabled:
                 return False
 
             update_interval = max(50, int(avoidance_update_ms))
@@ -927,6 +1032,7 @@ class BTMovement:
                 steering_distance=max(150.0, float(avoidance_steering_distance)),
                 preferred_side=int(state["avoidance_side"]),
                 is_walkable=_is_local_segment_walkable,
+                ring_margin=max(0.0, float(avoidance_clearance)),
             )
             # Keep an already-issued, still-safe detour briefly instead of
             # replacing it on every scan as moving obstacles shift. This uses
@@ -956,6 +1062,28 @@ class BTMovement:
                     ):
                         return True
 
+            if decision is None and blocker.hazard:
+                # Never walk through a hazard: stop and wait as a pause until
+                # it is gone or a way around it opens (_avoidance_hold_active).
+                _clear_avoidance(preserve_side=True)
+                state["move_issued"] = False
+                state["avoidance_holding"] = True
+                state["avoidance_hold_id"] = int(blocker.agent_id)
+                state["avoidance_hold_last_eval_ms"] = now
+                node.blackboard["move_avoidance_holding"] = int(blocker.agent_id)
+                node.blackboard["move_avoidance_blocker_kind"] = "hazard"
+                _stop_strafe()
+                _stop_in_place()
+                if log and log_avoidance:
+                    reason = "it must be waited out" if not blocker.detour else "no walkable way around it"
+                    _log(
+                        "Move",
+                        f"Hazard {int(blocker.agent_id)} blocks the way and {reason}; waiting.",
+                        message_type=Console.MessageType.Warning,
+                        log=True,
+                    )
+                return True
+
             if decision is None:
                 if state["avoidance_active"]:
                     # The last command was a detour, not the original waypoint.
@@ -963,7 +1091,7 @@ class BTMovement:
                     state["move_issued"] = False
                 _clear_avoidance(preserve_side=True)
                 blocker_id = int(blocker.agent_id)
-                blocker_kind = "gadget" if Agent.IsGadget(blocker_id) else "living agent"
+                blocker_kind = _blocker_kind(blocker)
                 blocker_details = ""
                 if blocker_kind == "living agent":
                     blocker_living = Agent.GetLivingAgentByID(blocker_id)
@@ -1011,7 +1139,7 @@ class BTMovement:
             state["avoidance_target"] = decision.target
             state["avoidance_blocker_id"] = int(decision.blocker_id)
             state["avoidance_side"] = int(decision.side)
-            blocker_kind = "gadget" if Agent.IsGadget(int(decision.blocker_id)) else "living agent"
+            blocker_kind = _blocker_kind(blocker)
             state["avoidance_no_detour_blocker_id"] = 0
             state["avoidance_no_detour_last_log_ms"] = None
             node.blackboard["move_avoidance_blocker_kind"] = blocker_kind
@@ -1193,6 +1321,10 @@ class BTMovement:
             if Checks.Player.IsDead():
                 _stop_strafe()
                 _clear_avoidance()
+                state["avoidance_holding"] = False
+                state["avoidance_hold_id"] = 0
+                state["avoidance_hold_last_eval_ms"] = None
+                node.blackboard.pop("move_avoidance_holding", None)
                 if log and state["current_pause_reason"] != "player_dead":
                     _log("Move", "Player is dead; movement remains active and waiting.", message_type=Console.MessageType.Warning, log=log)
                 state["was_paused"] = True
@@ -1335,7 +1467,7 @@ class BTMovement:
                     state["move_issued"] = True
                     state["last_distance"] = Utils.Distance(current_pos, (target_x, target_y))
                     state["last_progress_ms"] = now
-                    _set_blackboard(node, "running", "avoiding_obstacle")
+                    _set_blackboard(node, "paused" if state["avoidance_holding"] else "running", "avoidance_hold" if state["avoidance_holding"] else "avoiding_obstacle")
                     return BehaviorTree.NodeState.RUNNING
                 if not _try_issue_move(node, target_x, target_y, now):
                     return BehaviorTree.NodeState.RUNNING
@@ -1354,7 +1486,7 @@ class BTMovement:
                 state["move_issued"] = True
                 state["last_distance"] = current_distance
                 state["last_progress_ms"] = now
-                _set_blackboard(node, "running", "avoiding_obstacle")
+                _set_blackboard(node, "paused" if state["avoidance_holding"] else "running", "avoidance_hold" if state["avoidance_holding"] else "avoiding_obstacle")
                 return BehaviorTree.NodeState.RUNNING
 
             if pause_on_combat and allow_strafe_recovery and _tick_strafe(now):
@@ -1887,9 +2019,11 @@ class BTMovement:
         log: bool = False,
         avoid_obstacles: bool = True,
         give_up_after_ms: int = 0,
+        extra_obstacles: Callable[[], Sequence[CircularObstacle]] | None = None,
     ) -> BehaviorTree:
         """Walk to a waypoint, clear the foes within clear_area_radius, then return to it.
-        give_up_after_ms > 0 leaves foes that can't be reached (see BTAgents.ClearEnemiesInArea)."""
+        give_up_after_ms > 0 leaves foes that can't be reached (see BTAgents.ClearEnemiesInArea).
+        extra_obstacles is passed to every Move (see BTMovement.Move)."""
         from .agents import BTAgents
 
         def _return_to_waypoint(direct: bool) -> BehaviorTree:
@@ -1904,6 +2038,7 @@ class BTMovement:
                 combat_release_delay_ms=500,
                 pause_on_nearby_enemy_range=min(float(clear_area_radius), float(Range.Spellcast.value)),
                 path_points_override=[(float(coords.x), float(coords.y))] if direct else None,
+                extra_obstacles=extra_obstacles,
             )
 
         def _is_inside_cleared_area(node: BehaviorTree.Node) -> BehaviorTree.NodeState:
@@ -1926,6 +2061,7 @@ class BTMovement:
                 flag_heroes_to_waypoint=flag_heroes_to_waypoint,
                 avoid_obstacles=avoid_obstacles,
                 log=log,
+                extra_obstacles=extra_obstacles,
             ),
 
             # Nettoyage de la zone autour du waypoint.
@@ -2081,6 +2217,7 @@ class BTMovement:
         ignore_destination_gadgets: bool = True,
         avoid_obstacles: bool = True,
         resume_key: str | None = None,
+        extra_obstacles: Callable[[], Sequence[CircularObstacle]] | None = None,
     ) -> BehaviorTree:
         """
         Build a tree that walks a path of one or more points.
@@ -2121,6 +2258,7 @@ class BTMovement:
                 destination_obstacle_position=final_destination,
                 destination_obstacle_ignore_distance=destination_obstacle_ignore_distance,
                 log=log,
+                extra_obstacles=extra_obstacles,
             )
             if not resume_key:
                 return move
@@ -2260,6 +2398,7 @@ class BTMovement:
         move_tolerance: float = DEFAULT_MOVE_TOLERANCE,
         log: bool = False,
         avoid_obstacles: bool = True,
+        extra_obstacles: Callable[[], Sequence[CircularObstacle]] | None = None,
     ) -> BehaviorTree:
         """
         Build a tree that walks a path and clears enemies around each point.
@@ -2285,6 +2424,7 @@ class BTMovement:
                 move_tolerance=move_tolerance,
                 avoid_obstacles=avoid_obstacles,
                 log=log,
+                extra_obstacles=extra_obstacles,
             ),
         )
 

@@ -54,6 +54,7 @@ from Py4GWCoreLib.routines_src.behaviourtrees_src.constants.lists import (
 )
 from Py4GWCoreLib.routines_src.behaviourtrees_src.shared import BTShared, acquire_hero_ai_lease, release_hero_ai_lease
 from Py4GWCoreLib.Pathing import AutoPathing
+from Py4GWCoreLib.routines_src.behaviourtrees_src.local_avoidance import CircularObstacle
 from Sources.ApoSource.ApoBottingLib.party import PartyHeroPicker
 from Sources.Sky.ConsumableRestockUI import draw_restock_group_grid
 from Sources.ApoSource.ApoBottingLib import wrappers as BT
@@ -155,7 +156,6 @@ SHARDS_TRAP_ROUTE_HALF_WIDTH = 430.0
 SHARDS_TRAP_HAZARD_RADIUS = 430.0
 SHARDS_TRAP_STEERING_DISTANCE = 500.0
 SHARDS_TRAP_AVOIDANCE_UPDATE_MS = 150.0
-SHARDS_TRAP_NO_DETOUR_RELEASE_MS = 300.0
 
 # Quest / dialogs
 LOST_SOULS_QUEST_ID = 0x324
@@ -3312,24 +3312,6 @@ def _enemy_in_torch_combat_range(radius: float = TORCH_COMBAT_TRIGGER_RADIUS) ->
 # region 11 | Shards-only trap detection and path geometry
 
 
-def _shards_trap_destination_xy(destination) -> tuple[float, float] | None:
-    """Resolve a single destination from a point or path accepted by BT.Move."""
-    try:
-        if hasattr(destination, "x") and hasattr(destination, "y"):
-            return float(destination.x), float(destination.y)
-        if isinstance(destination, Sequence) and not isinstance(destination, (str, bytes)):
-            values = list(destination)
-            if not values:
-                return None
-            if len(values) >= 2 and isinstance(values[0], (int, float)) and isinstance(values[1], (int, float)):
-                return float(values[0]), float(values[1])
-            return _shards_trap_destination_xy(values[-1])
-    except Exception:
-        return None
-    return None
-
-
-
 def _shards_known_traps(*, active_only: bool = False) -> list[dict]:
     """Return confirmed Shards traps on the current map."""
     try:
@@ -3616,254 +3598,28 @@ def _shards_trap_segment_walkable(start: tuple[float, float], end: tuple[float, 
 # region 12 | Trap-aware movement and combat BT decorators
 
 
-class _ShardsTrapAvoidNode(BehaviorTree.Node):
-    """Locally bypass confirmed active Shards traps without pausing the BottingTree."""
+def _shards_active_trap_circles() -> list[CircularObstacle]:
+    """Active Shards traps as hazard circles for BT movement avoidance.
 
-    def __init__(self, child: BehaviorTree | BehaviorTree.Node, destination, *, name: str) -> None:
-        super().__init__(name=name, node_type="ShardsTrapAvoid", node_category="decorator")
-        self.child = self._coerce_node(child)
-        self.destination_xy = _shards_trap_destination_xy(destination)
-        self._committed: dict | None = None
-        self._side = 0
-        self._last_target: tuple[float, float] | None = None
-        self._last_eval_ms = 0.0
-        self._last_command_ms = 0.0
-        self._waiting_without_detour = False
-        self._inactive_since_ms = 0.0
-
-    def get_children(self) -> list[BehaviorTree.Node]:
-        return [self.child]
-
-    def reset(self) -> None:
-        super().reset()
-        self.child.reset()
-        self._committed = None
-        self._side = 0
-        self._last_target = None
-        self._last_eval_ms = 0.0
-        self._last_command_ms = 0.0
-        self._waiting_without_detour = False
-        self._inactive_since_ms = 0.0
-
-    @staticmethod
-    def _stop_local_player() -> None:
-        try:
-            px, py = Player.GetXY()
-            Player.Move(float(px), float(py))
-        except Exception as exc:
-            _shards_flame_warning("local-stop", f"[TrapAvoid] Could not stop local movement: {exc}")
-
-    def _route_target(self) -> tuple[float, float] | None:
-        """Prefer the wrapped Move's live waypoint when it is available."""
-        try:
-            blackboard = self.blackboard if isinstance(self.blackboard, dict) else {}
-            waypoint = blackboard.get("move_current_waypoint")
-            if isinstance(waypoint, Sequence) and len(waypoint) >= 2:
-                return float(waypoint[0]), float(waypoint[1])
-        except Exception:
-            pass
-        return self.destination_xy
-
-    def _clear_committed(self) -> None:
-        self._committed = None
-        self._side = 0
-        self._last_target = None
-        self._last_eval_ms = 0.0
-        self._last_command_ms = 0.0
-        self._waiting_without_detour = False
-        self._inactive_since_ms = 0.0
-
-    def _tick_impl(self) -> BehaviorTree.NodeState:
-        # Combat movement owns itself. Do not inject trap steering while the
-        # party is fighting, otherwise this decorator can fight HeroAI/Vanquish.
-        try:
-            if Routines.Checks.Agents.InDanger():
-                # A forced-wait trap must win over the combat short-circuit.
-                # Preserve the latch while ON, even if a combat target moves.
-                if self._committed is not None and _shards_trap_requires_forced_pause(self._committed):
-                    aid = int(self._committed["agent_id"])
-                    agent = Agent.GetAgentByID(aid)
-                    if agent is not None and (int(getattr(agent, "name_properties", 0) or 0) & SHARDS_TRAP_ACTIVE_BIT):
-                        self._stop_local_player()
-                        return BehaviorTree.NodeState.RUNNING
-                forced_blocker = _shards_route_blocker(self._route_target(), active_only=True)
-                if forced_blocker is None or not _shards_trap_requires_forced_pause(forced_blocker):
-                    if self._committed is not None:
-                        self._clear_committed()
-                        self.child.reset()
-                    self.child.blackboard = self.blackboard
-                    return self.child.tick()
-        except Exception:
-            pass
-
-        route_target = self._route_target()
-        if route_target is None:
-            self.child.blackboard = self.blackboard
-            return self.child.tick()
-
-        # Start a bypass only when a CONFIRMED Shards trap is currently active.
-        if self._committed is None:
-            blocker = _shards_route_blocker(route_target, active_only=True)
-            if blocker is None:
-                self.child.blackboard = self.blackboard
-                return self.child.tick()
-
-            self._committed = blocker
-            self._side = 0
-            self._last_target = None
-            self._last_eval_ms = 0.0
-            self._last_command_ms = 0.0
-            self._waiting_without_detour = False
-            self._inactive_since_ms = 0.0
-
-            # Stop the wrapped movement once. From here until the trap is passed,
-            # only this decorator issues local movement commands.
-            self.child.reset()
-            if _shards_trap_requires_forced_pause(blocker):
-                action_text = "Forced-pause trap; waiting for OFF."
-            else:
-                action_text = "Starting trap-centred bypass."
-            PySystem.Console.Log(
-                MODULE_NAME,
-                f"[TrapAvoid] Active trap GID={blocker['gadget_id']} AID={blocker['agent_id']} "
-                f"intersects the planned path ({blocker['distance']:.0f}u away, offset={blocker['route_offset']:.0f}u). {action_text}",
-                PySystem.Console.MessageType.Warning,
-            )
-
-        committed = self._committed
-        if committed is None:
-            self.child.blackboard = self.blackboard
-            return self.child.tick()
-
-        # If the hazardous cycle switches OFF, release immediately.  The whole
-        # point of the bypass is to avoid losing time waiting when a safe route
-        # is available, not to force completion of a detour that is no longer
-        # needed.
-        active_now = False
-        try:
-            agent = Agent.GetAgentByID(int(committed["agent_id"]))
-            properties = int(getattr(agent, "name_properties", 0) or 0) if agent is not None else 0
-            active_now = bool(properties & SHARDS_TRAP_ACTIVE_BIT)
-        except Exception:
-            active_now = False
-
-        if not active_now:
-            gid = int(committed["gadget_id"])
-            PySystem.Console.Log(
-                MODULE_NAME,
-                f"[TrapAvoid] Trap GID={gid} is OFF; resuming the original route immediately.",
-                PySystem.Console.MessageType.Info,
-            )
-            self._clear_committed()
-            self.child.blackboard = self.blackboard
-            return self.child.tick()
-
-        # Forced-wait hazards never use the geometric bypass-complete exit.
-        # A moving enemy or target can change the trajectory without turning OFF.
-        if _shards_trap_requires_forced_pause(committed):
-            gid = int(committed.get("gadget_id", 0) or 0)
-            if not self._waiting_without_detour:
-                PySystem.Console.Log(
-                    MODULE_NAME,
-                    f"[TrapAvoid] GID={gid} is configured for forced pause on this map; waiting for OFF.",
-                    PySystem.Console.MessageType.Warning,
-                )
-            self._waiting_without_detour = True
-            self._inactive_since_ms = 0.0
-            self._stop_local_player()
-            return BehaviorTree.NodeState.RUNNING
-
-        if not _shards_trap_still_blocks(
-            (float(committed["x"]), float(committed["y"])),
-            route_target,
-        ):
-            gid = int(committed["gadget_id"])
-            PySystem.Console.Log(
-                MODULE_NAME,
-                f"[TrapAvoid] 500u bypass complete for GID={gid}; resuming the original route.",
-                PySystem.Console.MessageType.Success,
-            )
-            self._clear_committed()
-            self.child.blackboard = self.blackboard
-            return self.child.tick()
-
-        now_ms = time.monotonic() * 1000.0
-        if now_ms - self._last_eval_ms < SHARDS_TRAP_AVOIDANCE_UPDATE_MS:
-            return BehaviorTree.NodeState.RUNNING
-        self._last_eval_ms = now_ms
-
-        try:
-            current = Player.GetXY()
-            current_pos = (float(current[0]), float(current[1]))
-        except Exception:
-            return BehaviorTree.NodeState.RUNNING
-
-        gid = int(committed.get("gadget_id", 0) or 0)
-        bypass = _shards_trap_centered_bypass_target(
-            current_pos,
-            route_target,
-            committed,
-            preferred_side=self._side,
+    Move goes around them, or waits while no way around exists; traps that
+    must be waited out on this map are never gone around.
+    """
+    return [
+        CircularObstacle(
+            agent_id=int(trap["agent_id"]),
+            position=(float(trap["x"]), float(trap["y"])),
+            radius=SHARDS_TRAP_HAZARD_RADIUS,
+            hazard=True,
+            detour=not _shards_trap_requires_forced_pause(trap),
         )
-
-        if bypass is not None:
-            target, side, clearance = bypass
-            changed = self._last_target is None or (
-                (target[0] - self._last_target[0]) ** 2
-                + (target[1] - self._last_target[1]) ** 2
-            ) >= 40.0 ** 2
-            command_due = now_ms - self._last_command_ms >= SHARDS_TRAP_AVOIDANCE_UPDATE_MS
-            if changed or command_due:
-                Player.Move(target[0], target[1])
-                self._last_target = target
-                self._last_command_ms = now_ms
-
-            if self._waiting_without_detour:
-                PySystem.Console.Log(
-                    MODULE_NAME,
-                    f"[TrapAvoid] Walkable trap-centred detour recovered for GID={committed['gadget_id']}.",
-                    PySystem.Console.MessageType.Info,
-                )
-            if self._side != int(side) or self._waiting_without_detour:
-                side_name = "left" if int(side) > 0 else "right"
-                PySystem.Console.Log(
-                    MODULE_NAME,
-                    f"[TrapAvoid] Path intersects GID={committed['gadget_id']} "
-                    f"(offset={float(committed.get('route_offset', 0.0)):.0f}u); "
-                    f"bypassing {side_name} at 500u around trap centre via "
-                    f"({target[0]:.0f}, {target[1]:.0f}), approach clearance={clearance:.0f}u.",
-                    PySystem.Console.MessageType.Info,
-                )
-            self._side = int(side)
-            self._waiting_without_detour = False
-            self._inactive_since_ms = 0.0
-            return BehaviorTree.NodeState.RUNNING
-
-        # Narrow corridor / no navmesh-safe lateral point. Only here do we wait.
-        if not self._waiting_without_detour:
-            PySystem.Console.Log(
-                MODULE_NAME,
-                f"[TrapAvoid] No safe 500u bypass around GID={committed['gadget_id']}; waiting for OFF.",
-                PySystem.Console.MessageType.Warning,
-            )
-        self._waiting_without_detour = True
-        self._inactive_since_ms = 0.0
-        self._stop_local_player()
-        return BehaviorTree.NodeState.RUNNING
-
-
-def ShardsTrapGuard(destination, child: BehaviorTree | BehaviorTree.Node, *, name: str = "Shards Trap Guard") -> BehaviorTree:
-    return BehaviorTree(_ShardsTrapAvoidNode(child, destination, name=name))
+        for trap in _shards_known_traps(active_only=True)
+    ]
 
 
 def ShardsTrapMove(pos, **kwargs) -> BehaviorTree:
-    """Shards-local BT.Move wrapper with dynamic trap bypass."""
+    """BT.Move that keeps out of active Shards traps."""
     kwargs.setdefault("log", SHARDS_MOVEMENT_LOGS)
-    return ShardsTrapGuard(
-        pos,
-        BT.Move(pos, **kwargs),
-        name="Shards Trap Avoid - Move",
-    )
+    return BT.Move(pos, extra_obstacles=_shards_active_trap_circles, **kwargs)
 
 
 class _ShardsCombatTrapAvoidNode(BehaviorTree.Node):
@@ -4179,9 +3935,9 @@ def TorchAwareVanquish(
             flag_heroes_to_waypoint=flag_heroes_to_waypoint,
             move_tolerance=move_tolerance,
             log=False,
+            extra_obstacles=_shards_active_trap_circles,
         )
-        destination = list(points)[-1] if points else None
-        return ShardsTrapGuard(destination, child, name=f"Shards Trap Guard - {name}")
+        return child
 
     return _torch_aware_combat_node(name, _create)
 
@@ -4195,10 +3951,11 @@ def TorchAwareMoveAndKill(
     """Preserve MoveAndKill semantics while applying the automatic torch combat policy."""
 
     def _create() -> BehaviorTree:
-        return ShardsTrapGuard(
+        return BT.MoveAndKill(
             pos,
-            BT.MoveAndKill(pos, clear_area_radius=clear_area_radius, log=False),
-            name=f"Shards Trap Guard - {name}",
+            clear_area_radius=clear_area_radius,
+            log=False,
+            extra_obstacles=_shards_active_trap_circles,
         )
 
     return _torch_aware_combat_node(name, _create)
@@ -5426,18 +5183,15 @@ def _vanquish_point_steps(
                 lambda point=point, name=name: _map_guarded_point(
                     name=name,
                     map_id=map_id,
-                    child=ShardsTrapGuard(
-                        point,
-                        BT.VanquishNode(
-                            [point],
-                            name=name,
-                            clear_area_radius=clear_area_radius,
-                            pause_on_combat=pause_on_combat,
-                            flag_heroes_to_waypoint=flag_heroes_to_waypoint,
-                            move_tolerance=move_tolerance,
-                            log=False,
-                        ),
-                        name=f"Shards Trap Guard - {name}",
+                    child=BT.VanquishNode(
+                        [point],
+                        name=name,
+                        clear_area_radius=clear_area_radius,
+                        pause_on_combat=pause_on_combat,
+                        flag_heroes_to_waypoint=flag_heroes_to_waypoint,
+                        move_tolerance=move_tolerance,
+                        log=False,
+                        extra_obstacles=_shards_active_trap_circles,
                     ),
                     skip_if_in_maps=skip_if_in_maps,
                 ),
@@ -5796,14 +5550,11 @@ def Level3_Brigant() -> BehaviorTree:
     return BT.Sequence(
         name="Run Shards of Orr Level 3",
         children=[
-            ShardsTrapGuard(
+            BT.MoveAndKill(
                 Vec2f(-11147, 2644),
-                BT.MoveAndKill(
-                    Vec2f(-11147, 2644),
-                    clear_area_radius=Range.Spirit.value,
-                    log=False,
-                ),
-                name="Shards Trap Guard - Level 3 Brigant Fight",
+                clear_area_radius=Range.Spirit.value,
+                log=False,
+                extra_obstacles=_shards_active_trap_circles,
             ),
             WhitelistDungeonKeyAllAccounts(),
             ShardsTrapMove(Vec2f(-9888.47, 2892.00)),

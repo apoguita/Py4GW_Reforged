@@ -21,6 +21,9 @@ from Py4GWCoreLib.BottingTree import BottingTree
 from Py4GWCoreLib.py4gwcorelib_src.BehaviorTree import BehaviorTree
 from Py4GWCoreLib.routines_src.BehaviourTrees import BT as RoutinesBT
 from Py4GWCoreLib.routines_src.behaviourtrees_src.player import BT
+from Py4GWCoreLib.routines_src.behaviourtrees_src.local_avoidance import CircularObstacle
+
+ObstacleSource = Callable[[], SequenceABC[CircularObstacle]]
 
 def Node(tree_or_node) -> BehaviorTree.Node:
     return BehaviorTree.Node._coerce_node(tree_or_node)
@@ -1577,6 +1580,7 @@ def Move(
     ignore_destination_npcs: bool = True,
     ignore_destination_gadgets: bool = True,
     avoid_obstacles: bool = True,
+    extra_obstacles: ObstacleSource | None = None,
 ) -> BehaviorTree:
     return _movement_with_runtime_pause(
         "Move",
@@ -1591,6 +1595,7 @@ def Move(
             ignore_destination_gadgets=ignore_destination_gadgets,
             avoid_obstacles=avoid_obstacles,
             log=log,
+            extra_obstacles=extra_obstacles,
         ),
         pause_on_combat=pause_on_combat,
     )
@@ -1643,6 +1648,7 @@ def MoveAndKill(
     move_tolerance: float = 150.0,
     log: bool = False,
     avoid_obstacles: bool = True,
+    extra_obstacles: ObstacleSource | None = None,
 ) -> BehaviorTree:
     return _movement_with_runtime_pause(
         "MoveAndKill",
@@ -1654,6 +1660,7 @@ def MoveAndKill(
             move_tolerance=move_tolerance,
             avoid_obstacles=avoid_obstacles,
             log=log,
+            extra_obstacles=extra_obstacles,
         ),
         pause_on_combat=pause_on_combat,
     )
@@ -1668,6 +1675,7 @@ def VanquishNode(
     move_tolerance: float = 150.0,
     log: bool = False,
     avoid_obstacles: bool = True,
+    extra_obstacles: ObstacleSource | None = None,
 ) -> BehaviorTree:
     resolved_children: list[BehaviorTree | BehaviorTree.Node] = []
 
@@ -1688,6 +1696,7 @@ def VanquishNode(
                 move_tolerance=move_tolerance,
                 avoid_obstacles=avoid_obstacles,
                 log=log,
+                extra_obstacles=extra_obstacles,
             )
         )
 
