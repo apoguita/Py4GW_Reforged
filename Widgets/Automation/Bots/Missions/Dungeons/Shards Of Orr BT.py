@@ -59,29 +59,15 @@ from Sources.ApoSource.ApoBottingLib.party import PartyHeroPicker
 from Sources.Sky.ConsumableRestockUI import draw_restock_group_grid
 from Sources.ApoSource.ApoBottingLib import wrappers as BT
 from Widgets.System.Messaging import (
-    get_inventory_count, reset_inventory_count,
     get_inventory_state, reset_inventory_state,
 )
 import PyImGui
 
 
-class _ChestCountRequest(TypedDict):
-    email: str
-    key: str
-    model_min: int
-    model_max: int
-    section: str
-    label: str
-
-
 class _ChestSnapshotState(TypedDict):
     started: bool
-    local_email: str
     account_keys: list[str]
-    pending: dict[str, _ChestCountRequest]
-    request_started_at: float
     local_email_wait_started_at: float
-    mirror_count: int
 
 
 class _TorchScanRecord(TypedDict):
@@ -2318,70 +2304,25 @@ def _inventory_count(model_id_min: int, model_id_max: int) -> int:
     return sum((int(GLOBAL_CACHE.Inventory.GetModelCount(model_id)) for model_id in range(int(model_id_min), int(model_id_max) + 1)))
 
 
-def _shared_inventory_count(
-    account: object,
-    model_id_min: int,
-    model_id_max: int,
-) -> int | None:
-    """Read an item count from the shared-memory inventory mirror.
-
-    InventoryQuery remains the fallback until the mirror becomes available.
-    """
-    inventory_bags = getattr(account, "InventoryBags", None)
-    if inventory_bags is None:
-        return None
-
-    try:
-        bags = list(inventory_bags.iter_bags())
-    except Exception:
-        return None
-
-    # No published bag structures means the mirror is not ready. Once bag
-    # structures exist, an empty count is a valid zero.
-    if not bags:
-        return None
-
-    minimum = int(model_id_min)
-    maximum = int(model_id_max)
-    total = 0
-    saw_slots_container = False
-
-    try:
-        for bag in bags:
-            slots = getattr(bag, "Slots", None)
-            if slots is None:
-                continue
-            saw_slots_container = True
-            for slot in slots:
-                model_id = int(getattr(slot, "ModelID", 0) or 0)
-                if minimum <= model_id <= maximum:
-                    total += max(0, int(getattr(slot, "Quantity", 0) or 0))
-    except Exception:
-        return None
-
-    return total if saw_slots_container else None
+def _account_inventory_count(email: str, model_id_min: int, model_id_max: int) -> int:
+    return sum(
+        GLOBAL_CACHE.ShMem.GetAccountInventoryModelCount(email, model_id)
+        for model_id in range(int(model_id_min), int(model_id_max) + 1)
+    )
 
 
 def _inventory_statistics_node(*, after_chest: bool) -> BehaviorTree:
     node_name = 'Record Drops After Final Chest' if after_chest else 'Snapshot Inventories At Dungeon Entry'
     state: _ChestSnapshotState = {
         'started': False,
-        'local_email': '',
         'account_keys': [],
-        'pending': {},
-        'request_started_at': 0.0,
         'local_email_wait_started_at': 0.0,
-        'mirror_count': 0,
     }
 
     def _reset() -> None:
         state['started'] = False
-        state['local_email'] = ''
         state['account_keys'] = []
-        state['pending'] = {}
-        state['request_started_at'] = 0.0
         state['local_email_wait_started_at'] = 0.0
-        state['mirror_count'] = 0
 
     def _start() -> bool:
         _load_statistics()
@@ -2407,8 +2348,6 @@ def _inventory_statistics_node(*, after_chest: bool) -> BehaviorTree:
         )
 
         account_keys = [local_key]
-        pending: dict[str, _ChestCountRequest] = {}
-        mirror_count = 0
 
         for account in _shared_accounts():
             email = str(getattr(account, 'AccountEmail', '') or '').strip()
@@ -2419,65 +2358,16 @@ def _inventory_statistics_node(*, after_chest: bool) -> BehaviorTree:
             if key not in account_keys:
                 account_keys.append(key)
 
-            requests = (
-                ('BDS', BDS_MODEL_ID_MIN, BDS_MODEL_ID_MAX, bds_section),
-                ('Glacial Blades', GB_MODEL_ID, GB_MODEL_ID, gb_section),
-            )
-
-            for label, model_min, model_max, section in requests:
-                mirrored_count = _shared_inventory_count(
-                    account, int(model_min), int(model_max)
-                )
-
-                if mirrored_count is not None:
-                    _settings_ini.set(section, key, int(mirrored_count))
-                    mirror_count += 1
-                    continue
-
-                # Mirror unavailable: dispatch the fallback immediately. Every
-                # missing BDS/GB request is sent together and shares one timeout.
-                reset_inventory_count(email, int(model_min), int(model_max))
-                _settings_ini.set(section, key, -1)
-                GLOBAL_CACHE.ShMem.SendMessage(
-                    local_email,
-                    email,
-                    SharedCommandType.InventoryQuery,
-                    (float(model_min), float(model_max), 0.0, 0.0),
-                    ('report_inventory_count',),
-                )
-
-                pending_key = f'{email}|{int(model_min)}|{int(model_max)}'
-                pending[pending_key] = {
-                    'email': email,
-                    'key': key,
-                    'model_min': int(model_min),
-                    'model_max': int(model_max),
-                    'section': section,
-                    'label': label,
-                }
+            _settings_ini.set(bds_section, key, _account_inventory_count(email, BDS_MODEL_ID_MIN, BDS_MODEL_ID_MAX))
+            _settings_ini.set(gb_section, key, _account_inventory_count(email, GB_MODEL_ID, GB_MODEL_ID))
 
         for key in account_keys:
             _bds_drops.setdefault(key, 0)
             _gb_drops.setdefault(key, 0)
 
         state['started'] = True
-        state['local_email'] = local_email
         state['account_keys'] = account_keys
-        state['pending'] = pending
-        state['mirror_count'] = mirror_count
-        state['request_started_at'] = time.monotonic() if pending else 0.0
         state['local_email_wait_started_at'] = 0.0
-
-        if pending:
-            PySystem.Console.Log(
-                MODULE_NAME,
-                (
-                    f'[Statistics] Inventory snapshot: {mirror_count} mirrored value(s) read directly; '
-                    f'{len(pending)} InventoryQuery fallback request(s) sent in parallel.'
-                ),
-                PySystem.Console.MessageType.Info,
-            )
-
         return True
 
     def _finish() -> None:
@@ -2537,43 +2427,6 @@ def _inventory_statistics_node(*, after_chest: bool) -> BehaviorTree:
                     )
                     _reset()
                     return BehaviorTree.NodeState.SUCCESS
-
-            pending: dict[str, _ChestCountRequest] = state['pending']
-
-            for pending_key in list(pending):
-                request = pending[pending_key]
-                email = str(request['email'])
-                model_min = int(request['model_min'])
-                model_max = int(request['model_max'])
-                count = int(get_inventory_count(email, model_min, model_max))
-
-                if count < 0:
-                    continue
-
-                _settings_ini.set(
-                    str(request['section']),
-                    str(request['key']),
-                    count,
-                )
-                pending.pop(pending_key, None)
-
-            if pending:
-                elapsed_ms = (
-                    time.monotonic() - float(state['request_started_at'] or 0.0)
-                ) * 1000.0
-                if elapsed_ms < _INVENTORY_QUERY_TIMEOUT_MS:
-                    return BehaviorTree.NodeState.RUNNING
-
-                for pending_key, request in list(pending.items()):
-                    PySystem.Console.Log(
-                        MODULE_NAME,
-                        (
-                            f"[Statistics] {request['label']} inventory fallback timed out on "
-                            f"{_account_label(str(request['key']))}."
-                        ),
-                        PySystem.Console.MessageType.Warning,
-                    )
-                    pending.pop(pending_key, None)
 
             _finish()
             _reset()

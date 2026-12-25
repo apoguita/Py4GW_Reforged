@@ -35,7 +35,7 @@ from Sources.Sky.ConsumableRestockUI import (
     load_restock_quantities,
     save_restock_quantities,
 )
-from Widgets.System.Messaging import get_inventory_count, reset_inventory_count, get_inventory_state, reset_inventory_state
+from Widgets.System.Messaging import get_inventory_state, reset_inventory_state
 
 TEXTURE = os.path.join(PySystem.Console.get_projects_path(), 'Assets', 'Textures', 'Module_Icons', 'forsaken.png')
 MODULE_ICON = "Assets\\Textures\\Module_Icons\\forsaken.png"
@@ -529,56 +529,13 @@ def _local_eternal_blade_count() -> int:
     return int(GLOBAL_CACHE.Inventory.GetModelCount(ETERNAL_BLADE_MODEL_ID))
 
 
-def _shared_eternal_blade_count(account: object) -> int | None:
-    """Read the mirrored Eternal Blade count for one shared-memory account.
-
-    InventoryQuery remains available as a fallback, but the normal statistics
-    path should not depend on every remote client processing a request in time.
-    """
-    inventory_bags = getattr(account, "InventoryBags", None)
-    if inventory_bags is None:
-        return None
-
-    try:
-        bags = list(inventory_bags.iter_bags())
-    except Exception:
-        return None
-
-    # An account whose inventory mirror has not been published yet normally has
-    # no bags at all.  Once the bag structures exist, an empty inventory is a
-    # valid count of zero.
-    if not bags:
-        return None
-
-    total = 0
-    saw_slots_container = False
-    try:
-        for bag in bags:
-            slots = getattr(bag, "Slots", None)
-            if slots is None:
-                continue
-            saw_slots_container = True
-            for slot in slots:
-                model_id = int(getattr(slot, "ModelID", 0) or 0)
-                if model_id != int(ETERNAL_BLADE_MODEL_ID):
-                    continue
-                total += max(0, int(getattr(slot, "Quantity", 0) or 0))
-    except Exception:
-        return None
-
-    return total if saw_slots_container else None
-
-
 def _inventory_statistics_node(*, after_chest: bool) -> BehaviorTree:
     node_name = "Record Eternal Blade After Final Chest" if after_chest else "Snapshot Eternal Blades At Dungeon Entry"
     state: dict[str, object] = {
         "started": False,
         "local_email": "",
         "account_keys": [],
-        "pending": {},
-        "request_started_at": 0.0,
         "local_email_wait_started_at": 0.0,
-        "mirror_count": 0,
     }
 
     def _reset() -> None:
@@ -586,10 +543,7 @@ def _inventory_statistics_node(*, after_chest: bool) -> BehaviorTree:
             started=False,
             local_email="",
             account_keys=[],
-            pending={},
-            request_started_at=0.0,
             local_email_wait_started_at=0.0,
-            mirror_count=0,
         )
 
     def _start() -> bool:
@@ -605,8 +559,6 @@ def _inventory_statistics_node(*, after_chest: bool) -> BehaviorTree:
         _settings.set(section, local_key, _local_eternal_blade_count())
 
         account_keys = [local_key]
-        pending: dict[str, dict[str, str]] = {}
-        mirror_count = 0
 
         for account in _statistics_accounts():
             email = str(getattr(account, "AccountEmail", "") or "").strip()
@@ -617,25 +569,7 @@ def _inventory_statistics_node(*, after_chest: bool) -> BehaviorTree:
             if key not in account_keys:
                 account_keys.append(key)
 
-            mirrored_count = _shared_eternal_blade_count(account)
-            if mirrored_count is not None:
-                _settings.set(section, key, int(mirrored_count))
-                mirror_count += 1
-                continue
-
-            # Mirror unavailable: keep the existing InventoryQuery protocol as a
-            # fallback, but launch every remote request together so the timeout is
-            # global rather than 10 seconds per account.
-            reset_inventory_count(email, ETERNAL_BLADE_MODEL_ID, ETERNAL_BLADE_MODEL_ID)
-            _settings.set(section, key, -1)
-            GLOBAL_CACHE.ShMem.SendMessage(
-                local_email,
-                email,
-                SharedCommandType.InventoryQuery,
-                (float(ETERNAL_BLADE_MODEL_ID), float(ETERNAL_BLADE_MODEL_ID), 0.0, 0.0),
-                ("report_inventory_count",),
-            )
-            pending[email] = {"email": email, "key": key, "section": section}
+            _settings.set(section, key, GLOBAL_CACHE.ShMem.GetAccountInventoryModelCount(email, ETERNAL_BLADE_MODEL_ID))
 
         for key in account_keys:
             _eternal_blade_drops.setdefault(key, 0)
@@ -643,17 +577,7 @@ def _inventory_statistics_node(*, after_chest: bool) -> BehaviorTree:
         state["started"] = True
         state["local_email"] = local_email
         state["account_keys"] = account_keys
-        state["pending"] = pending
-        state["mirror_count"] = mirror_count
-        state["request_started_at"] = time.monotonic() if pending else 0.0
         state["local_email_wait_started_at"] = 0.0
-
-        if pending:
-            PySystem.Console.Log(
-                MODULE_NAME,
-                f"[Statistics] Eternal Blade snapshot: {mirror_count} remote account(s) read from shared inventory; {len(pending)} IPC fallback request(s) sent in parallel.",
-                PySystem.Console.MessageType.Info,
-            )
         return True
 
     def _finish() -> None:
@@ -705,28 +629,6 @@ def _inventory_statistics_node(*, after_chest: bool) -> BehaviorTree:
                     )
                     _reset()
                     return BehaviorTree.NodeState.SUCCESS
-
-            pending: dict[str, dict[str, str]] = state["pending"]
-            for email in list(pending):
-                request = pending[email]
-                count = int(get_inventory_count(email, ETERNAL_BLADE_MODEL_ID, ETERNAL_BLADE_MODEL_ID))
-                if count < 0:
-                    continue
-                _settings.set(str(request["section"]), str(request["key"]), count)
-                pending.pop(email, None)
-
-            if pending:
-                elapsed_ms = (time.monotonic() - float(state["request_started_at"] or 0.0)) * 1000.0
-                if elapsed_ms < _INVENTORY_QUERY_TIMEOUT_MS:
-                    return BehaviorTree.NodeState.RUNNING
-
-                for email, request in list(pending.items()):
-                    PySystem.Console.Log(
-                        MODULE_NAME,
-                        f"[Statistics] Eternal Blade inventory fallback timed out on {_account_label(str(request['key']))}.",
-                        PySystem.Console.MessageType.Warning,
-                    )
-                    pending.pop(email, None)
 
             _finish()
             _reset()

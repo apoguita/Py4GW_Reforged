@@ -19,7 +19,7 @@ from Py4GWCoreLib.routines_src.behaviourtrees_src.items import BTItems
 from Py4GWCoreLib.routines_src.behaviourtrees_src.consumables import BTConsumables
 from Py4GWCoreLib.routines_src.behaviourtrees_src.shared import BTShared
 from Sources.ApoSource.ApoBottingLib import wrappers as BT
-from Widgets.System.Messaging import get_inventory_count, reset_inventory_count, get_inventory_state, reset_inventory_state
+from Widgets.System.Messaging import get_inventory_state, reset_inventory_state
 
 
 PathPoint = Vec2f | tuple[float, float] | tuple[int, int]
@@ -1466,18 +1466,17 @@ def _inventory_count(model_id_min: int, model_id_max: int) -> int:
     return sum((int(GLOBAL_CACHE.Inventory.GetModelCount(model_id)) for model_id in range(int(model_id_min), int(model_id_max) + 1)))
 
 
+def _account_inventory_count(email: str, model_id_min: int, model_id_max: int) -> int:
+    return sum(GLOBAL_CACHE.ShMem.GetAccountInventoryModelCount(email, model_id) for model_id in range(int(model_id_min), int(model_id_max) + 1))
+
+
 def _inventory_statistics_node(*, after_chest: bool) -> BehaviorTree:
     node_name = 'Record Drops After Final Chest' if after_chest else 'Snapshot Inventories At Dungeon Entry'
-    state: dict[str, object] = {'started': False, 'local_email': '', 'account_keys': [], 'requests': [], 'request_index': 0, 'waiting': False, 'request_started_at': 0.0, 'local_email_wait_started_at': 0.0}
+    state: dict[str, object] = {'started': False, 'account_keys': [], 'local_email_wait_started_at': 0.0}
 
     def _reset() -> None:
         state["started"] = False
-        state["local_email"] = ""
         state["account_keys"] = []
-        state["requests"] = []
-        state["request_index"] = 0
-        state["waiting"] = False
-        state["request_started_at"] = 0.0
         state["local_email_wait_started_at"] = 0.0
 
     def _start() -> bool:
@@ -1498,7 +1497,6 @@ def _inventory_statistics_node(*, after_chest: bool) -> BehaviorTree:
         _settings_ini.set(gb_section, local_key, gb_count)
 
         account_keys = [local_key]
-        requests: list[dict[str, object]] = []
         for account in _shared_accounts():
             email = str(getattr(account, 'AccountEmail', '') or '').strip()
             if not email or email == local_email:
@@ -1508,35 +1506,15 @@ def _inventory_statistics_node(*, after_chest: bool) -> BehaviorTree:
             if key not in account_keys:
                 account_keys.append(key)
 
-            requests.extend(
-                [
-                    {
-                        "email": email,
-                        "key": key,
-                        "model_min": BDS_MODEL_ID_MIN,
-                        "model_max": BDS_MODEL_ID_MAX,
-                        "section": bds_section,
-                        "label": "BDS",
-                    },
-                    {
-                        "email": email,
-                        "key": key,
-                        "model_min": GB_MODEL_ID,
-                        "model_max": GB_MODEL_ID,
-                        "section": gb_section,
-                        "label": "Glacial Blades",
-                    },
-                ]
-            )
+            _settings_ini.set(bds_section, key, _account_inventory_count(email, BDS_MODEL_ID_MIN, BDS_MODEL_ID_MAX))
+            _settings_ini.set(gb_section, key, _account_inventory_count(email, GB_MODEL_ID, GB_MODEL_ID))
 
         for key in account_keys:
             _bds_drops.setdefault(key, 0)
             _gb_drops.setdefault(key, 0)
 
         state["started"] = True
-        state["local_email"] = local_email
         state["account_keys"] = account_keys
-        state["requests"] = requests
         state["local_email_wait_started_at"] = 0.0
         return True
 
@@ -1595,38 +1573,6 @@ def _inventory_statistics_node(*, after_chest: bool) -> BehaviorTree:
                     )
                     _reset()
                     return BehaviorTree.NodeState.SUCCESS
-
-            requests = state["requests"]
-            while int(state["request_index"]) < len(requests):
-                request_index = int(state["request_index"])
-                request = requests[request_index]
-                email = str(request["email"])
-                model_min = int(request["model_min"])
-                model_max = int(request["model_max"])
-
-                if not bool(state["waiting"]):
-                    reset_inventory_count(email, model_min, model_max)
-                    _settings_ini.set(str(request['section']), str(request['key']), -1)
-                    GLOBAL_CACHE.ShMem.SendMessage(str(state['local_email']), email, SharedCommandType.InventoryQuery, (float(model_min), float(model_max), 0.0, 0.0), ('report_inventory_count',))
-                    state["waiting"] = True
-                    state["request_started_at"] = time.monotonic()
-                    return BehaviorTree.NodeState.RUNNING
-
-                count = int(get_inventory_count(email, model_min, model_max))
-                if count >= 0:
-                    _settings_ini.set(str(request['section']), str(request['key']), count)
-                    state["request_index"] = request_index + 1
-                    state["waiting"] = False
-                    continue
-
-                elapsed_ms = (time.monotonic() - float(state['request_started_at'])) * 1000.0
-                if elapsed_ms >= _INVENTORY_QUERY_TIMEOUT_MS:
-                    PySystem.Console.Log(MODULE_NAME, f"[Statistics] Inventory query timed out for {request['label']} on {_account_label(str(request['key']))}.", PySystem.Console.MessageType.Warning)
-                    state["request_index"] = request_index + 1
-                    state["waiting"] = False
-                    continue
-
-                return BehaviorTree.NodeState.RUNNING
 
             _finish()
             _reset()

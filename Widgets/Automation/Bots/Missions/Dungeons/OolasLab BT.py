@@ -32,7 +32,7 @@ from Sources.Sky.ConsumableRestockUI import (
     save_restock_quantities,
 )
 from Sources.ApoSource.ApoBottingLib import wrappers as BT
-from Widgets.System.Messaging import get_inventory_count, reset_inventory_count, get_inventory_state, reset_inventory_state
+from Widgets.System.Messaging import get_inventory_state, reset_inventory_state
 import PyImGui
 
 
@@ -2864,26 +2864,10 @@ def _inventory_statistics_node(
         else "Snapshot Storm Daggers At Dungeon Entry"
     )
 
-    state = {
-        "started": False,
-        "local_email": "",
-        "account_keys": [],
-        "requests": [],
-        "index": 0,
-        "waiting": False,
-        "started_at": 0.0,
-    }
+    state: dict[str, list[str]] = {"account_keys": []}
 
     def _reset() -> None:
-        state.update(
-            started=False,
-            local_email="",
-            account_keys=[],
-            requests=[],
-            index=0,
-            waiting=False,
-            started_at=0.0,
-        )
+        state.update(account_keys=[])
 
     def _start() -> None:
         _load_statistics()
@@ -2894,7 +2878,7 @@ def _inventory_statistics_node(
         ).strip()
 
         if not local_email:
-            state.update(started=True, local_email="", account_keys=[], requests=[])
+            state.update(account_keys=[])
             return
 
         local_key = _account_key(local_email)
@@ -2914,7 +2898,6 @@ def _inventory_statistics_node(
         )
 
         account_keys = [local_key]
-        requests: list[dict[str, str]] = []
 
         for account in _shared_accounts():
             email = str(
@@ -2929,19 +2912,16 @@ def _inventory_statistics_node(
             if key not in account_keys:
                 account_keys.append(key)
 
-            requests.append({"email": email, "key": key, "section": section,})
+            _settings_ini.set(
+                section,
+                key,
+                GLOBAL_CACHE.ShMem.GetAccountInventoryModelCount(email, STORM_DAGGERS_MODEL_ID),
+            )
 
         for key in account_keys:
             _storm_drops.setdefault(key, 0)
 
-        state.update(
-            started=True,
-            local_email=local_email,
-            account_keys=account_keys,
-            requests=requests,
-            index=0,
-            waiting=False,
-        )
+        state.update(account_keys=account_keys)
 
     def _finish() -> None:
         if after_chest:
@@ -3013,84 +2993,7 @@ def _inventory_statistics_node(
                 _reset()
                 return BehaviorTree.NodeState.FAILURE
 
-            if not state["started"]:
-                _start()
-
-            requests = state["requests"]
-
-            while state["index"] < len(requests):
-                request = requests[state["index"]]
-                email = request["email"]
-
-                if not state["waiting"]:
-                    reset_inventory_count(
-                        email,
-                        STORM_DAGGERS_MODEL_ID,
-                        STORM_DAGGERS_MODEL_ID,
-                    )
-
-                    _settings_ini.set(
-                        request["section"],
-                        request["key"],
-                        -1,
-                    )
-
-                    GLOBAL_CACHE.ShMem.SendMessage(
-                        state["local_email"],
-                        email,
-                        SharedCommandType.InventoryQuery,
-                        (
-                            float(STORM_DAGGERS_MODEL_ID),
-                            float(STORM_DAGGERS_MODEL_ID),
-                            0.0,
-                            0.0,
-                        ),
-                        ("report_inventory_count",),
-                    )
-
-                    state["waiting"] = True
-                    state["started_at"] = time.monotonic()
-
-                    return BehaviorTree.NodeState.RUNNING
-
-                count = int(
-                    get_inventory_count(
-                        email,
-                        STORM_DAGGERS_MODEL_ID,
-                        STORM_DAGGERS_MODEL_ID,
-                    )
-                )
-
-                if count >= 0:
-                    _settings_ini.set(
-                        request["section"],
-                        request["key"],
-                        count,
-                    )
-                    state["index"] += 1
-                    state["waiting"] = False
-                    continue
-
-                elapsed_ms = (
-                    time.monotonic() - state["started_at"]
-                ) * 1000
-
-                if elapsed_ms >= _INVENTORY_QUERY_TIMEOUT_MS:
-                    PySystem.Console.Log(
-                        MODULE_NAME,
-                        (
-                            "[Statistics] Storm Daggers inventory query "
-                            "timed out on "
-                            f"{_account_label(request['key'])}."
-                        ),
-                        PySystem.Console.MessageType.Warning,
-                    )
-                    state["index"] += 1
-                    state["waiting"] = False
-                    continue
-
-                return BehaviorTree.NodeState.RUNNING
-
+            _start()
             _finish()
             _reset()
             return BehaviorTree.NodeState.SUCCESS

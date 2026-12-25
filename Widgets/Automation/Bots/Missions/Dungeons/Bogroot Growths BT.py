@@ -35,7 +35,7 @@ from Sources.Sky.ConsumableRestockUI import (
     save_restock_quantities,
 )
 from Sources.ApoSource.ApoBottingLib import wrappers as BT
-from Widgets.System.Messaging import get_inventory_count, reset_inventory_count, get_inventory_state, reset_inventory_state
+from Widgets.System.Messaging import get_inventory_state, reset_inventory_state
 
 
 PathPoint = Vec2f | tuple[float, float] | tuple[int, int]
@@ -1822,11 +1822,15 @@ def _inventory_count(model_id_min: int, model_id_max: int) -> int:
     return sum(int(GLOBAL_CACHE.Inventory.GetModelCount(model_id)) for model_id in range(int(model_id_min), int(model_id_max) + 1))
 
 
+def _account_inventory_count(email: str, model_id_min: int, model_id_max: int) -> int:
+    return sum(GLOBAL_CACHE.ShMem.GetAccountInventoryModelCount(email, model_id) for model_id in range(int(model_id_min), int(model_id_max) + 1))
+
+
 def _inventory_statistics_node(*, after_chest: bool) -> BehaviorTree:
     node_name = "Record Drops After Final Chest" if after_chest else "Snapshot Inventories At Dungeon Entry"
-    state: dict[str, object] = {"started": False, "local_email": "", "account_keys": [], "requests": [], "request_index": 0, "waiting": False, "request_started_at": 0.0}
+    state: dict[str, object] = {"account_keys": []}
     def _reset() -> None:
-        state.update(started=False, local_email="", account_keys=[], requests=[], request_index=0, waiting=False, request_started_at=0.0)
+        state.update(account_keys=[])
     def _start() -> None:
         _load_statistics(); _refresh_character_names()
         local_email = str(Player.GetAccountEmail() or "").strip()
@@ -1836,19 +1840,16 @@ def _inventory_statistics_node(*, after_chest: bool) -> BehaviorTree:
         _settings.set(froggy_section, local_key, _inventory_count(FROGGY_MODEL_IDS[0], FROGGY_MODEL_IDS[-1]))
         _settings.set(gb_section, local_key, _inventory_count(GB_MODEL_ID, GB_MODEL_ID))
         account_keys = [local_key]
-        requests: list[dict[str, object]] = []
         for account in _shared_accounts():
             email = str(getattr(account, "AccountEmail", "") or "").strip()
             if not email or email == local_email: continue
             key = _account_key(email)
             if key not in account_keys: account_keys.append(key)
-            requests.extend([
-                {"email": email, "key": key, "model_min": FROGGY_MODEL_IDS[0], "model_max": FROGGY_MODEL_IDS[-1], "section": froggy_section, "label": "Froggy"},
-                {"email": email, "key": key, "model_min": GB_MODEL_ID, "model_max": GB_MODEL_ID, "section": gb_section, "label": "Glacial Blades"},
-            ])
+            _settings.set(froggy_section, key, _account_inventory_count(email, FROGGY_MODEL_IDS[0], FROGGY_MODEL_IDS[-1]))
+            _settings.set(gb_section, key, _account_inventory_count(email, GB_MODEL_ID, GB_MODEL_ID))
         for key in account_keys:
             _froggy_drops.setdefault(key, 0); _gb_drops.setdefault(key, 0)
-        state.update(started=True, local_email=local_email, account_keys=account_keys, requests=requests)
+        state.update(account_keys=account_keys)
     def _finish() -> None:
         if not after_chest:
             PySystem.Console.Log(MODULE_NAME, f"[Statistics] Dungeon-entry inventory snapshot completed for {len(state['account_keys'])} account(s).", PySystem.Console.MessageType.Info)
@@ -1868,30 +1869,12 @@ def _inventory_statistics_node(*, after_chest: bool) -> BehaviorTree:
         try:
             if bool(node.blackboard.get("USER_INTERRUPT_ACTIVE", False)):
                 _reset(); return BehaviorTree.NodeState.FAILURE
-            if not bool(state["started"]): _start()
-            requests = state["requests"]
-            while int(state["request_index"]) < len(requests):
-                i = int(state["request_index"]); request = requests[i]
-                email = str(request["email"]); model_min = int(request["model_min"]); model_max = int(request["model_max"])
-                if not bool(state["waiting"]):
-                    reset_inventory_count(email, model_min, model_max)
-                    _settings.set(str(request["section"]), str(request["key"]), -1)
-                    GLOBAL_CACHE.ShMem.SendMessage(str(state["local_email"]), email, SharedCommandType.InventoryQuery, (float(model_min), float(model_max), 0.0, 0.0), ("report_inventory_count",))
-                    state["waiting"] = True; state["request_started_at"] = time.monotonic()
-                    return BehaviorTree.NodeState.RUNNING
-                count = int(get_inventory_count(email, model_min, model_max))
-                if count >= 0:
-                    _settings.set(str(request["section"]), str(request["key"]), count)
-                    state["request_index"] = i + 1; state["waiting"] = False; continue
-                if (time.monotonic() - float(state["request_started_at"])) * 1000.0 >= _INVENTORY_QUERY_TIMEOUT_MS:
-                    PySystem.Console.Log(MODULE_NAME, f"[Statistics] Inventory query timed out for {request['label']} on {_account_label(str(request['key']))}.", PySystem.Console.MessageType.Warning)
-                    state["request_index"] = i + 1; state["waiting"] = False; continue
-                return BehaviorTree.NodeState.RUNNING
+            _start()
             _finish(); _reset(); return BehaviorTree.NodeState.SUCCESS
         except Exception as exc:
             PySystem.Console.Log(MODULE_NAME, f"[Statistics] {node_name} failed: {exc}", PySystem.Console.MessageType.Warning)
             _reset(); return BehaviorTree.NodeState.SUCCESS
-    return BehaviorTree(BehaviorTree.ActionNode(name=node_name, action_fn=_tick, aftercast_ms=_INVENTORY_QUERY_POLL_MS))
+    return BehaviorTree(BehaviorTree.ActionNode(name=node_name, action_fn=_tick))
 
 
 def _draw_statistics() -> None:

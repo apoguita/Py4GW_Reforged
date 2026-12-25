@@ -22,7 +22,6 @@ from Py4GWCoreLib.py4gwcorelib_src.Settings import Settings
 from Py4GW_widget_manager import get_widget_handler
 from Py4GWCoreLib.routines_src.Yield import Utils
 from Py4GWCoreLib.routines_src.Yield import Yield
-from Widgets.System.Messaging import get_inventory_count, reset_inventory_count
 
 # ==================== CONFIGURATION ====================
 BOT_NAME = "Shards of Orr"
@@ -65,10 +64,6 @@ _randomize_district: bool = True
 _FIXED_ID_KITS_TARGET          = 3
 _FIXED_SALVAGE_KITS_TARGET     = 10
 _ALT_SALVAGE_TRIGGER_THRESHOLD = 2
-_ALT_SALVAGE_POLL_TIMEOUT_MS   = 200
-_ALT_SALVAGE_POLL_MAX_TOTAL_MS = 10_000
-_BDS_IPC_POLL_TIMEOUT_MS       = 200
-_BDS_IPC_POLL_MAX_TOTAL_MS     = 10_000
 _merchant_enabled:                    bool = False
 _merchant_id_kits_target:             int  = _FIXED_ID_KITS_TARGET
 _merchant_salvage_kits_target:        int  = _FIXED_SALVAGE_KITS_TARGET
@@ -733,6 +728,13 @@ def _write_local_salvage_kit_count() -> None:
     _settings_ini.set(_ALT_SALVAGE_SECTION, _account_key(email), str(salvage_count))
 
 
+def _account_inventory_count(email: str, model_id_min: int, model_id_max: int) -> int:
+    return sum(
+        GLOBAL_CACHE.ShMem.GetAccountInventoryModelCount(email, model_id)
+        for model_id in range(int(model_id_min), int(model_id_max) + 1)
+    )
+
+
 def _request_alt_salvage_kit_counts() -> Generator:
     from Py4GWCoreLib.enums_src.Model_enums import ModelID as _ModelID
     salvage_kit_id = int(_ModelID.Salvage_Kit.value)
@@ -740,42 +742,13 @@ def _request_alt_salvage_kit_counts() -> Generator:
     my_email = Player.GetAccountEmail()
     alt_accounts = [acc for acc in GLOBAL_CACHE.ShMem.GetAllAccountData() if acc.AccountEmail != my_email]
     for acc in alt_accounts:
-        reset_inventory_count(acc.AccountEmail, salvage_kit_id, salvage_kit_id)
-        _settings_ini.set(_ALT_SALVAGE_SECTION, _account_key(acc.AccountEmail), str(-1))
-
-    pending_accounts = alt_accounts
-    max_attempts = max(1, _ALT_SALVAGE_POLL_MAX_TOTAL_MS // max(1, _ALT_SALVAGE_POLL_TIMEOUT_MS))
-    for _attempt in range(max_attempts):
-        if not pending_accounts:
-            break
-
-        for acc in pending_accounts:
-            GLOBAL_CACHE.ShMem.SendMessage(
-                my_email,
-                acc.AccountEmail,
-                SharedCommandType.InventoryQuery,
-                (float(salvage_kit_id), float(salvage_kit_id), 0.0, 0.0),
-                ("report_inventory_count",),
-            )
-
-        yield from Routines.Yield.wait(_ALT_SALVAGE_POLL_TIMEOUT_MS)
-
-        still_pending = []
-        for acc in pending_accounts:
-            count = get_inventory_count(acc.AccountEmail, salvage_kit_id, salvage_kit_id)
-            if count >= 0:
-                _settings_ini.set(_ALT_SALVAGE_SECTION, _account_key(acc.AccountEmail), str(count))
-            else:
-                still_pending.append(acc)
-        pending_accounts = still_pending
-
-    if pending_accounts:
-        pending_names = [acc.AgentData.CharacterName or acc.AccountEmail for acc in pending_accounts]
-        ConsoleLog(
-            BOT_NAME,
-            f"[Merchant] No salvage count reply after {max_attempts} attempts ({_ALT_SALVAGE_POLL_MAX_TOTAL_MS} ms max) from: {', '.join(pending_names)}. Skipping them this check.",
-            PySystem.Console.MessageType.Warning,
+        _settings_ini.set(
+            _ALT_SALVAGE_SECTION,
+            _account_key(acc.AccountEmail),
+            str(GLOBAL_CACHE.ShMem.GetAccountInventoryModelCount(acc.AccountEmail, salvage_kit_id)),
         )
+
+    yield
 
 
 def _alts_need_salvage_restock() -> tuple[bool, list[str], list[str]]:
@@ -1890,51 +1863,10 @@ def _take_dungeon_entry_snapshot() -> Generator:
         yield
         return
 
-    max_attempts = max(1, _BDS_IPC_POLL_MAX_TOTAL_MS // max(1, _BDS_IPC_POLL_TIMEOUT_MS))
-
-    # Sequential querying is optional now -- host is sole INI writer.
     for acc in alt_accounts:
         acc_key = _account_key(acc.AccountEmail)
-
-        reset_inventory_count(acc.AccountEmail, BDS_MODEL_ID_MIN, BDS_MODEL_ID_MAX)
-        _settings_ini.set(_BDS_SNAPSHOT_SECTION, acc_key, str(-1))
-        GLOBAL_CACHE.ShMem.SendMessage(
-            my_email, acc.AccountEmail,
-            SharedCommandType.InventoryQuery,
-            (float(BDS_MODEL_ID_MIN), float(BDS_MODEL_ID_MAX), 0.0, 0.0),
-            ("report_inventory_count",),
-        )
-        responded = False
-        for _ in range(max_attempts):
-            yield from Routines.Yield.wait(_BDS_IPC_POLL_TIMEOUT_MS)
-            count = get_inventory_count(acc.AccountEmail, BDS_MODEL_ID_MIN, BDS_MODEL_ID_MAX)
-            if count >= 0:
-                _settings_ini.set(_BDS_SNAPSHOT_SECTION, acc_key, str(count))
-                responded = True
-                break
-        if not responded:
-            name = acc.AgentData.CharacterName or acc.AccountEmail
-            ConsoleLog(BOT_NAME, f"[BDS Stats] BDS snapshot timeout for: {name}", PySystem.Console.MessageType.Warning)
-
-        reset_inventory_count(acc.AccountEmail, GB_MODEL_ID, GB_MODEL_ID)
-        _settings_ini.set(_GB_SNAPSHOT_SECTION, acc_key, str(-1))
-        GLOBAL_CACHE.ShMem.SendMessage(
-            my_email, acc.AccountEmail,
-            SharedCommandType.InventoryQuery,
-            (float(GB_MODEL_ID), float(GB_MODEL_ID), 0.0, 0.0),
-            ("report_inventory_count",),
-        )
-        responded = False
-        for _ in range(max_attempts):
-            yield from Routines.Yield.wait(_BDS_IPC_POLL_TIMEOUT_MS)
-            count = get_inventory_count(acc.AccountEmail, GB_MODEL_ID, GB_MODEL_ID)
-            if count >= 0:
-                _settings_ini.set(_GB_SNAPSHOT_SECTION, acc_key, str(count))
-                responded = True
-                break
-        if not responded:
-            name = acc.AgentData.CharacterName or acc.AccountEmail
-            ConsoleLog(BOT_NAME, f"[BDS Stats] GB snapshot timeout for: {name}", PySystem.Console.MessageType.Warning)
+        _settings_ini.set(_BDS_SNAPSHOT_SECTION, acc_key, str(_account_inventory_count(acc.AccountEmail, BDS_MODEL_ID_MIN, BDS_MODEL_ID_MAX)))
+        _settings_ini.set(_GB_SNAPSHOT_SECTION, acc_key, str(_account_inventory_count(acc.AccountEmail, GB_MODEL_ID, GB_MODEL_ID)))
 
     yield
 
@@ -1955,51 +1887,10 @@ def _record_drops_after_loot() -> Generator:
     ConsoleLog(BOT_NAME, f"[BDS Stats] Leader post-chest GB total: {leader_gb_post}", log=True)
 
     if alt_accounts:
-        max_attempts = max(1, _BDS_IPC_POLL_MAX_TOTAL_MS // max(1, _BDS_IPC_POLL_TIMEOUT_MS))
-
-        # Sequential querying is optional now -- host is sole INI writer.
         for acc in alt_accounts:
             acc_key = _account_key(acc.AccountEmail)
-
-            reset_inventory_count(acc.AccountEmail, BDS_MODEL_ID_MIN, BDS_MODEL_ID_MAX)
-            _settings_ini.set(_BDS_RUN_SECTION, acc_key, str(-1))
-            GLOBAL_CACHE.ShMem.SendMessage(
-                my_email, acc.AccountEmail,
-                SharedCommandType.InventoryQuery,
-                (float(BDS_MODEL_ID_MIN), float(BDS_MODEL_ID_MAX), 0.0, 0.0),
-                ("report_inventory_count",),
-            )
-            responded = False
-            for _ in range(max_attempts):
-                yield from Routines.Yield.wait(_BDS_IPC_POLL_TIMEOUT_MS)
-                count = get_inventory_count(acc.AccountEmail, BDS_MODEL_ID_MIN, BDS_MODEL_ID_MAX)
-                if count >= 0:
-                    _settings_ini.set(_BDS_RUN_SECTION, acc_key, str(count))
-                    responded = True
-                    break
-            if not responded:
-                name = acc.AgentData.CharacterName or acc.AccountEmail
-                ConsoleLog(BOT_NAME, f"[BDS Stats] BDS count timeout for: {name}", PySystem.Console.MessageType.Warning)
-
-            reset_inventory_count(acc.AccountEmail, GB_MODEL_ID, GB_MODEL_ID)
-            _settings_ini.set(_GB_RUN_SECTION, acc_key, str(-1))
-            GLOBAL_CACHE.ShMem.SendMessage(
-                my_email, acc.AccountEmail,
-                SharedCommandType.InventoryQuery,
-                (float(GB_MODEL_ID), float(GB_MODEL_ID), 0.0, 0.0),
-                ("report_inventory_count",),
-            )
-            responded = False
-            for _ in range(max_attempts):
-                yield from Routines.Yield.wait(_BDS_IPC_POLL_TIMEOUT_MS)
-                count = get_inventory_count(acc.AccountEmail, GB_MODEL_ID, GB_MODEL_ID)
-                if count >= 0:
-                    _settings_ini.set(_GB_RUN_SECTION, acc_key, str(count))
-                    responded = True
-                    break
-            if not responded:
-                name = acc.AgentData.CharacterName or acc.AccountEmail
-                ConsoleLog(BOT_NAME, f"[BDS Stats] GB count timeout for: {name}", PySystem.Console.MessageType.Warning)
+            _settings_ini.set(_BDS_RUN_SECTION, acc_key, str(_account_inventory_count(acc.AccountEmail, BDS_MODEL_ID_MIN, BDS_MODEL_ID_MAX)))
+            _settings_ini.set(_GB_RUN_SECTION, acc_key, str(_account_inventory_count(acc.AccountEmail, GB_MODEL_ID, GB_MODEL_ID)))
 
     # Accumulate deltas for ALL accounts (leader + alts) from the INI uniformly.
     all_accounts_keys = [my_key] + [_account_key(acc.AccountEmail) for acc in alt_accounts]

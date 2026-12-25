@@ -30,9 +30,7 @@ from Py4GWCoreLib.routines_src.behaviourtrees_src.consumables import BTConsumabl
 from Py4GWCoreLib.routines_src.behaviourtrees_src.shared import BTShared
 from Sources.ApoSource.ApoBottingLib import wrappers as BT
 from Widgets.System.Messaging import (
-    get_inventory_count,
     get_inventory_state,
-    reset_inventory_count,
     reset_inventory_state,
 )
 
@@ -1152,10 +1150,6 @@ def _inventory_spear_statistics_node(
         'started': False,
         'local_email': '',
         'account_keys': [],
-        'requests': [],
-        'request_index': 0,
-        'waiting': False,
-        'request_started_at': 0.0,
         'local_email_wait_started_at': 0.0,
     }
 
@@ -1163,10 +1157,6 @@ def _inventory_spear_statistics_node(
         state['started'] = False
         state['local_email'] = ''
         state['account_keys'] = []
-        state['requests'] = []
-        state['request_index'] = 0
-        state['waiting'] = False
-        state['request_started_at'] = 0.0
         state['local_email_wait_started_at'] = 0.0
 
     def _start() -> bool:
@@ -1189,7 +1179,6 @@ def _inventory_spear_statistics_node(
         _settings.set(section, local_key, local_count)
 
         account_keys = [local_key]
-        requests: list[dict[str, str]] = []
         for account in _inventory_accounts():
             email = str(
                 getattr(account, 'AccountEmail', '') or ''
@@ -1200,12 +1189,10 @@ def _inventory_spear_statistics_node(
             key = _account_key(email)
             if key not in account_keys:
                 account_keys.append(key)
-            requests.append(
-                {
-                    'email': email,
-                    'key': key,
-                    'section': section,
-                }
+            _settings.set(
+                section,
+                key,
+                GLOBAL_CACHE.ShMem.GetAccountInventoryModelCount(email, VOLTAIC_SPEAR_MODEL_ID),
             )
 
         for key in account_keys:
@@ -1214,9 +1201,6 @@ def _inventory_spear_statistics_node(
         state['started'] = True
         state['local_email'] = local_email
         state['account_keys'] = account_keys
-        state['requests'] = requests
-        state['request_index'] = 0
-        state['waiting'] = False
         return True
 
     def _finish() -> None:
@@ -1309,74 +1293,6 @@ def _inventory_spear_statistics_node(
                     )
                     _reset()
                     return BehaviorTree.NodeState.SUCCESS
-
-            requests: list[dict[str, str]] = state['requests']
-            while int(state['request_index']) < len(requests):
-                request_index = int(state['request_index'])
-                request = requests[request_index]
-                email = str(request['email'])
-
-                if not bool(state['waiting']):
-                    reset_inventory_count(
-                        email,
-                        VOLTAIC_SPEAR_MODEL_ID,
-                        VOLTAIC_SPEAR_MODEL_ID,
-                    )
-                    _settings.set(
-                        request['section'],
-                        request['key'],
-                        -1,
-                    )
-                    GLOBAL_CACHE.ShMem.SendMessage(
-                        str(state['local_email']),
-                        email,
-                        SharedCommandType.InventoryQuery,
-                        (
-                            float(VOLTAIC_SPEAR_MODEL_ID),
-                            float(VOLTAIC_SPEAR_MODEL_ID),
-                            0.0,
-                            0.0,
-                        ),
-                        ('report_inventory_count',),
-                    )
-                    state['waiting'] = True
-                    state['request_started_at'] = time.monotonic()
-                    return BehaviorTree.NodeState.RUNNING
-
-                count = int(
-                    get_inventory_count(
-                        email,
-                        VOLTAIC_SPEAR_MODEL_ID,
-                        VOLTAIC_SPEAR_MODEL_ID,
-                    )
-                )
-                if count >= 0:
-                    _settings.set(
-                        request['section'],
-                        request['key'],
-                        count,
-                    )
-                    state['request_index'] = request_index + 1
-                    state['waiting'] = False
-                    continue
-
-                elapsed_ms = (
-                    time.monotonic() - float(state['request_started_at'])
-                ) * 1000.0
-                if elapsed_ms >= _INVENTORY_QUERY_TIMEOUT_MS:
-                    PySystem.Console.Log(
-                        MODULE_NAME,
-                        (
-                            '[Statistics] Voltaic Spear inventory query '
-                            f"timed out for {_account_label(request['key'])}."
-                        ),
-                        PySystem.Console.MessageType.Warning,
-                    )
-                    state['request_index'] = request_index + 1
-                    state['waiting'] = False
-                    continue
-
-                return BehaviorTree.NodeState.RUNNING
 
             _finish()
             _reset()
