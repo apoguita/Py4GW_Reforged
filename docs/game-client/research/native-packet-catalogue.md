@@ -224,6 +224,29 @@ Ghidra analysis supports **201 descriptive labels** among the 222 records withou
 
 For incoming records, the review followed the registered handler and checked the state change, diagnostic or directly called routine. For outgoing records, it matched the header assignment to the record builder and traced the caller's checks. A label that describes fields alone leaves the action unspecified. No live traffic or server behavior was tested.
 
+### Unidentified records with partial client evidence
+
+These observations do not count as names. The five guild roster commands below each have a separate confirmation prompt. The client submits the selected name and a transaction ID, then matches the result by ID. Each command selects a distinct success message. The message references alone do not establish which action the player confirmed.
+
+| CtoS ID | Local rank in the menu | Selected rank in the menu |
+|---|---|---|
+| 179 | 5 | 4 |
+| 180 | 5 | Greater than 2 and below the local rank |
+| 184 | At least 4 | 2 |
+| 186 | At least 4 | 3 or 4 and below the local rank |
+| 189 | At least 4 | 3 |
+
+The following handlers dispatch distinct UI events. The table describes what reaches the UI, not the full network payload. Matching argument counts do not establish matching gameplay effects.
+
+| StoC ID | Data passed to the UI |
+|---|---|
+| 22 | A reference to the data immediately after the header |
+| 123, 365, 396 | One copied 32-bit value each |
+| 192 | Three values interleaved with two references into the record |
+| 311, 361 | Two consecutive 32-bit values each |
+| 362 | Five 32-bit values. The handler skips the third word after the header. |
+| 363, 364 | Neither handler passes event data. Each selects a different event. |
+
 ## Evidence and limits
 
 The table scan grouped records by descriptor structure and checked incoming handler references. A second pass followed the registration calls and checked their group lengths. Both passes returned the same 23 groups and the same set of IDs. Seven records have separately initialized counts. The group lengths include them.
