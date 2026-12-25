@@ -19,7 +19,7 @@ from Py4GWCoreLib.GlobalCache import GLOBAL_CACHE
 from Py4GWCoreLib.Player import Player
 from Py4GWCoreLib.Routines import Routines
 from Py4GWCoreLib.UIManager import UIManager
-from Py4GWCoreLib.enums import SharedCommandType
+from Py4GWCoreLib.enums import ModelID, SharedCommandType
 from Py4GWCoreLib.py4gwcorelib_src.BehaviorTree import BehaviorTree
 from Py4GWCoreLib.routines_src.behaviourtrees_src.consumables import BTConsumables
 
@@ -42,30 +42,50 @@ class Options:
     open_chests: bool = False  # "Open chests" -> $Bool_OpenChests
 
 
-# Model ids (Vanquisher_Globals.au3, GwAu3_AddOns.au3)
-ESSENCE_OF_CELERITY, ARMOR_OF_SALVATION, GRAIL_OF_MIGHT = 24859, 24860, 24861  # $Conset
-TRIFECTA = 38619  # Heroes' Trifecta: a full conset in one, tried first
-FEAST = 38618  # Empowering Feast: used before the separate pcons it holds
+# Item lists from Vanquisher_Globals.au3 and GwAu3_AddOns.au3
+ESSENCE_OF_CELERITY = ModelID.Essence_Of_Celerity.value  # $Conset
+ARMOR_OF_SALVATION = ModelID.Armor_Of_Salvation.value
+GRAIL_OF_MIGHT = ModelID.Grail_Of_Might.value
+TRIFECTA = ModelID.Heroes_Trifecta.value  # a full conset in one, tried first
+FEAST = ModelID.Empowering_Feast.value  # used before the separate pcons it holds
 # $VANQUISHER_BU_MODEL_IDS, in order; the first FEAST_COUNT are what a feast gives
-PCONS: tuple[int, ...] = (
-    28432,  # Candy Corn
-    22269,  # Birthday Cupcake
-    28431,  # Candy Apple
-    28436,  # Slice of Pumpkin Pie
-    22752,  # Golden Egg
-    17061,  # Bowl of Skalefin Soup
-    35121,  # War Supplies
-    17060,  # Drake Kabob
-    17062,  # Pahnai Salad
+PCONS: tuple[int, ...] = tuple(
+    model.value
+    for model in (
+        ModelID.Candy_Corn,
+        ModelID.Birthday_Cupcake,
+        ModelID.Candy_Apple,
+        ModelID.Slice_Of_Pumpkin_Pie,
+        ModelID.Golden_Egg,
+        ModelID.Bowl_Of_Skalefin_Soup,
+        ModelID.War_Supplies,
+        ModelID.Drake_Kabob,
+        ModelID.Pahnai_Salad,
+    )
 )
 FEAST_COUNT = 7
-BIRDSEYE, INF_BIRDSEYE = 38614, 38616  # the presets use the infinite one first, once per map
+BIRDSEYE = ModelID.Birds_Eye_Compass.value  # the presets use the infinite one first, once per map
+INF_BIRDSEYE = ModelID.Infinite_Birds_Eye_Compass.value
 # $VANQUISHER_DEATH_MODEL_IDS, in eating order: party-wide first, then own from least to most removed
-DP_REMOVERS: tuple[int, ...] = (22191, 30206, 26784, 21489, 28433, 30211, 35127, 21488, 19039, 6370)
+DP_REMOVERS: tuple[int, ...] = tuple(
+    model.value
+    for model in (
+        ModelID.Four_Leaf_Clover,
+        ModelID.Oath_Of_Purity,
+        ModelID.Honeycomb,
+        ModelID.Rainbow_Candy_Cane,
+        ModelID.Pumpkin_Cookie,
+        ModelID.Seal_Of_The_Dragon_Empire,
+        ModelID.Shining_Blade_Ration,
+        ModelID.Wintergreen_Candy_Cane,
+        ModelID.Refined_Jelly,
+        ModelID.Peppermint_Candy_Cane,
+    )
+)
 DP_MIN_MORALE = -15  # $VANQUISHER_DP_MIN_MORALE, on GwAu3's scale (raw - 100)
 STONE_RETRY_MS = 120000  # $VANQUISHER_STONE_RETRY_MS
 
-LOCKPICK = 22751  # $ITEM_ID_Lockpicks
+LOCKPICK = ModelID.Lockpick.value  # $ITEM_ID_Lockpicks
 CHEST_RANGE = 1450.0  # CheckForChest's default
 CHEST_GADGETS = frozenset((  # $aChestID
     65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 4576, 4577, 4578, 4579, 4580, 4581, 4582,
