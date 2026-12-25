@@ -23,7 +23,7 @@ from Py4GWCoreLib.py4gwcorelib_src.BehaviorTree import BehaviorTree
 from Py4GWCoreLib.routines_src.behaviourtrees_src.constants.lists import CONSET_UPKEEPS, CONSUMABLE_UPKEEPS as ALL_CONSUMABLE_UPKEEPS
 from Py4GWCoreLib.routines_src.behaviourtrees_src.shared import BTShared
 from Py4GWCoreLib.HeroAI.command_api import HeroAICommandAPI
-from Sources.Sky.DungeonParty import DungeonPartyConfig
+from Sources.ApoSource.ApoBottingLib.party import PartyHeroPicker
 from Sources.Sky.ConsumableRestockUI import (
     DEFAULT_RESTOCK_DEFAULTS,
     DEFAULT_RESTOCK_ITEM_DEFINITIONS,
@@ -104,7 +104,7 @@ _INVENTORY_QUERY_POLL_MS = 200
 _INVENTORY_QUERY_TIMEOUT_MS = 10_000
 
 _settings_ini = Settings(f"{INI_PATH}/{INI_FILENAME}", "global")
-_dungeon_party = DungeonPartyConfig(_settings_ini)
+_dungeon_party = PartyHeroPicker(_settings_ini)
 _settings_loaded = False
 _statistics_loaded = False
 

@@ -54,7 +54,7 @@ from Py4GWCoreLib.routines_src.behaviourtrees_src.constants.lists import (
 )
 from Py4GWCoreLib.routines_src.behaviourtrees_src.shared import BTShared, acquire_hero_ai_lease, release_hero_ai_lease
 from Py4GWCoreLib.Pathing import AutoPathing
-from Sources.Sky.DungeonParty import DungeonPartyConfig
+from Sources.ApoSource.ApoBottingLib.party import PartyHeroPicker
 from Sources.Sky.ConsumableRestockUI import draw_restock_group_grid
 from Sources.ApoSource.ApoBottingLib import wrappers as BT
 from Widgets.System.Messaging import (
@@ -239,7 +239,7 @@ _INVENTORY_QUERY_TIMEOUT_MS = 10_000
 # Global scope is intentional: run configuration and multibox statistics are
 # shared by every account using this bot.
 _settings_ini = Settings(f'{INI_PATH}/{INI_FILENAME}', 'global')
-_dungeon_party = DungeonPartyConfig(_settings_ini)
+_dungeon_party = PartyHeroPicker(_settings_ini)
 _settings_loaded = False
 
 _use_hard_mode = True

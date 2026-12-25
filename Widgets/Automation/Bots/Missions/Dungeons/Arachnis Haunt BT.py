@@ -38,7 +38,7 @@ from Py4GWCoreLib.routines_src.behaviourtrees_src.constants.lists import (
 from Py4GWCoreLib.routines_src.behaviourtrees_src.shared import BTShared
 
 from Sources.ApoSource.ApoBottingLib import wrappers as BT
-from Sources.Sky.DungeonParty import DungeonPartyConfig
+from Sources.ApoSource.ApoBottingLib.party import PartyHeroPicker
 from Sources.Sky.ConsumableRestockUI import (
     DEFAULT_RESTOCK_DEFAULTS,
     DEFAULT_RESTOCK_ITEM_DEFINITIONS,
@@ -338,7 +338,7 @@ _SCYTHE_RUN_SECTION = "Insectoid Scythe Run"
 _CHAR_NAMES_SECTION = "Character Names"
 
 _settings = Settings(f"{INI_PATH}/{INI_FILENAME}", "global")
-_dungeon_party = DungeonPartyConfig(_settings)
+_dungeon_party = PartyHeroPicker(_settings)
 
 _INVENTORY_QUERY_POLL_MS = 200
 _INVENTORY_QUERY_TIMEOUT_MS = 10_000

@@ -8,12 +8,14 @@ from Py4GWCoreLib.enums_src.Hero_enums import HeroType
 from Py4GWCoreLib.py4gwcorelib_src.BehaviorTree import BehaviorTree
 
 
-class DungeonPartyConfig:
-    """Reusable Party-tab hero selection for dungeon BottingTree scripts.
+class PartyHeroPicker:
+    """Party-tab hero selection that feeds ApoBottingLib ``CreateParty``.
 
-    The configuration is intentionally empty by default. Selected heroes are
-    read lazily when CreateParty actually runs, so UI changes do not require
-    rebuilding the main botting tree.
+    This is a settings and UI surface over party creation, not a separate party
+    system: it only chooses the hero ids that ``CreateParty`` adds. Choices are
+    stored in the caller's Settings object (``<section>/HeroSlotN``). The
+    selection is empty by default and is read lazily when CreateParty runs, so
+    UI changes do not require rebuilding the main botting tree.
     """
 
     def __init__(
@@ -117,7 +119,7 @@ class DungeonPartyConfig:
             current_index = self._hero_id_to_index.get(hero_id, 0)
             new_index = int(
                 PyImGui.combo(
-                    f"Hero {slot_index + 1}##DungeonPartyHero{slot_index + 1}",
+                    f"Hero {slot_index + 1}##PartyHeroPicker{slot_index + 1}",
                     current_index,
                     self._hero_labels,
                 )
@@ -146,7 +148,7 @@ class DungeonPartyConfig:
         else:
             PyImGui.text("Selected: none")
 
-        if PyImGui.button("Clear Party Heroes##DungeonPartyClear"):
+        if PyImGui.button("Clear Party Heroes##PartyHeroPickerClear"):
             self.clear()
 
     def create_party_node(
@@ -163,7 +165,7 @@ class DungeonPartyConfig:
 
         def _build(_node: BehaviorTree.Node) -> BehaviorTree:
             # Imported lazily to keep this UI helper independent from wrapper
-            # initialization order in the dungeon scripts.
+            # initialization order in the calling scripts.
             from Sources.ApoSource.ApoBottingLib import wrappers as BT
 
             return BT.CreateParty(
