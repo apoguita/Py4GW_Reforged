@@ -16,13 +16,14 @@ Use the direction and header together. The executable contains 674 distinct pair
 
 ## Client behavior labels
 
-Ghidra analysis supports **184 descriptive labels** among the 222 records without a dictionary name. The other 38 remain unidentified. These labels describe the observed client code. They are not original protocol symbols. The two dictionary columns below remain unchanged.
+Ghidra analysis supports **194 descriptive labels** among the 222 records without a dictionary name. The other 28 remain unidentified. These labels describe the observed client code. They are not original protocol symbols. The two dictionary columns below remain unchanged.
 
 | Direction | Header | Descriptive label | Evidence from the client |
 |---|---|---|---|
 | CtoS | `0x0004` (4) | `TRADE_STATE_REQUEST` | The trade state machine reaches this header-only builder after a state check and records a pending state. The exact action is unresolved. |
 | CtoS | `0x0013` (19) | `QUEST_LOG_STATE_RESET` | The quest log path resets a local field to the unset value and posts a notification before invoking the header-only builder. |
 | CtoS | `0x0017` (23) | `AGENT_COMMANDER_OTHER_AGENT` | The agent commander checks the selected character and sends its agent ID only on the branch for a character other than the local player. |
+| CtoS | `0x0020` (32) | `OBSERVER_AUTO_CAMERA_SETTING` | The observer view checks the automatic camera preference at startup. The two UI branches send one or zero and update that same preference. |
 | CtoS | `0x0031` (49) | `SOURCE_ITEM_TO_OTHER_AGENT` | The item helper checks the source item and target agent IDs. It uses this builder for a validated nonlocal target and a separate single-item builder for the local player. |
 | CtoS | `0x0036` (54) | `GUILD_REGISTRATION_REQUEST` | The guild registration screen checks the registration service and forwards a selection and two text fields to the builder. |
 | CtoS | `0x003C` (60) | `SKILL_PLACEMENT_CHOICE` | The skill placement dialog passes the selected slot on confirmation. The alternate path passes a sentinel through the same submission routine. |
@@ -39,6 +40,7 @@ Ghidra analysis supports **184 descriptive labels** among the 222 records withou
 | CtoS | `0x0080` (128) | `TARGET_INVENTORY_AND_ITEM` | The caller validates the target inventory and item. The builder carries both identifiers. |
 | CtoS | `0x0085` (133) | `EQUIPMENT_SPECIFICATION_REQUEST` | The template save path resolves an inventory and clears its equipment specification readiness flag before submitting the inventory ID. Incoming 348 sets the flag. |
 | CtoS | `0x0086` (134) | `PVP_ITEM_EQUIPMENT_SELECTION` | The caller validates a PvP item index, unlocks and equipment slot. The builder copies the selected unlocks. |
+| CtoS | `0x008C` (140) | `MAP_LOAD_CONTEXT_FALLBACK` | After the map context event, the client checks its result and performs file archive lookups on the zero result path before sending this header. |
 | CtoS | `0x008D` (141) | `BOARD_CYCLE_LOOKUP` | The board interface passes a cycle selection to a two-key lookup. A recent cache hit bypasses this builder. |
 | CtoS | `0x008E` (142) | `OBSERVED_GAME_KEY` | The caller looks up a game key in the observation table and forwards that key to the builder. |
 | CtoS | `0x0092` (146) | `MISSION_MASK_SUBMISSION` | The mission manager passes its mask size and buffer to a builder that checks the mission mask length. |
@@ -46,6 +48,8 @@ Ghidra analysis supports **184 descriptive labels** among the 222 records withou
 | CtoS | `0x0094` (148) | `LANGUAGE_SELECTION_FIRST_USE` | The language selector routes its first usage branch to this builder when the preference changes and a client flag permits it. |
 | CtoS | `0x0095` (149) | `LANGUAGE_SELECTION_SECOND_USE` | The same selector routes its second usage branch to a different builder with the selected language. |
 | CtoS | `0x0096` (150) | `TOURNAMENT_INSTANCE_REQUEST` | The caller checks the tournament and instance IDs. The request routine consults a timestamp and can suppress a repeat. |
+| CtoS | `0x0098` (152) | `PARTY_BUTTON_REQUEST_WHEN_FLAG_CLEAR` | The party button selects this request when the tested party flag is clear. The party client checks eligibility and marks the request pending. The server action is unresolved. |
+| CtoS | `0x0099` (153) | `PARTY_BUTTON_REQUEST_WHEN_FLAG_SET` | The paired party button branch requires the same flag to be set. The battle guide also invokes this request from a dialog control. The server action is unresolved. |
 | CtoS | `0x00B5` (181) | `GUILD_TRANSACTION_TEXT_AND_MODE` | Three guild transaction branches supply a bounded string and transaction ID to one builder. Each branch selects a different mode. |
 | CtoS | `0x00B6` (182) | `GUILD_INVITATION_ACCEPT` | The invitation list stores the returned transaction ID in its acceptance field. Both invitation variants use this builder with the selected invitation data. |
 | CtoS | `0x00B7` (183) | `GUILD_INVITATION_ALTERNATE_RESPONSE` | The other invitation list action submits the same invitation fields through a distinct builder without setting the acceptance field. The specific outcome is unresolved. |
@@ -57,6 +61,7 @@ Ghidra analysis supports **184 descriptive labels** among the 222 records withou
 | CtoS | `0x00C0` (192) | `CHARACTER_VOTE` | The caller checks the vote range. The builder pairs a text field with the vote value. |
 | StoC | `0x0007` (7) | `TRADE_SINGLE_OFFER_RESET` | The client clears the offer record used for incoming item updates, clears one session flag and notifies listeners. |
 | StoC | `0x0009` (9) | `TRADE_SESSION_RESET` | The client clears the trade session fields and releases both offer collections. The reason for the reset is unresolved. |
+| StoC | `0x000A` (10) | `PENDING_TRANSACTION_RESULT` | The handler matches a pending transaction by ID, updates its state and stores the second field as the result code. |
 | StoC | `0x000B` (11) | `GAME_COMMAND_RESULT_LATCH` | The game command code resets a shared result when starting a transaction. The handler stores the incoming value only while that result is zero. |
 | StoC | `0x0010` (16) | `ACCOUNT_PRIMARY_UNLOCK_BIT_CLEAR` | The client clears one bit in the first account unlock set, trims empty trailing words and notifies listeners with the index. |
 | StoC | `0x0011` (17) | `ACCOUNT_UNLOCK_ENTRY_REMOVAL` | The account unlock routine removes the matching entry and decreases the list count. |
@@ -124,6 +129,7 @@ Ghidra analysis supports **184 descriptive labels** among the 222 records withou
 | StoC | `0x00D2` (210) | `SKILL_COUNTER_PAIR_REDUCTION` | The skill routine clears both counters on a match and reduces the other active counters with a zero floor. |
 | StoC | `0x00D3` (211) | `LEARNABLE_SKILLS_BITSET_LOAD` | The client resizes the learnable skill bitset and copies a supplied block of skill flags into it. |
 | StoC | `0x00D4` (212) | `MERCHANT_ITEM_LISTS_FLUSH` | The client sends both merchant item lists and their counts to a single notification, then clears both counts. |
+| StoC | `0x00D5` (213) | `SKILL_CAPTURE_WINDOW_DISMISS` | The notification reaches the skill capture window and invokes the same frame dismissal routine used by its local controls. |
 | StoC | `0x00D6` (214) | `SKILL_COPY_REPLACEMENT` | The routine checks distinct source and target skills, validates the copy index and updates the skill inventory. |
 | StoC | `0x00D7` (215) | `MERCHANT_ITEM_LIST_APPEND` | The handler appends the incoming batch of item IDs to the merchant list used by the buffered vendor window event. |
 | StoC | `0x00DE` (222) | `LEARNABLE_SKILL_BIT_CLEAR` | The routine clears the indexed bit in the learnable skill set and checks for an associated count record. |
@@ -178,6 +184,8 @@ Ghidra analysis supports **184 descriptive labels** among the 222 records withou
 | StoC | `0x0192` (402) | `MISSION_FEAT_RECORD_UPDATE` | The mission feat routine constructs a composite key and looks up or creates a record for the incoming data. |
 | StoC | `0x0193` (403) | `MISSION_FEAT_STATE_AND_TIMESTAMP` | The handler looks up a mission feat by the same composite key, sets its state, records the time and posts a notification when found. |
 | StoC | `0x019A` (410) | `CHARACTER_MAP_AND_DISTRICT_STATE` | The client sets the player number, district, language and observer map fields. A branch also sets the current map ID and type. |
+| StoC | `0x019B` (411) | `NETWORK_GRAPH_SAMPLE_PAIR` | The client stores two sample values together. The network graph reads both through a shared getter. Their units are unconfirmed. |
+| StoC | `0x019D` (413) | `SHARED_UI_FRAME_REQUEST` | The handler passes an inline payload to a UI event. The receiving frame creates a child when the supplied pointer is nonzero. The same handler serves both IDs. |
 | StoC | `0x019E` (414) | `OBSERVER_MATCH_LIST_ENTRY` | The observer routine allocates and links a record in the character's observer match collection. |
 | StoC | `0x01A3` (419) | `MISSION_PROGRESS_ENTRY_UPDATE` | The handler looks up an indexed progress entry, replaces its values and notifies the mission progress display with the entry identifier. |
 | StoC | `0x01A6` (422) | `MAP_CHANGE_IMMEDIATE_OR_PENDING` | Depending on character world state the client stores a pending transition or applies the new map ID and explorable state through the map change routine. |
@@ -192,12 +200,14 @@ Ghidra analysis supports **184 descriptive labels** among the 222 records withou
 | StoC | `0x01B4` (436) | `PARTY_INDEXED_ENTRY` | The party routine copies the incoming fields into a record and stores it at the supplied index. |
 | StoC | `0x01B5` (437) | `PARTY_BATTLE_LIST_CLEAR` | The handler releases each populated record and resets the list that the battle guide indexes when displaying a selected battle. |
 | StoC | `0x01B6` (438) | `PARTY_BATTLE_LIST_ENTRY_ADD` | The client allocates a party battle record with text and numeric fields and inserts it into an indexed slot. |
+| StoC | `0x01B7` (439) | `PARTY_BATTLE_GUIDE_REFRESH` | The event reaches the battle guide, refreshes the list controls and checks whether a child frame should close. |
 | StoC | `0x01B8` (440) | `PARTY_BATTLE_LIST_ENTRY_REMOVE` | The handler clears an indexed slot in the same party battle list, releases the record and notifies listeners. |
 | StoC | `0x01B9` (441) | `CONDITIONAL_TEXT_NOTIFICATION` | The handler resolves a text entry, sends it to the coded chat log when available and posts a separate notification with the incoming selection. |
 | StoC | `0x01CC` (460) | `PARTY_PLAYER_APPEND` | The client appends a player to the selected party, stores the login number and initializes the connected and ticked flags. |
 | StoC | `0x01CD` (461) | `PARTY_PLAYER_STATE_THIRD_BIT_CLEAR` | The handler locates a party member by login number and clears the third state bit. Its gameplay meaning is unconfirmed. |
 | StoC | `0x01CE` (462) | `PARTY_PLAYER_STATE_THIRD_BIT_SET` | The paired handler locates a party member by login number and sets the third state bit. Its gameplay meaning is unconfirmed. |
 | StoC | `0x01D4` (468) | `PARTY_ASSEMBLY_COMPLETE` | The party routine checks the pending party ID, installs the assembled record and clears the pending reference. |
+| StoC | `0x01D5` (469) | `SHARED_UI_FRAME_REQUEST` | The handler passes an inline payload to a UI event. The receiving frame creates a child when the supplied pointer is nonzero. The same handler serves both IDs. |
 | StoC | `0x01E2` (482) | `PARTY_SEARCH_SIZE_AND_HERO_COUNT` | The client writes the party size and hero count on an existing search entry and sends a size change notification. |
 | StoC | `0x01E3` (483) | `PARTY_SEARCH_TYPE_AND_HARD_MODE` | The handler compares search type and hard mode separately and reports only the fields that changed. |
 | StoC | `0x01E4` (484) | `PARTY_PROMPT_BY_ID` | The handler resolves a value by ID and includes both in the same party prompt event used by the text lookup path. |
