@@ -16,7 +16,7 @@ Use the direction and header together. The executable contains 674 distinct pair
 
 ## Client behavior labels
 
-Ghidra analysis supports **194 descriptive labels** among the 222 records without a dictionary name. The other 28 remain unidentified. These labels describe the observed client code. They are not original protocol symbols. The two dictionary columns below remain unchanged.
+Ghidra analysis supports **198 descriptive labels** among the 222 records without a dictionary name. The other 24 remain unidentified. These labels describe the observed client code. They are not original protocol symbols. The two dictionary columns below remain unchanged.
 
 | Direction | Header | Descriptive label | Evidence from the client |
 |---|---|---|---|
@@ -30,6 +30,7 @@ Ghidra analysis supports **194 descriptive labels** among the 222 records withou
 | CtoS | `0x0042` (66) | `VIEW_AGENT_ID_REQUEST` | The view handler passes the agent ID through this branch when the paired player login number route is unavailable and the agent passes validation. |
 | CtoS | `0x0043` (67) | `OBSERVER_MAP_WINDOW_REQUEST` | The map window callback resolves a nonzero value and submits the value only if the client observer check succeeds. |
 | CtoS | `0x0044` (68) | `VIEW_PLAYER_LOGIN_NUMBER_REQUEST` | The view handler sends the validated player login number. When omitted by the caller it first looks up that number on the character agent. |
+| CtoS | `0x0055` (85) | `CHARACTER_APPEARANCE_SUBMIT` | The customization dialog reads the character summary, packs the selected appearance fields into a single value and submits it on confirmation. |
 | CtoS | `0x005A` (90) | `SKILL_CAPTURE_DISMISS` | The skill capture interface sends this header without a skill on dismissal. Confirming a selected skill invokes a different builder. |
 | CtoS | `0x0065` (101) | `BOOK_ITEM_REFERENCE` | The book interface passes an item ID through an item-table check to this single-ID builder. |
 | CtoS | `0x0066` (102) | `SOURCE_AND_TARGET_ITEM_IDS` | The caller validates two distinct item roles and passes both IDs to the record builder. |
@@ -83,6 +84,7 @@ Ghidra analysis supports **194 descriptive labels** among the 222 records withou
 | StoC | `0x003C` (60) | `PLAYER_FLAG_MASK_UPDATE` | The handler uses the player index to clear and set bits in a player flags field and reports the resulting mask. |
 | StoC | `0x004A` (74) | `QUEST_MARK_AND_REMOVE` | The client sets a quest bit consulted by map location tags, removes the matching log entry and clears the active quest if it matches. |
 | StoC | `0x004D` (77) | `QUEST_MARKER_AND_DESTINATION_UPDATE` | The client looks up the quest, sets a log state flag, copies the marker data and updates the destination map before reporting the change. |
+| StoC | `0x004E` (78) | `QUEST_TRACKER_OPTIONAL_ENTRY` | The client sends a single record to a notification registered by the quest task tracker. An all zero input sends an empty list instead. |
 | StoC | `0x005B` (91) | `CHARACTER_CLIENT_FLAGS_UPDATE` | The handler replaces the client flags word. Character routines explicitly check its synthetic character flag when resolving agents. |
 | StoC | `0x0066` (102) | `HERO_COMMAND_MOVE_TO_POINT` | The CommandMoveToPoint diagnostic names the action. The routine resolves an active hero and stores the incoming destination. |
 | StoC | `0x0067` (103) | `ALL_FLAG_POSITION_UPDATE` | The client copies three coordinates into the shared flag position and stores an additional value alongside them. |
@@ -185,6 +187,7 @@ Ghidra analysis supports **194 descriptive labels** among the 222 records withou
 | StoC | `0x0193` (403) | `MISSION_FEAT_STATE_AND_TIMESTAMP` | The handler looks up a mission feat by the same composite key, sets its state, records the time and posts a notification when found. |
 | StoC | `0x019A` (410) | `CHARACTER_MAP_AND_DISTRICT_STATE` | The client sets the player number, district, language and observer map fields. A branch also sets the current map ID and type. |
 | StoC | `0x019B` (411) | `NETWORK_GRAPH_SAMPLE_PAIR` | The client stores two sample values together. The network graph reads both through a shared getter. Their units are unconfirmed. |
+| StoC | `0x019C` (412) | `SOUND_PARAMETER_PRESET` | The handler uses a bounded index to look up a pair of values and forwards them to the key value routine used by sound initialization and sound scripts. |
 | StoC | `0x019D` (413) | `SHARED_UI_FRAME_REQUEST` | The handler passes an inline payload to a UI event. The receiving frame creates a child when the supplied pointer is nonzero. The same handler serves both IDs. |
 | StoC | `0x019E` (414) | `OBSERVER_MATCH_LIST_ENTRY` | The observer routine allocates and links a record in the character's observer match collection. |
 | StoC | `0x01A3` (419) | `MISSION_PROGRESS_ENTRY_UPDATE` | The handler looks up an indexed progress entry, replaces its values and notifies the mission progress display with the entry identifier. |
@@ -208,6 +211,7 @@ Ghidra analysis supports **194 descriptive labels** among the 222 records withou
 | StoC | `0x01CE` (462) | `PARTY_PLAYER_STATE_THIRD_BIT_SET` | The paired handler locates a party member by login number and sets the third state bit. Its gameplay meaning is unconfirmed. |
 | StoC | `0x01D4` (468) | `PARTY_ASSEMBLY_COMPLETE` | The party routine checks the pending party ID, installs the assembled record and clears the pending reference. |
 | StoC | `0x01D5` (469) | `SHARED_UI_FRAME_REQUEST` | The handler passes an inline payload to a UI event. The receiving frame creates a child when the supplied pointer is nonzero. The same handler serves both IDs. |
+| StoC | `0x01D6` (470) | `OBSERVED_PARTIES_HUD_UPDATE` | The handler sets a party flag and emits a notification handled by the observed parties display. The display checks for a missing child frame and creates it when needed. |
 | StoC | `0x01E2` (482) | `PARTY_SEARCH_SIZE_AND_HERO_COUNT` | The client writes the party size and hero count on an existing search entry and sends a size change notification. |
 | StoC | `0x01E3` (483) | `PARTY_SEARCH_TYPE_AND_HARD_MODE` | The handler compares search type and hard mode separately and reports only the fields that changed. |
 | StoC | `0x01E4` (484) | `PARTY_PROMPT_BY_ID` | The handler resolves a value by ID and includes both in the same party prompt event used by the text lookup path. |
