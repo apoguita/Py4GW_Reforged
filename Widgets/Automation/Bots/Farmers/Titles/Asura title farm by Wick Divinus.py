@@ -78,8 +78,6 @@ _merchant_alt_wait_ms: int = _DEFAULT_ALT_SETTLE_WAIT_MS
 _randomize_district: bool = True
 _SCROLL_MODEL_IDS = {5594, 5595, 5611, 5853, 5975, 5976, 21233}
 _SCROLL_MODEL_FILTER = "5594,5595,5611,5853,5975,5976,21233"
-_MERCHANT_MANAGED_WIDGETS = ("InventoryPlus",)
-_PRETRAVEL_DISABLE_WIDGETS = ("InventoryPlus",)
 _RANDOM_DISTRICTS = [6, 7, 8, 9]
 
 # Hero config
@@ -463,49 +461,6 @@ def _coro_sell_nonsalvageable_golds(bot: Botting, mx: float, my: float):
     yield from Routines.Yield.wait(300)
 
 
-def _disable_inventoryplus_pretravel():
-    from Py4GWCoreLib.py4gwcorelib_src.WidgetManager import get_widget_handler as _get_wh
-    wh = _get_wh()
-    for name in _PRETRAVEL_DISABLE_WIDGETS:
-        wh.disable_widget(name)
-    my_email = Player.GetAccountEmail()
-    for acc in GLOBAL_CACHE.ShMem.GetAllAccountData():
-        if acc.AccountEmail != my_email:
-            for name in _PRETRAVEL_DISABLE_WIDGETS:
-                GLOBAL_CACHE.ShMem.SendMessage(my_email, acc.AccountEmail, SharedCommandType.DisableWidget, (0, 0, 0, 0), (name, "", "", ""))
-    yield from Routines.Yield.wait(1500)
-
-
-def _disable_merchant_widgets():
-    from Py4GWCoreLib.py4gwcorelib_src.WidgetManager import get_widget_handler as _get_wh
-    wh = _get_wh()
-    for name in _MERCHANT_MANAGED_WIDGETS:
-        wh.disable_widget(name)
-    my_email = Player.GetAccountEmail()
-    for acc in GLOBAL_CACHE.ShMem.GetAllAccountData():
-        if acc.AccountEmail != my_email:
-            for name in _MERCHANT_MANAGED_WIDGETS:
-                GLOBAL_CACHE.ShMem.SendMessage(my_email, acc.AccountEmail, SharedCommandType.DisableWidget, (0, 0, 0, 0), (name, "", "", ""))
-    yield
-
-
-def _reenable_merchant_widgets():
-    from Py4GWCoreLib.py4gwcorelib_src.WidgetManager import get_widget_handler as _get_wh
-    wh = _get_wh()
-    for name in _MERCHANT_MANAGED_WIDGETS:
-        wh.enable_widget(name)
-
-    my_email = Player.GetAccountEmail()
-    refs: list[tuple[str, int]] = []
-    for acc in GLOBAL_CACHE.ShMem.GetAllAccountData():
-        if acc.AccountEmail != my_email:
-            for name in _MERCHANT_MANAGED_WIDGETS:
-                idx = int(GLOBAL_CACHE.ShMem.SendMessage(my_email, acc.AccountEmail, SharedCommandType.EnableWidget, (0, 0, 0, 0), (name, "", "", "")))
-                if idx >= 0:
-                    refs.append((acc.AccountEmail, idx))
-    yield from _wait_for_alt_dispatch_completion("enable_widgets", refs, SharedCommandType.EnableWidget, timeout_ms=15000)
-
-
 def _dispatch_to_alts(command, params, extra_data=("", "", "", "")) -> list[tuple[str, int]]:
     my_email = Player.GetAccountEmail()
     refs: list[tuple[str, int]] = []
@@ -579,8 +534,6 @@ def _gh_merchant_setup_if_enabled(bot: Botting, outpost_id: int):
     if not _restock_kits_enabled:
         return
 
-    yield from _disable_inventoryplus_pretravel()
-
     expected_gh_alts = 0
     travel_refs: list[tuple[str, int]] = []
     if _party_mode == 1:
@@ -607,8 +560,6 @@ def _gh_merchant_setup_if_enabled(bot: Botting, outpost_id: int):
     npc_deadline = time.time() + 20.0
     while _find_npc_xy_by_name("Merchant", max_dist=30000.0) is None and time.time() < npc_deadline:
         yield from Routines.Yield.wait(500)
-
-    yield from _disable_merchant_widgets()
 
     merchant_xy = _find_npc_xy_by_name("Merchant", max_dist=30000.0)
     mat_xy = _find_npc_xy_by_name("Material Trader", max_dist=30000.0) if _merchant_sell_materials else None
@@ -655,7 +606,6 @@ def _gh_merchant_setup_if_enabled(bot: Botting, outpost_id: int):
     #yield from _coro_travel_random_district(bot, outpost_id)
     if _party_mode == 1:
         yield from Routines.Yield.wait(1500)
-    yield from _reenable_merchant_widgets()
 # endregion
 
 

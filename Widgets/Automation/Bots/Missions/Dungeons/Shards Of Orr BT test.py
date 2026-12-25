@@ -3,12 +3,14 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 import os
 import time
+from Py4GWCoreLib.GlobalCache.shared_memory_src.AccountStruct import AccountStruct
+from Py4GWCoreLib.HeroAI.utils import SameMapAsAccount
 from Py4GWCoreLib.Listeners import Listeners
 import PySystem
 from Py4GWCoreLib.BottingTree import BottingTree
 from Py4GWCoreLib.py4gwcorelib_src.Settings import Settings
 from Py4GWCoreLib.py4gwcorelib_src.system_settings.loot_filters import LootFilters
-from Py4GWCoreLib import Agent, GLOBAL_CACHE, AgentArray, Player, SharedCommandType, Inventory
+from Py4GWCoreLib import Agent, GLOBAL_CACHE, AgentArray, Map, Player, SharedCommandType, Inventory
 from Py4GWCoreLib.enums_src.GameData_enums import Range
 from Py4GWCoreLib.enums_src.Model_enums import ModelID
 from Py4GWCoreLib.native_src.internals.types import Vec2f
@@ -16,9 +18,10 @@ from Py4GWCoreLib.py4gwcorelib_src.BehaviorTree import BehaviorTree
 from Py4GWCoreLib.enums_src.Player_enums import PlayerStatus
 from Py4GWCoreLib.routines_src.behaviourtrees_src.constants.lists import CONSET_UPKEEPS, CONSUMABLE_UPKEEPS as ALL_CONSUMABLE_UPKEEPS
 from Py4GWCoreLib.routines_src.behaviourtrees_src.items import BTItems
+from Py4GWCoreLib.routines_src.behaviourtrees_src.consumables import BTConsumables
 from Py4GWCoreLib.routines_src.behaviourtrees_src.shared import BTShared
 from Sources.ApoSource.ApoBottingLib import wrappers as BT
-from Widgets.System.Messaging import get_inventory_count, reset_inventory_count, get_inventory_state, reset_inventory_state
+from Widgets.System.Messaging import get_inventory_state, reset_inventory_state
 
 
 PathPoint = Vec2f | tuple[float, float] | tuple[int, int]
@@ -78,7 +81,6 @@ INVENTORY_BAG_IDS = frozenset((1, 2, 3, 4))
 ID_KIT_MODEL_IDS = (int(ModelID.Identification_Kit.value), int(ModelID.Superior_Identification_Kit.value))
 SALVAGE_KIT_MODEL_IDS = (int(ModelID.Expert_Salvage_Kit.value),)
 MERCHANT_RULES_WIDGET_NAME = "MerchantRules"
-INVENTORY_PLUS_WIDGET_NAME = "InventoryPlus"
 
 INVENTORY_TRAVEL_REGION = 2      # Europe
 INVENTORY_TRAVEL_DISTRICT = 1    # Europe English District 1
@@ -409,7 +411,7 @@ def _enabled_consumable_upkeeps() -> tuple[int, ...]:
     Return the consumables that must be continuously maintained.
 
     Summoning stones are excluded because they are one-shot items and must not
-    be handled by ConsumableService.
+    be handled by BTConsumables.Upkeep.
     """
     enabled: list[int] = []
 
@@ -676,12 +678,6 @@ def _shared_account_label(account: object) -> str:
     if character_name:
         return character_name
     return str(getattr(account, "AccountEmail", "") or "Unknown account")
-
-
-def _shared_account_map_id(account: object) -> int:
-    agent_data = getattr(account, "AgentData", None)
-    map_data = getattr(agent_data, "Map", None)
-    return int(getattr(map_data, "MapID", 0) or 0)
 
 
 def _shared_account_map_instance(account: object) -> tuple[int, int, int, int]:
@@ -1099,7 +1095,11 @@ def _inventory_is_healthy_node(name: str, *, log_success: bool=True) -> Behavior
 
 def _all_accounts_on_map(map_id: int) -> bool:
     accounts = _inventory_accounts()
-    return bool(accounts) and all((_shared_account_map_id(account) == int(map_id) for account in accounts))
+    return (
+        int(Map.GetMapID() or 0) == int(map_id)
+        and bool(accounts)
+        and all(isinstance(account, AccountStruct) and SameMapAsAccount(account) for account in accounts)
+    )
 
 
 def _all_accounts_on_map_instance(map_id: int, region: int, district: int, language: int) -> bool:
@@ -1186,8 +1186,8 @@ def _return_all_accounts_to_vlox(attempt_key: str) -> BehaviorTree:
     return BT.Selector(name="Ensure Every Account Is In Vlox's Falls", children=[_all_accounts_on_map_node(VLOXS_FALL, "Every Account Already In Vlox's Falls"), resign_from_explorable, _travel_all_accounts_to_vlox(attempt_key)])
 
 
-def _restore_inventoryplus_after_merchant(attempt_key: str) -> BehaviorTree:
-    return BT.Sequence(name='Restore InventoryPlus After MerchantRules', children=[_send_widget_state(INVENTORY_PLUS_WIDGET_NAME, enabled=True, refs_key=f'{attempt_key}_enable_inventoryplus_refs'), _set_local_auto_inventory_handler(True)])
+def _restore_local_auto_inventory_after_merchant(_attempt_key: str) -> BehaviorTree:
+    return _set_local_auto_inventory_handler(True)
 
 
 def _run_merchant_rules(attempt_key: str) -> BehaviorTree:
@@ -1216,10 +1216,10 @@ def _run_merchant_rules(attempt_key: str) -> BehaviorTree:
         )
 
         return BT.Selector(
-            name="Execute MerchantRules And Restore InventoryPlus",
+            name="Execute MerchantRules And Restore Local Auto Inventory Handler",
             children=[
-                BT.Sequence(name="MerchantRules Completed", children=[execute, _restore_inventoryplus_after_merchant(attempt_key)]),
-                BT.Sequence(name="Restore InventoryPlus After MerchantRules Failure", children=[_restore_inventoryplus_after_merchant(f"{attempt_key}_failure"), BehaviorTree(BehaviorTree.FailerNode(name="Propagate MerchantRules Failure"))]),
+                BT.Sequence(name="MerchantRules Completed", children=[execute, _restore_local_auto_inventory_after_merchant(attempt_key)]),
+                BT.Sequence(name="Restore Local Auto Inventory Handler After MerchantRules Failure", children=[_restore_local_auto_inventory_after_merchant(f"{attempt_key}_failure"), BehaviorTree(BehaviorTree.FailerNode(name="Propagate MerchantRules Failure"))]),
             ],
         )
 
@@ -1240,7 +1240,6 @@ def _inventory_maintenance_attempt(attempt_number: int) -> BehaviorTree:
         children=[
             BT.LogMessage(message=f"Inventory maintenance attempt {attempt_number}/{INVENTORY_MAINTENANCE_RETRY_COUNT} in Vlox's Falls.", module_name=MODULE_NAME),
             _set_local_auto_inventory_handler(False),
-            _send_widget_state(INVENTORY_PLUS_WIDGET_NAME, enabled=False, refs_key=f'{attempt_key}_disable_inventoryplus_refs'),
             _send_widget_state(MERCHANT_RULES_WIDGET_NAME, enabled=True, refs_key=f'{attempt_key}_enable_merchant_rules_refs'),
             BT.Wait(1_000),
             _run_merchant_rules(attempt_key),
@@ -1270,13 +1269,6 @@ def _stop_for_inventory_failure_node() -> BehaviorTree:
                         fn(True)
                     except Exception:
                         pass
-
-            sender_email = str(Player.GetAccountEmail() or "").strip()
-            for account in _inventory_accounts():
-                receiver_email = str(getattr(account, 'AccountEmail', '') or '').strip()
-                if not sender_email or not receiver_email:
-                    continue
-                GLOBAL_CACHE.ShMem.SendMessage(sender_email, receiver_email, SharedCommandType.EnableWidget, (0.0, 0.0, 0.0, 0.0), (INVENTORY_PLUS_WIDGET_NAME, '', '', ''))
 
             if botting_tree is not None:
                 fn = getattr(botting_tree, "Pause", None)
@@ -1474,18 +1466,17 @@ def _inventory_count(model_id_min: int, model_id_max: int) -> int:
     return sum((int(GLOBAL_CACHE.Inventory.GetModelCount(model_id)) for model_id in range(int(model_id_min), int(model_id_max) + 1)))
 
 
+def _account_inventory_count(email: str, model_id_min: int, model_id_max: int) -> int:
+    return sum(GLOBAL_CACHE.ShMem.GetAccountInventoryModelCount(email, model_id) for model_id in range(int(model_id_min), int(model_id_max) + 1))
+
+
 def _inventory_statistics_node(*, after_chest: bool) -> BehaviorTree:
     node_name = 'Record Drops After Final Chest' if after_chest else 'Snapshot Inventories At Dungeon Entry'
-    state: dict[str, object] = {'started': False, 'local_email': '', 'account_keys': [], 'requests': [], 'request_index': 0, 'waiting': False, 'request_started_at': 0.0, 'local_email_wait_started_at': 0.0}
+    state: dict[str, object] = {'started': False, 'account_keys': [], 'local_email_wait_started_at': 0.0}
 
     def _reset() -> None:
         state["started"] = False
-        state["local_email"] = ""
         state["account_keys"] = []
-        state["requests"] = []
-        state["request_index"] = 0
-        state["waiting"] = False
-        state["request_started_at"] = 0.0
         state["local_email_wait_started_at"] = 0.0
 
     def _start() -> bool:
@@ -1506,7 +1497,6 @@ def _inventory_statistics_node(*, after_chest: bool) -> BehaviorTree:
         _settings_ini.set(gb_section, local_key, gb_count)
 
         account_keys = [local_key]
-        requests: list[dict[str, object]] = []
         for account in _shared_accounts():
             email = str(getattr(account, 'AccountEmail', '') or '').strip()
             if not email or email == local_email:
@@ -1516,35 +1506,15 @@ def _inventory_statistics_node(*, after_chest: bool) -> BehaviorTree:
             if key not in account_keys:
                 account_keys.append(key)
 
-            requests.extend(
-                [
-                    {
-                        "email": email,
-                        "key": key,
-                        "model_min": BDS_MODEL_ID_MIN,
-                        "model_max": BDS_MODEL_ID_MAX,
-                        "section": bds_section,
-                        "label": "BDS",
-                    },
-                    {
-                        "email": email,
-                        "key": key,
-                        "model_min": GB_MODEL_ID,
-                        "model_max": GB_MODEL_ID,
-                        "section": gb_section,
-                        "label": "Glacial Blades",
-                    },
-                ]
-            )
+            _settings_ini.set(bds_section, key, _account_inventory_count(email, BDS_MODEL_ID_MIN, BDS_MODEL_ID_MAX))
+            _settings_ini.set(gb_section, key, _account_inventory_count(email, GB_MODEL_ID, GB_MODEL_ID))
 
         for key in account_keys:
             _bds_drops.setdefault(key, 0)
             _gb_drops.setdefault(key, 0)
 
         state["started"] = True
-        state["local_email"] = local_email
         state["account_keys"] = account_keys
-        state["requests"] = requests
         state["local_email_wait_started_at"] = 0.0
         return True
 
@@ -1603,38 +1573,6 @@ def _inventory_statistics_node(*, after_chest: bool) -> BehaviorTree:
                     )
                     _reset()
                     return BehaviorTree.NodeState.SUCCESS
-
-            requests = state["requests"]
-            while int(state["request_index"]) < len(requests):
-                request_index = int(state["request_index"])
-                request = requests[request_index]
-                email = str(request["email"])
-                model_min = int(request["model_min"])
-                model_max = int(request["model_max"])
-
-                if not bool(state["waiting"]):
-                    reset_inventory_count(email, model_min, model_max)
-                    _settings_ini.set(str(request['section']), str(request['key']), -1)
-                    GLOBAL_CACHE.ShMem.SendMessage(str(state['local_email']), email, SharedCommandType.InventoryQuery, (float(model_min), float(model_max), 0.0, 0.0), ('report_inventory_count',))
-                    state["waiting"] = True
-                    state["request_started_at"] = time.monotonic()
-                    return BehaviorTree.NodeState.RUNNING
-
-                count = int(get_inventory_count(email, model_min, model_max))
-                if count >= 0:
-                    _settings_ini.set(str(request['section']), str(request['key']), count)
-                    state["request_index"] = request_index + 1
-                    state["waiting"] = False
-                    continue
-
-                elapsed_ms = (time.monotonic() - float(state['request_started_at'])) * 1000.0
-                if elapsed_ms >= _INVENTORY_QUERY_TIMEOUT_MS:
-                    PySystem.Console.Log(MODULE_NAME, f"[Statistics] Inventory query timed out for {request['label']} on {_account_label(str(request['key']))}.", PySystem.Console.MessageType.Warning)
-                    state["request_index"] = request_index + 1
-                    state["waiting"] = False
-                    continue
-
-                return BehaviorTree.NodeState.RUNNING
 
             _finish()
             _reset()
@@ -2134,7 +2072,7 @@ def UseAvailableSummoningStone() -> BehaviorTree:
     if not _use_summoning_stone:
         return BT.Succeeder('SummoningStoneDisabled')
 
-    return BT.Selector(name='Use Available Summoning Stone', children=[BTItems.UseConsumable(int(model_id)) for model_id in SUMMON_MODEL_IDS] + [BT.Succeeder('NoSummoningStoneAvailable')])
+    return BT.Selector(name='Use Available Summoning Stone', children=[BTConsumables.Use(int(model_id)) for model_id in SUMMON_MODEL_IDS] + [BT.Succeeder('NoSummoningStoneAvailable')])
 
 
 def BrazierSequence(name: str, points: list[tuple[float, float]]) -> BehaviorTree:

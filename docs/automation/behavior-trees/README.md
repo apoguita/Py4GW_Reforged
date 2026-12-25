@@ -14,6 +14,9 @@ agent-workflow research documents.
 - `bot-factory-session-design.md` records the bot-authoring/configurator
   session that builds on the behavior-tree runtime and metadata work; it is a
   design/session record, not a replacement runtime implementation.
+- `gwau3-to-bottingtree-conversion-guide.md` records lessons from porting GwAu3
+  (AutoIt) mission scripts to BottingTree widgets; current, with each finding
+  labelled source, observed, or fix unverified.
 - Current source under `Py4GWCoreLib/`, `Sources/`, and active scripts outranks
   examples or historical parity references in the guides.
 - The `C:\Users\Apo\Py4GW_python_files` paths in the BottingTree guide are

@@ -11,10 +11,6 @@ from Py4GWCoreLib.enums_src.GameData_enums import Range
 from Py4GWCoreLib.py4gwcorelib_src.BehaviorTree import BehaviorTree
 from Py4GWCoreLib.routines_src.behaviourtrees_src.shared import BTShared
 from Sources.ApoSource.ApoBottingLib import wrappers as BT
-from Widgets.System.Messaging import (
-    get_inventory_count,
-    reset_inventory_count,
-)
 
 from .NicholasFarms import (
     FLOW_CHALLENGE,
@@ -35,7 +31,6 @@ _PREPARED_EXCHANGE_ATTR = "_nicholas_manager_prepared_exchange_key"
 _PORTAL_READY_KEY = "__nicholas_manager_portal_ready"
 _TARGET_REACHED_FARM_KEY = ""
 
-_INVENTORY_QUERY_TIMEOUT_MS = 10_000
 _INVENTORY_QUERY_POLL_MS = 100
 
 # Nicholas loot is orchestrated directly from NicoBase while a farm waypoint
@@ -838,6 +833,8 @@ def _enter_challenge_and_wait_for_explorable(
 def _range_for_farm(farm: FarmDefinition) -> float:
     if farm.clear_radius == "Spirit":
         return Range.Spirit.value
+    if farm.clear_radius == "Spellcast":
+        return Range.Spellcast.value
     return Range.Earshot.value
 
 
@@ -1247,47 +1244,10 @@ def check_target_item_count(
             state["waiting"] = False
             return BehaviorTree.NodeState.RUNNING
 
-        if not bool(state["waiting"]):
-            reset_inventory_count(email, model_id, model_id)
-
-            GLOBAL_CACHE.ShMem.SendMessage(
-                local_email,
-                email,
-                SharedCommandType.InventoryQuery,
-                (float(model_id), float(model_id), 0.0, 0.0),
-                ("report_inventory_count",),
-            )
-
-            state["waiting"] = True
-            state["request_started_at"] = time.monotonic()
-            return BehaviorTree.NodeState.RUNNING
-
-        count = int(get_inventory_count(email, model_id, model_id))
-
-        if count >= 0:
-            counts = dict(state["counts"])
-            counts[email] = count
-            state["counts"] = counts
-            state["index"] = index + 1
-            state["waiting"] = False
-            state["request_started_at"] = 0.0
-            return BehaviorTree.NodeState.RUNNING
-
-        elapsed_ms = (
-            time.monotonic()
-            - float(state["request_started_at"])
-        ) * 1000.0
-
-        if elapsed_ms >= _INVENTORY_QUERY_TIMEOUT_MS:
-            PySystem.Console.Log(
-                MODULE_NAME,
-                f"Inventory query timed out for {email}; retrying.",
-                PySystem.Console.MessageType.Warning,
-            )
-            reset_inventory_count(email, model_id, model_id)
-            state["waiting"] = False
-            state["request_started_at"] = 0.0
-
+        counts = dict(state["counts"])
+        counts[email] = GLOBAL_CACHE.ShMem.GetAccountInventoryModelCount(email, model_id)
+        state["counts"] = counts
+        state["index"] = index + 1
         return BehaviorTree.NodeState.RUNNING
 
     return BehaviorTree(

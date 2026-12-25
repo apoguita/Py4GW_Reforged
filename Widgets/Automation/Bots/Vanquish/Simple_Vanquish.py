@@ -1,4 +1,4 @@
-from collections.abc import Generator
+from collections.abc import Generator, Mapping
 from typing import Any, cast
 from Py4GWCoreLib import Botting, Routines, GLOBAL_CACHE, ModelID, Map, Agent, ConsoleLog, Player, AgentArray, Map
 from Py4GWCoreLib import *
@@ -130,6 +130,37 @@ def _register_path(bot, path, header_name=None):
         bot.Move.FollowAutoPath(path)
 
 
+def _is_norn_blessing(key: str, value: Any) -> bool:
+    return key in {"bless", "norn_blessing"} and isinstance(value, Mapping)
+
+
+def _take_norn_blessing(bot: Botting, record: Mapping[str, Any]):
+    """Run the library Norn-challenge blessing; a failed blessing stops the bot."""
+    from Sources.ApoSource.ApoBottingLib import wrappers as BT
+
+    mode = str(record.get("interaction_mode", "")).strip().lower()
+    if mode != "norn_challenge":
+        raise ValueError(f"Norn blessing: unsupported interaction_mode {mode!r}.")
+    approach = record.get("player_approach_xy", record.get("target_xy"))
+    target = record["target_xy"]
+    model_id = record.get("model_id")
+    effect_ids = record.get("effect_ids")
+    succeeded = yield from Routines.Yield.RunBehaviorTree(
+        BT.TakeBlessing(
+            pos=(float(approach[0]), float(approach[1])),
+            norn_challenge=True,
+            target_xy=(float(target[0]), float(target[1])),
+            encoded_name=str(record.get("encoded_name") or "") or None,
+            model_id=model_id if isinstance(model_id, int) else None,
+            effect_ids=tuple(int(e) for e in effect_ids) if effect_ids else BT.NORN_HUNTING_PARTY_EFFECT_IDS,
+            log=True,
+        )
+    )
+    if not succeeded:
+        ConsoleLog(BotSettings.BOT_NAME, f"Norn blessing failed: {record.get('name', 'hunter')}.", PySystem.Console.MessageType.Error, True)
+        bot.helpers.Events.on_unmanaged_fail()
+
+
 def _take_blessing(bot: Botting, x: float, y: float):
     campaign_id = Map.GetCampaign()[0]
     dialog_id = {
@@ -222,7 +253,14 @@ def _face_and_hold_location(bot: Botting, location_data: dict[str, Any]) -> Gene
 
 def _handle_keyword(bot: Botting, key: str, value: Any) -> None:
     """Process a single keyword action from a complex path segment."""
-    if key == "bless":
+    if _is_norn_blessing(key, value):
+        name = str(value.get("name", "Norn hunter"))
+        bot.UI.PrintMessageToConsole(BotSettings.BOT_NAME, f"Taking Norn blessing from {name}.")
+        bot.States.AddCustomState(
+            lambda record=value: _take_norn_blessing(bot, record),
+            f"Take Norn Blessing ({name})",
+        )
+    elif key == "bless":
         bot.UI.PrintMessageToConsole(BotSettings.BOT_NAME, f"Interacting with Blessing.")
         bot.States.AddCustomState(
             lambda x=value[0], y=value[1]: _take_blessing(bot, x, y),
@@ -363,6 +401,8 @@ def _build_reversed_path(vanquish_path) -> list[Any]:
             reversed_entry = {}
             for key in reversed_keys:
                 value = entry[key]
+                if _is_norn_blessing(key, value):
+                    continue
                 if key in {"face_hold", "boundary_face_hold"} and isinstance(value, dict) and cast(dict[str, Any], value).get("forward_only", False):
                     continue
                 if isinstance(value, list):
@@ -376,6 +416,8 @@ def _build_reversed_path(vanquish_path) -> list[Any]:
         for segment in reversed(vanquish_path):
             reversed_segment = []
             for key, value in reversed(segment):
+                if _is_norn_blessing(key, value):
+                    continue
                 if key in {"face_hold", "boundary_face_hold"} and isinstance(value, dict) and cast(dict[str, Any], value).get("forward_only", False):
                     continue
                 if isinstance(value, list):

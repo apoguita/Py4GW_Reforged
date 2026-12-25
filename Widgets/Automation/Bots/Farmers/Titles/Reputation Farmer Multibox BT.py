@@ -18,6 +18,8 @@ import time
 import types
 import PySystem
 
+from Py4GWCoreLib.GlobalCache.shared_memory_src.AccountStruct import AccountStruct
+from Py4GWCoreLib.HeroAI.utils import SameMapAsAccount
 from Py4GWCoreLib import GLOBAL_CACHE, HeroType, Map, Player, PyImGui
 from Py4GWCoreLib.BottingTree import BottingTree
 from Py4GWCoreLib.Listeners import Listeners
@@ -950,17 +952,14 @@ def _all_active_accounts() -> list:
     return unique
 
 
-def _account_map_id(account: object) -> int:
-    """Resolve the live map ID for a shared-memory account entry."""
-    agent_data = getattr(account, "AgentData", None)
-    map_data = getattr(agent_data, "Map", None)
-    return int(getattr(map_data, "MapID", 0) or 0)
-
-
 def _all_accounts_on_map(map_id: int) -> bool:
     """True when every active account is on the given map."""
     accounts = _all_active_accounts()
-    return bool(accounts) and all(_account_map_id(a) == int(map_id) for a in accounts)
+    return (
+        int(Map.GetMapID() or 0) == int(map_id)
+        and bool(accounts)
+        and all(isinstance(account, AccountStruct) and SameMapAsAccount(account) for account in accounts)
+    )
 
 
 def _wait_for_all_accounts_on_map(

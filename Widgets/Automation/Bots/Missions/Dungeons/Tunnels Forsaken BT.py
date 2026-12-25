@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from typing import Any
 import os
 import time
 
@@ -8,7 +9,12 @@ import PySystem
 import PyImGui
 
 from Py4GWCoreLib import Agent, AgentArray, GLOBAL_CACHE, Inventory, Map, Player, Routines, SharedCommandType
+from Py4GWCoreLib.py4gwcorelib_src.system_settings.name_obfuscation import display_account_name
 from Py4GWCoreLib.BottingTree import BottingTree
+from Py4GWCoreLib.routines_src.behaviourtrees_src.consumables import BTConsumables
+from Py4GWCoreLib.ImGui_src.types import Alignment
+from Py4GWCoreLib.py4gwcorelib_src.Color import Color
+from Py4GWCoreLib import ImGui
 from Py4GWCoreLib.Listeners import Listeners
 from Py4GWCoreLib.enums_src.GameData_enums import Range
 from Py4GWCoreLib.enums_src.Model_enums import ModelID
@@ -20,10 +26,16 @@ from Py4GWCoreLib.routines_src.behaviourtrees_src.constants.lists import (
     CONSET_UPKEEPS,
     CONSUMABLE_UPKEEPS as ALL_CONSUMABLE_UPKEEPS,
 )
-from Py4GWCoreLib.routines_src.behaviourtrees_src.items import BTItems
 from Py4GWCoreLib.routines_src.behaviourtrees_src.shared import BTShared
 from Sources.ApoSource.ApoBottingLib import wrappers as BT
-from Widgets.System.Messaging import get_inventory_count, reset_inventory_count, get_inventory_state, reset_inventory_state
+from Sources.Sky.ConsumableRestockUI import (
+    DEFAULT_RESTOCK_DEFAULTS,
+    DEFAULT_RESTOCK_ITEM_DEFINITIONS,
+    draw_restock_group_grid,
+    load_restock_quantities,
+    save_restock_quantities,
+)
+from Widgets.System.Messaging import get_inventory_state, reset_inventory_state
 
 TEXTURE = os.path.join(PySystem.Console.get_projects_path(), 'Assets', 'Textures', 'Module_Icons', 'forsaken.png')
 MODULE_ICON = "Assets\\Textures\\Module_Icons\\forsaken.png"
@@ -31,7 +43,7 @@ MODULE_NAME = 'Tunnels of the Forsaken BT'
 INI_PATH = 'Widgets/Automation/Bots/Missions/Dungeons/Tunnels Of The Forsaken BT'
 INI_FILENAME = 'Tunnels_Of_The_Forsaken_BT.ini'
 
-START_OUTPOST = 40  # Default/legacy start; 6-men mode selects Yak's Bend at runtime.
+START_OUTPOST = 40  # Default 4-player start; 6-player mode selects Yak's Bend at runtime.
 SURFACE_MAPS = (99, 103, 13, 102)
 DUNGEON_MAPS = (880, 881, 882)
 QUEST_ID = 0x5B5
@@ -39,10 +51,11 @@ GREAT_TEMPLE_OF_BALTHAZAR = 248
 ETERNAL_BLADE_MODEL_ID = 1045
 
 SUMMON_MODEL_IDS = (37810, 30209, 31155)
+MORALE_CON_MODEL_IDS = (int(ModelID.Four_Leaf_Clover.value), int(ModelID.Honeycomb.value))
 PCON_UPKEEPS = tuple(
     int(model_id)
     for model_id in ALL_CONSUMABLE_UPKEEPS
-    if int(model_id) not in CONSET_UPKEEPS
+    if int(model_id) not in CONSET_UPKEEPS and int(model_id) not in MORALE_CON_MODEL_IDS
 )
 CONSET_RESTOCK_ITEMS = tuple((int(model_id), 10) for model_id in CONSET_UPKEEPS)
 PCON_RESTOCK_ITEMS = tuple((int(model_id), 10) for model_id in PCON_UPKEEPS)
@@ -52,7 +65,6 @@ INVENTORY_BAG_IDS = frozenset((1, 2, 3, 4))
 ID_KIT_MODEL_IDS = (int(ModelID.Superior_Identification_Kit.value),)
 SALVAGE_KIT_MODEL_IDS = (int(ModelID.Superior_Salvage_Kit.value),)
 MERCHANT_RULES_WIDGET_NAME = "MerchantRules"
-INVENTORY_PLUS_WIDGET_NAME = "InventoryPlus"
 
 # Preferred non-Europe districts for multibox start travel, in fallback order.
 # China/Japan intentionally use English (0), matching Map.TravelToDistrict().
@@ -84,7 +96,10 @@ _restock_conset = True
 _activate_conset = True
 _restock_pcons = True
 _activate_pcons = True
+_restock_morale_cons = True
+_activate_morale_cons = True
 _use_summoning_stone = True
+_restock_quantities: dict[int, int] = dict(DEFAULT_RESTOCK_DEFAULTS)
 _auto_loot = True
 _inventory_maintenance_enabled = True
 _inventory_min_free_slots = 5
@@ -95,6 +110,9 @@ _runtime_consumables_enabled = True
 _runtime_looting_enabled = True
 _configured_consumable_upkeeps: tuple[int, ...] | None = None
 _inventory_status_snapshot: dict[str, dict[str, object]] = {}
+
+# Direct multibox PCon runtime state.
+PCON_USAGE_LOG = False
 
 # Persistent statistics.
 _total_runs = 0
@@ -120,7 +138,6 @@ _char_names: dict[str, str] = {}
 # Session-only statistics.
 _session_runs = 0
 _session_eternal_blades: dict[str, int] = {}
-_scramble_accounts = False
 _statistics_reset_pending = False
 
 # Active and most recently completed timings.
@@ -145,9 +162,10 @@ botting_tree: BottingTree | None = None
 
 
 def _load_settings() -> None:
+    global _restock_quantities
     global _settings_loaded
     global _use_hard_mode, _six_men, _restock_conset, _activate_conset
-    global _restock_pcons, _activate_pcons, _use_summoning_stone, _auto_loot
+    global _restock_pcons, _activate_pcons, _restock_morale_cons, _activate_morale_cons, _use_summoning_stone, _auto_loot
     global _inventory_maintenance_enabled, _inventory_min_free_slots
     global _inventory_min_id_kits, _inventory_min_salvage_kits
     global _runtime_looting_enabled
@@ -162,6 +180,8 @@ def _load_settings() -> None:
     _activate_conset = _settings.get_bool(_SETTINGS_SECTION, "ActivateConset", True)
     _restock_pcons = _settings.get_bool(_SETTINGS_SECTION, "RestockPcons", True)
     _activate_pcons = _settings.get_bool(_SETTINGS_SECTION, "ActivatePcons", True)
+    _restock_morale_cons = _settings.get_bool(_SETTINGS_SECTION, "RestockMoraleCons", _restock_pcons)
+    _activate_morale_cons = _settings.get_bool(_SETTINGS_SECTION, "ActivateMoraleCons", _activate_pcons)
     _use_summoning_stone = _settings.get_bool(_SETTINGS_SECTION, "UseSummoningStone", True)
     _auto_loot = _settings.get_bool(_SETTINGS_SECTION, "AutoLoot", True)
     _runtime_looting_enabled = _auto_loot
@@ -170,6 +190,7 @@ def _load_settings() -> None:
     _inventory_min_id_kits = max(0, _settings.get_int(_SETTINGS_SECTION, "InventoryMinIdKits", 1))
     _inventory_min_salvage_kits = max(0, _settings.get_int(_SETTINGS_SECTION, "InventoryMinSalvageKits", 2))
 
+    _restock_quantities = load_restock_quantities(_settings, _SETTINGS_SECTION)
     _settings_loaded = True
     _load_statistics()
 
@@ -181,13 +202,15 @@ def _save_settings() -> None:
     _settings.set(_SETTINGS_SECTION, "ActivateConset", _activate_conset)
     _settings.set(_SETTINGS_SECTION, "RestockPcons", _restock_pcons)
     _settings.set(_SETTINGS_SECTION, "ActivatePcons", _activate_pcons)
+    _settings.set(_SETTINGS_SECTION, "RestockMoraleCons", _restock_morale_cons)
+    _settings.set(_SETTINGS_SECTION, "ActivateMoraleCons", _activate_morale_cons)
     _settings.set(_SETTINGS_SECTION, "UseSummoningStone", _use_summoning_stone)
     _settings.set(_SETTINGS_SECTION, "AutoLoot", _auto_loot)
     _settings.set(_SETTINGS_SECTION, "InventoryMaintenanceEnabled", _inventory_maintenance_enabled)
     _settings.set(_SETTINGS_SECTION, "InventoryMinFreeSlots", _inventory_min_free_slots)
     _settings.set(_SETTINGS_SECTION, "InventoryMinIdKits", _inventory_min_id_kits)
     _settings.set(_SETTINGS_SECTION, "InventoryMinSalvageKits", _inventory_min_salvage_kits)
-
+    save_restock_quantities(_settings, _SETTINGS_SECTION, _restock_quantities)
 
 def _account_key(email: str) -> str:
     return str(email).replace("@", "_at_").replace(".", "_")
@@ -206,12 +229,7 @@ def _known_account_keys() -> list[str]:
 
 
 def _account_label(key: str) -> str:
-    if not _scramble_accounts:
-        return _char_names.get(key) or _display_email(key)
-
-    keys = _known_account_keys()
-    index = keys.index(key) + 1 if key in keys else 0
-    return f"Player {index}"
+    return display_account_name(_char_names.get(key), _display_email(key))
 
 
 def _statistics_accounts() -> list[object]:
@@ -511,56 +529,13 @@ def _local_eternal_blade_count() -> int:
     return int(GLOBAL_CACHE.Inventory.GetModelCount(ETERNAL_BLADE_MODEL_ID))
 
 
-def _shared_eternal_blade_count(account: object) -> int | None:
-    """Read the mirrored Eternal Blade count for one shared-memory account.
-
-    InventoryQuery remains available as a fallback, but the normal statistics
-    path should not depend on every remote client processing a request in time.
-    """
-    inventory_bags = getattr(account, "InventoryBags", None)
-    if inventory_bags is None:
-        return None
-
-    try:
-        bags = list(inventory_bags.iter_bags())
-    except Exception:
-        return None
-
-    # An account whose inventory mirror has not been published yet normally has
-    # no bags at all.  Once the bag structures exist, an empty inventory is a
-    # valid count of zero.
-    if not bags:
-        return None
-
-    total = 0
-    saw_slots_container = False
-    try:
-        for bag in bags:
-            slots = getattr(bag, "Slots", None)
-            if slots is None:
-                continue
-            saw_slots_container = True
-            for slot in slots:
-                model_id = int(getattr(slot, "ModelID", 0) or 0)
-                if model_id != int(ETERNAL_BLADE_MODEL_ID):
-                    continue
-                total += max(0, int(getattr(slot, "Quantity", 0) or 0))
-    except Exception:
-        return None
-
-    return total if saw_slots_container else None
-
-
 def _inventory_statistics_node(*, after_chest: bool) -> BehaviorTree:
     node_name = "Record Eternal Blade After Final Chest" if after_chest else "Snapshot Eternal Blades At Dungeon Entry"
     state: dict[str, object] = {
         "started": False,
         "local_email": "",
         "account_keys": [],
-        "pending": {},
-        "request_started_at": 0.0,
         "local_email_wait_started_at": 0.0,
-        "mirror_count": 0,
     }
 
     def _reset() -> None:
@@ -568,10 +543,7 @@ def _inventory_statistics_node(*, after_chest: bool) -> BehaviorTree:
             started=False,
             local_email="",
             account_keys=[],
-            pending={},
-            request_started_at=0.0,
             local_email_wait_started_at=0.0,
-            mirror_count=0,
         )
 
     def _start() -> bool:
@@ -587,8 +559,6 @@ def _inventory_statistics_node(*, after_chest: bool) -> BehaviorTree:
         _settings.set(section, local_key, _local_eternal_blade_count())
 
         account_keys = [local_key]
-        pending: dict[str, dict[str, str]] = {}
-        mirror_count = 0
 
         for account in _statistics_accounts():
             email = str(getattr(account, "AccountEmail", "") or "").strip()
@@ -599,25 +569,7 @@ def _inventory_statistics_node(*, after_chest: bool) -> BehaviorTree:
             if key not in account_keys:
                 account_keys.append(key)
 
-            mirrored_count = _shared_eternal_blade_count(account)
-            if mirrored_count is not None:
-                _settings.set(section, key, int(mirrored_count))
-                mirror_count += 1
-                continue
-
-            # Mirror unavailable: keep the existing InventoryQuery protocol as a
-            # fallback, but launch every remote request together so the timeout is
-            # global rather than 10 seconds per account.
-            reset_inventory_count(email, ETERNAL_BLADE_MODEL_ID, ETERNAL_BLADE_MODEL_ID)
-            _settings.set(section, key, -1)
-            GLOBAL_CACHE.ShMem.SendMessage(
-                local_email,
-                email,
-                SharedCommandType.InventoryQuery,
-                (float(ETERNAL_BLADE_MODEL_ID), float(ETERNAL_BLADE_MODEL_ID), 0.0, 0.0),
-                ("report_inventory_count",),
-            )
-            pending[email] = {"email": email, "key": key, "section": section}
+            _settings.set(section, key, GLOBAL_CACHE.ShMem.GetAccountInventoryModelCount(email, ETERNAL_BLADE_MODEL_ID))
 
         for key in account_keys:
             _eternal_blade_drops.setdefault(key, 0)
@@ -625,17 +577,7 @@ def _inventory_statistics_node(*, after_chest: bool) -> BehaviorTree:
         state["started"] = True
         state["local_email"] = local_email
         state["account_keys"] = account_keys
-        state["pending"] = pending
-        state["mirror_count"] = mirror_count
-        state["request_started_at"] = time.monotonic() if pending else 0.0
         state["local_email_wait_started_at"] = 0.0
-
-        if pending:
-            PySystem.Console.Log(
-                MODULE_NAME,
-                f"[Statistics] Eternal Blade snapshot: {mirror_count} remote account(s) read from shared inventory; {len(pending)} IPC fallback request(s) sent in parallel.",
-                PySystem.Console.MessageType.Info,
-            )
         return True
 
     def _finish() -> None:
@@ -687,28 +629,6 @@ def _inventory_statistics_node(*, after_chest: bool) -> BehaviorTree:
                     )
                     _reset()
                     return BehaviorTree.NodeState.SUCCESS
-
-            pending: dict[str, dict[str, str]] = state["pending"]
-            for email in list(pending):
-                request = pending[email]
-                count = int(get_inventory_count(email, ETERNAL_BLADE_MODEL_ID, ETERNAL_BLADE_MODEL_ID))
-                if count < 0:
-                    continue
-                _settings.set(str(request["section"]), str(request["key"]), count)
-                pending.pop(email, None)
-
-            if pending:
-                elapsed_ms = (time.monotonic() - float(state["request_started_at"] or 0.0)) * 1000.0
-                if elapsed_ms < _INVENTORY_QUERY_TIMEOUT_MS:
-                    return BehaviorTree.NodeState.RUNNING
-
-                for email, request in list(pending.items()):
-                    PySystem.Console.Log(
-                        MODULE_NAME,
-                        f"[Statistics] Eternal Blade inventory fallback timed out on {_account_label(str(request['key']))}.",
-                        PySystem.Console.MessageType.Warning,
-                    )
-                    pending.pop(email, None)
 
             _finish()
             _reset()
@@ -779,6 +699,42 @@ def _reset_total_overview_and_timings() -> None:
     )
 
 
+def _dungeon_consumable_upkeep(model_id: int, is_enabled: Callable[[], bool]) -> BehaviorTree:
+    """Run the library upkeep for one consumable, only on the dungeon levels.
+
+    BTConsumables.Upkeep owns the use decision, the effect and party-morale
+    checks and which party accounts are asked; this bot only decides whether
+    and where it runs.
+    """
+    service = BTConsumables.Upkeep(int(model_id))
+
+    def _tick(node: BehaviorTree.Node) -> BehaviorTree.NodeState:
+        if is_enabled() and _consumables_allowed():
+            service.blackboard = node.blackboard
+            if service.tick() != BehaviorTree.NodeState.RUNNING:
+                service.reset()
+        return BehaviorTree.NodeState.RUNNING
+
+    return BehaviorTree(
+        BehaviorTree.ActionNode(name=f"DungeonConsumableUpkeep({int(model_id)})", action_fn=_tick)
+    )
+
+
+def _configure_upkeep(tree: BottingTree, **upkeep_options: Any) -> None:
+    """Apply the library upkeep configuration, then add the dungeon-only PCon services."""
+    tree.Config.ConfigureUpkeep(**upkeep_options)
+    for model_id in PCON_UPKEEPS:
+        tree.AddUpkeepTree(
+            f"DungeonPcon{model_id}",
+            lambda model_id=model_id: _dungeon_consumable_upkeep(model_id, lambda: _activate_pcons),
+        )
+    for model_id in MORALE_CON_MODEL_IDS:
+        tree.AddUpkeepTree(
+            f"DungeonMoraleCon{model_id}",
+            lambda model_id=model_id: _dungeon_consumable_upkeep(model_id, lambda: _activate_morale_cons),
+        )
+
+
 def _consumables_allowed() -> bool:
     return (
         _runtime_consumables_enabled
@@ -789,13 +745,12 @@ def _consumables_allowed() -> bool:
 
 
 def _enabled_consumable_upkeeps() -> tuple[int, ...]:
-    if not _consumables_allowed():
+    """Return the conset upkeeps; PCons and morale cons are added by _configure_upkeep."""
+    if not _runtime_consumables_enabled:
         return ()
     enabled: list[int] = []
     if _activate_conset:
         enabled.extend(int(model_id) for model_id in CONSET_UPKEEPS)
-    if _activate_pcons:
-        enabled.extend(int(model_id) for model_id in PCON_UPKEEPS)
     return tuple(dict.fromkeys(enabled))
 
 
@@ -814,21 +769,23 @@ def _configure_runtime_upkeeps(
 
     if botting_tree is None:
         return
-
     enabled_consumables = _enabled_consumable_upkeeps()
-    botting_tree.Config.ConfigureUpkeep(
+    _configure_upkeep(botting_tree,
         looting_enabled=_runtime_looting_enabled,
         resurrection_scroll=True,
         auto_inventory_handler_enabled=True,
         consumable_upkeeps=enabled_consumables,
-        enable_party_wipe_recovery=False,
+        enable_party_wipe_recovery=True,
+        enable_nearest_shrine_recovery=True,
         heroai_state_logging=False,
     )
-    # ConfigureUpkeep rebuilds the service list, so reinstall the Forsaken-specific
-    # wipe recovery service every time runtime upkeep configuration changes.
-    botting_tree.AddServiceTree(
-        "ForsakenPartyWipeRecoveryService",
-        ForsakenPartyWipeRecoveryService,
+    botting_tree.EnsureSummoningStonePartyService(
+        enabled=lambda: _use_summoning_stone and _consumables_allowed(),
+        map_ids=(TUNNELS_L1, TUNNELS_L2, TUNNELS_L3),
+        initial_grace_ms=2_000,
+        attempt_interval_ms=5_000,
+        retry_cycle_delay_ms=15_000,
+        log=True,
     )
     _configured_consumable_upkeeps = enabled_consumables
 
@@ -839,9 +796,19 @@ def _sync_runtime_upkeeps() -> None:
 
 
 def _runtime_consumable_upkeep_node(enabled: bool) -> BehaviorTree:
+    """Enable or suspend conset and direct PCon upkeep at runtime."""
     def _apply(_node: BehaviorTree.Node) -> BehaviorTree.NodeState:
-        _configure_runtime_upkeeps(consumables_enabled=enabled)
+        if botting_tree is None:
+            return BehaviorTree.NodeState.FAILURE
+        if _runtime_consumables_enabled != bool(enabled):
+            _configure_runtime_upkeeps(consumables_enabled=enabled)
+            PySystem.Console.Log(
+                MODULE_NAME,
+                "Consumable upkeep resumed for the dungeon run." if enabled else "Consumable upkeep suspended during the end-of-dungeon sequence.",
+                PySystem.Console.MessageType.Info,
+            )
         return BehaviorTree.NodeState.SUCCESS
+
     return BehaviorTree(
         BehaviorTree.ActionNode(
             name="Resume Consumable Upkeep" if enabled else "Suspend Consumable Upkeep",
@@ -858,19 +825,89 @@ def _runtime_difficulty_node() -> BehaviorTree:
     )
 
 
+def _draw_restock_config() -> None:
+    global _restock_quantities
+
+    _load_settings()
+    changed = False
+
+    PyImGui.text("Restock targets per account")
+    PyImGui.text_wrapped(
+        "Set the target quantity shown below each icon. The same target is sent to "
+        "every account in the current party, and each account only withdraws what "
+        "it is missing from its own Xunlai storage. Set a target to 0 to disable "
+        "that item."
+    )
+    PyImGui.text_wrapped("Hover an icon for the item name, ModelID and current restock state.")
+
+    # Morale and personal PCons are controlled independently.
+    group_enabled = {
+        "Conset": bool(_restock_conset),
+        "Personal PCons": bool(_restock_pcons),
+        "Morale": bool(_restock_morale_cons),
+        "Summoning": bool(_use_summoning_stone),
+    }
+
+    groups: dict[str, list[tuple[str, int, int]]] = {}
+    for group, label, model_id, _setting_key, default in DEFAULT_RESTOCK_ITEM_DEFINITIONS:
+        groups.setdefault(group, []).append((label, int(model_id), int(default)))
+
+    for group in ("Conset", "Personal PCons", "Morale", "Summoning"):
+        items = groups.get(group, [])
+        if items and draw_restock_group_grid(
+            group,
+            items,
+            _restock_quantities,
+            group_enabled=group_enabled.get(group, True),
+            columns=4,
+            icon_size=48.0,
+        ):
+            changed = True
+
+    PyImGui.separator()
+    PyImGui.text_wrapped(
+        "The group switches in the Config tab control whether Conset, PCons and "
+        "Summoning Stones are included in the restock step. Disabling a group "
+        "keeps its saved per-item targets."
+    )
+
+    if changed:
+        _save_settings()
+
+
 def _runtime_restock_node() -> BehaviorTree:
     def _build(_node: BehaviorTree.Node) -> BehaviorTree:
-        items: list[tuple[int, int]] = []
+        enabled_models: set[int] = set()
         if _restock_conset:
-            items.extend(CONSET_RESTOCK_ITEMS)
+            enabled_models.update(int(model_id) for model_id in CONSET_UPKEEPS)
         if _restock_pcons:
-            items.extend(PCON_RESTOCK_ITEMS)
+            enabled_models.update(int(model_id) for model_id in PCON_UPKEEPS)
+        if _restock_morale_cons:
+            enabled_models.update(int(model_id) for model_id in MORALE_CON_MODEL_IDS)
         if _use_summoning_stone:
-            items.extend(SUMMON_RESTOCK_ITEMS)
+            enabled_models.update(int(model_id) for model_id in SUMMON_MODEL_IDS)
+
+        items = [
+            (model_id, max(0, int(_restock_quantities.get(model_id, default))))
+            for _group, _label, model_id, _setting_key, default in DEFAULT_RESTOCK_ITEM_DEFINITIONS
+            if model_id in enabled_models
+            and max(0, int(_restock_quantities.get(model_id, default))) > 0
+        ]
         if not items:
-            return BT.Succeeder("Restock Disabled")
-        return BT.RestockItemsFromList(tuple(items), allow_missing=True)
-    return BT.Subtree(name="Restock Selected Supplies", subtree_fn=_build)
+            return BT.Succeeder("RestockDisabled")
+
+        return BTShared.RestockItems(
+            items,
+            party_only=True,
+            include_self=True,
+            allow_missing=True,
+            refs_blackboard_prefix="tunnels_restock_item",
+            timeout_ms=30_000,
+            poll_interval_ms=100,
+            log=True,
+        )
+
+    return BT.Subtree(name="Restock Selected Consumables", subtree_fn=_build)
 
 
 def _inventory_accounts() -> list[object]:
@@ -894,7 +931,8 @@ def _inventory_accounts() -> list[object]:
 def _shared_account_label(account: object) -> str:
     agent_data = getattr(account, "AgentData", None)
     character_name = str(getattr(agent_data, "CharacterName", "") or "").strip()
-    return character_name or str(getattr(account, "AccountEmail", "") or "Unknown account")
+    fallback = str(getattr(account, "AccountEmail", "") or "Unknown account")
+    return display_account_name(character_name, fallback)
 
 
 def _inventory_target_accounts() -> list[tuple[str, str]]:
@@ -907,7 +945,7 @@ def _inventory_target_accounts() -> list[tuple[str, str]]:
             targets.append((email, _shared_account_label(account)))
     local_email = str(Player.GetAccountEmail() or "").strip()
     if local_email and local_email not in seen:
-        targets.append((local_email, str(Player.GetName() or local_email)))
+        targets.append((local_email, display_account_name(str(Player.GetName() or ""), local_email)))
     return targets
 
 
@@ -1148,10 +1186,8 @@ def InventoryCheckAndMaintenance() -> BehaviorTree:
             BT.Sequence(
                 name=f"Inventory Maintenance Attempt {attempt}",
                 children=[
-                    _send_widget_state(INVENTORY_PLUS_WIDGET_NAME, False, f"{key}_inventoryplus_off"),
                     _send_widget_state(MERCHANT_RULES_WIDGET_NAME, True, f"{key}_merchant_on"),
                     _run_merchant_rules(key),
-                    _send_widget_state(INVENTORY_PLUS_WIDGET_NAME, True, f"{key}_inventoryplus_on"),
                     BT.Wait(INVENTORY_SNAPSHOT_SETTLE_MS),
                     _query_all_inventory_states_node(f"Refresh Inventory Attempt {attempt}"),
                     _inventory_is_healthy_node(f"Inventory Healthy After Attempt {attempt}"),
@@ -1181,26 +1217,6 @@ def InventoryCheckAndMaintenance() -> BehaviorTree:
     return BT.Selector(name="Optional Inventory Maintenance", children=[disabled, enabled])
 
 
-def UseAvailableSummoningStone(level_key: str) -> BehaviorTree:
-    def _build(_node: BehaviorTree.Node) -> BehaviorTree:
-        if not _use_summoning_stone or not _consumables_allowed():
-            return BT.Succeeder("Summoning Stone Disabled")
-        recipients = _inventory_recipient_emails()
-        if not recipients:
-            return BT.Succeeder("No Summoning Stone Recipients")
-        return BTShared.SendAndWait(
-            command=SharedCommandType.UseSummoningStone,
-            recipients=recipients,
-            include_self=True,
-            refs_blackboard_key=f"{MODULE_NAME}_summon_{level_key}_refs",
-            timeout_ms=10_000,
-            poll_interval_ms=100,
-            log=True,
-        )
-    return BT.Subtree(name=f"Use Summoning Stone {level_key}", subtree_fn=_build)
-
-
-
 def _on_map_or_skip(
     name: str,
     map_id: int,
@@ -1228,7 +1244,7 @@ def _on_map_or_skip(
 
 def _draw_run_config() -> None:
     global _use_hard_mode, _six_men, _restock_conset, _activate_conset
-    global _restock_pcons, _activate_pcons, _use_summoning_stone, _auto_loot
+    global _restock_pcons, _activate_pcons, _restock_morale_cons, _activate_morale_cons, _use_summoning_stone, _auto_loot
     global _inventory_maintenance_enabled, _inventory_min_free_slots
     global _inventory_min_id_kits, _inventory_min_salvage_kits
 
@@ -1253,6 +1269,18 @@ def _draw_run_config() -> None:
             changed = True
             upkeep_changed = upkeep_changed or affects_upkeep
 
+
+    PyImGui.separator()
+    PyImGui.text("Morale consumables (party-wide)")
+    morale_restock = PyImGui.checkbox("Restock morale cons from storage", _restock_morale_cons)
+    if morale_restock != _restock_morale_cons:
+        _restock_morale_cons = morale_restock
+        changed = True
+    morale_active = PyImGui.checkbox("Activate / maintain morale cons", _activate_morale_cons)
+    if morale_active != _activate_morale_cons:
+        _activate_morale_cons = morale_active
+        changed = True
+    PyImGui.text_wrapped("Four-Leaf Clover below 100 morale; Honeycomb below 110. Independent of personal PCons.")
     PyImGui.separator()
     new = PyImGui.checkbox("Run MerchantRules when inventory is low", _inventory_maintenance_enabled)
     if new != _inventory_maintenance_enabled:
@@ -1282,7 +1310,7 @@ def _draw_run_config() -> None:
 def _draw_statistics() -> None:
     from Py4GWCoreLib import Color
 
-    global _scramble_accounts, _statistics_reset_pending
+    global _statistics_reset_pending
 
     _load_statistics()
     if _refresh_character_names():
@@ -1326,7 +1354,6 @@ def _draw_statistics() -> None:
     PyImGui.separator()
     PyImGui.spacing()
 
-    _scramble_accounts = PyImGui.checkbox("Hide Account Names", _scramble_accounts)
 
     session_eternal = sum(_session_eternal_blades.values())
     total_eternal = sum(_eternal_blade_drops.values())
@@ -1843,6 +1870,7 @@ def _keystone_point_steps(
             run = BT.Sequence(
                 name=name,
                 children=[
+                    BottingTree.EnableCombatTree(),
                     KeystoneAwareVanquish(point, f"{name} Combat"),
                     PickupKeystone(allow_missing_after_drop=allow_missing_after_drop),
                 ],
@@ -1941,329 +1969,9 @@ SIX_MEN_BREACH_ROUTE = [
 L1_OPENING = [Vec2f(-13102.00, -6841.00), Vec2f(-11660.00, -7585.00), Vec2f(-7836.00, -9115.00)]
 L1_KEY_ROUTE = [Vec2f(-9672.00, -3286.00), Vec2f(-11186.00, -1788.00), Vec2f(-10727.00, -304.00), Vec2f(-8618.00, 3132.00),]
 L2_ROUTE = [Vec2f(-2196.00, 12191.00), Vec2f(1228.00, 16292.00), Vec2f(-764.00, 17454.00), Vec2f(-643.00, 20296.00), Vec2f(-2584.00, 21152.00), Vec2f(-3558.00, 21554.00), Vec2f(-3788.00, 21873.00), Vec2f(-6974.00, 20808.00), Vec2f(-9017.00, 21345.00), Vec2f(-9967,21872),Vec2f(-11685,21978),  Vec2f(-16238.00, 17982.00), Vec2f(-16724.00, 15846.00), Vec2f(-13865.00, 17135.00), Vec2f(-12848.00, 18506.00), Vec2f(-10956.00, 19044.00), Vec2f(-9889.00, 18907.00), Vec2f(-8953.00, 18720.00), Vec2f(-7921.00, 18913.00), Vec2f(-7456.00, 18718.00), Vec2f(-6272.00, 17188.00), Vec2f(-5910.00, 14892.00), Vec2f(-7177.00, 13320.00), Vec2f(-10482.00, 14259.00), Vec2f(-10816.00, 15686.00), Vec2f(-12402.00, 15310.00), Vec2f(-14553.00, 12670.00), Vec2f(-16047.00, 10162.00), Vec2f(-16759.00, 7708.00), Vec2f(-16748.00, 5350.00)]
-L3_ROUTE_A = [Vec2f(-11162.00, 3309.00), Vec2f(-10127.00, 2505.00), Vec2f(-17353.00, -952.00), Vec2f(-16397.00, -3496.00), Vec2f(-15176.00, -3768.00), Vec2f(-13875.00, -4543.00), Vec2f(-14111.00, -6232.00), Vec2f(-13875.00, -4543.00), Vec2f(-10724.00, -3552.00)]
+L3_ROUTE_A = [Vec2f(-11162.00, 3309.00), Vec2f(-10127.00, 2505.00), Vec2f(-17353.00, -952.00), Vec2f(-16397.00, -3496.00), Vec2f(-15176.00, -3768.00), Vec2f(-13875.00, -4543.00), Vec2f(-14111.00, -6232.00), Vec2f(-13875.00, -4543.00), Vec2f(-12599.00, -5454.00), Vec2f(-10724.00, -3552.00)]
 L3_ROUTE_B = [Vec2f(-9820.00, -2108.00), Vec2f(-8166.00, 1081.00), Vec2f(-5090.00, -78.00), Vec2f(-6212.00, -2777.00)]
 L3_BOSS_ROUTE = [Vec2f(-7771.00, -6279.00), Vec2f(-11025.00, -7480.00), Vec2f(-12939.00, -8238.00), Vec2f(-13836.00, -8918.00),]
-
-
-def _shrine_resume_candidates(map_id: int) -> list[tuple[str, Vec2f]]:
-    """Return route planner steps that are safe anchors after a shrine revival."""
-    if map_id == TUNNELS_L1:
-        return [
-            *[(f"Level 1 Opening - Point {index:02d}", point) for index, point in enumerate(L1_OPENING, start=1)],
-            *[(
-                f"Level 1 Elemental Keystone Route - Point {index:02d}",
-                point,
-            ) for index, point in enumerate(L1_KEY_ROUTE, start=1)],
-        ]
-
-    if map_id == TUNNELS_L2:
-        return [
-            (f"Level 2 Route - Point {index:02d}", point)
-            for index, point in enumerate(L2_ROUTE, start=1)
-        ]
-
-    if map_id == TUNNELS_L3:
-        return [
-            *[(f"Level 3 Route A - Point {index:02d}", point) for index, point in enumerate(L3_ROUTE_A, start=1)],
-            *[(f"Level 3 Door Approach - Point {index:02d}", point) for index, point in enumerate(L3_ROUTE_B, start=1)],
-            *[(f"Level 3 Boss Route - Point {index:02d}", point) for index, point in enumerate(L3_BOSS_ROUTE, start=1)],
-        ]
-
-    return []
-
-
-def _nearest_shrine_resume_step(
-    map_id: int,
-    position: tuple[float, float],
-    failed_step_name: str,
-) -> tuple[str, float]:
-    """Pick the closest already-reached planner waypoint to the current shrine."""
-    candidates = _shrine_resume_candidates(map_id)
-    if not candidates:
-        return "", float("inf")
-
-    # Never jump forward past the planner step where the wipe happened.
-    # This keeps quest/door progression safe even when another route section is
-    # geometrically close on the other side of a wall.
-    planner_names: list[str] = []
-    if botting_tree is not None:
-        try:
-            planner_names = list(botting_tree.GetNamedPlannerStepNames() or [])
-        except Exception:
-            planner_names = []
-
-    if planner_names and failed_step_name in planner_names:
-        failed_index = planner_names.index(failed_step_name)
-        eligible: list[tuple[str, Vec2f]] = []
-        for step_name, point in candidates:
-            try:
-                if planner_names.index(step_name) <= failed_index:
-                    eligible.append((step_name, point))
-            except ValueError:
-                continue
-        if eligible:
-            candidates = eligible
-
-    px, py = float(position[0]), float(position[1])
-
-    def _distance_sq(candidate: tuple[str, Vec2f]) -> float:
-        point = candidate[1]
-        dx = float(point.x) - px
-        dy = float(point.y) - py
-        return dx * dx + dy * dy
-
-    step_name, point = min(candidates, key=_distance_sq)
-    distance = _distance_sq((step_name, point)) ** 0.5
-    return step_name, distance
-
-
-def ForsakenPartyWipeRecoveryService() -> BehaviorTree:
-    """Resume a shrine wipe from the route step nearest to the resurrection shrine."""
-    state: dict[str, object] = {
-        "active": False,
-        "mode": "",
-        "failed_step_name": "",
-        "restart_step_name": "",
-        "last_return_ms": 0.0,
-        "player_was_dead": False,
-        "player_dead_pos": None,
-    }
-
-    def _log(message: str, message_type=PySystem.Console.MessageType.Info) -> None:
-        PySystem.Console.Log("ForsakenWipeRecovery", message, message_type)
-
-    def _resolve_current_step(node: BehaviorTree.Node) -> str:
-        step_name = str(node.blackboard.get("current_step_name", "") or "")
-        if step_name:
-            return step_name
-        return str(node.blackboard.get("last_active_planner_step_name", "") or "")
-
-    def _reset_state(node: BehaviorTree.Node) -> None:
-        state["active"] = False
-        state["mode"] = ""
-        state["failed_step_name"] = ""
-        state["restart_step_name"] = ""
-        state["last_return_ms"] = 0.0
-        state["player_was_dead"] = False
-        state["player_dead_pos"] = None
-        node.blackboard["party_wipe_recovery_active"] = False
-        node.blackboard["party_wipe_recovery_mode"] = ""
-        node.blackboard["party_wipe_recovery_step_name"] = ""
-
-    def _player_is_alive() -> bool:
-        player_id = int(Player.GetAgentID() or 0)
-        return bool(player_id > 0 and Agent.IsValid(player_id) and not Agent.IsDead(player_id))
-
-    def _can_resume_in_explorable() -> bool:
-        return bool(
-            Map.IsMapReady()
-            and Map.IsExplorable()
-            and GLOBAL_CACHE.Party.IsPartyLoaded()
-            and _player_is_alive()
-        )
-
-    def _can_resume_from_outpost() -> bool:
-        return bool(
-            Map.IsMapReady()
-            and Map.IsOutpost()
-            and GLOBAL_CACHE.Party.IsPartyLoaded()
-        )
-
-    def _detect_revive_teleport() -> bool:
-        player_id = int(Player.GetAgentID() or 0)
-        if player_id <= 0 or not Agent.IsValid(player_id):
-            return False
-
-        current_pos = Agent.GetXY(player_id)
-        is_dead = bool(Agent.IsDead(player_id))
-
-        if is_dead:
-            if not bool(state["player_was_dead"]):
-                state["player_was_dead"] = True
-                state["player_dead_pos"] = current_pos
-                return False
-
-            death_pos = state["player_dead_pos"]
-            if death_pos:
-                dx = float(current_pos[0]) - float(death_pos[0])
-                dy = float(current_pos[1]) - float(death_pos[1])
-                if dx * dx + dy * dy > float(Range.Spellcast.value) ** 2:
-                    # Some GW revive flows move the dead agent to the shrine one
-                    # frame before it becomes alive. Keep the new shrine position.
-                    state["player_dead_pos"] = current_pos
-                    return True
-            return False
-
-        if not bool(state["player_was_dead"]):
-            return False
-
-        state["player_was_dead"] = False
-        death_pos = state["player_dead_pos"]
-        state["player_dead_pos"] = None
-        if not death_pos:
-            return False
-
-        dx = float(current_pos[0]) - float(death_pos[0])
-        dy = float(current_pos[1]) - float(death_pos[1])
-        return dx * dx + dy * dy > float(Range.Spellcast.value) ** 2
-
-    def _begin_recovery(node: BehaviorTree.Node, mode: str) -> None:
-        from Py4GWCoreLib.py4gwcorelib_src.ActionQueue import ActionQueueManager
-
-        failed_step_name = _resolve_current_step(node)
-        state["active"] = True
-        state["mode"] = mode
-        state["failed_step_name"] = failed_step_name
-        state["restart_step_name"] = failed_step_name
-        state["last_return_ms"] = 0.0
-
-        node.blackboard["party_wipe_recovery_active"] = True
-        node.blackboard["party_wipe_recovery_mode"] = mode
-        node.blackboard["party_wipe_recovery_step_name"] = failed_step_name
-
-        ActionQueueManager().ResetAllQueues()
-
-        if mode == "defeated":
-            _log(
-                f"Party defeated. Waiting for outpost before restarting '{failed_step_name}'.",
-                PySystem.Console.MessageType.Warning,
-            )
-        else:
-            _log(
-                f"Recoverable wipe on '{failed_step_name}'. Waiting for shrine revival.",
-                PySystem.Console.MessageType.Warning,
-            )
-
-    def _resolve_shrine_restart(node: BehaviorTree.Node) -> str:
-        player_id = int(Player.GetAgentID() or 0)
-        if player_id <= 0 or not Agent.IsValid(player_id):
-            return str(state["failed_step_name"] or "")
-
-        map_id = int(Map.GetMapID() or 0)
-        shrine_pos = Agent.GetXY(player_id)
-        failed_step_name = str(state["failed_step_name"] or "")
-        step_name, distance = _nearest_shrine_resume_step(
-            map_id,
-            shrine_pos,
-            failed_step_name,
-        )
-
-        if step_name:
-            _log(
-                f"Shrine at ({shrine_pos[0]:.0f}, {shrine_pos[1]:.0f}) -> "
-                f"nearest safe resume '{step_name}' ({distance:.0f} units).",
-                PySystem.Console.MessageType.Success,
-            )
-            return step_name
-
-        _log(
-            f"No shrine resume waypoint resolved on map {map_id}; falling back to '{failed_step_name}'.",
-            PySystem.Console.MessageType.Warning,
-        )
-        return failed_step_name
-
-    def _request_restart(node: BehaviorTree.Node, *, shrine: bool) -> bool:
-        if shrine:
-            step_name = _resolve_shrine_restart(node)
-        else:
-            step_name = str(state["restart_step_name"] or state["failed_step_name"] or "")
-
-        if not step_name:
-            _log("Recovery completed but no planner step could be resolved.", PySystem.Console.MessageType.Warning)
-            return False
-
-        state["restart_step_name"] = step_name
-        node.blackboard["party_wipe_recovery_step_name"] = step_name
-        node.blackboard["current_step_name"] = step_name
-        node.blackboard["last_active_planner_step_name"] = step_name
-        node.blackboard["restart_step_name_request"] = step_name
-
-        # A wipe can happen while the special L2 wall passage has CombatTree
-        # disabled. Always restore combat before the resumed planner step starts.
-        node.blackboard["combat_enabled_request"] = True
-        return True
-
-    def _tick(node: BehaviorTree.Node) -> BehaviorTree.NodeState:
-        # SetNamedPlannerSteps always installs the Core recovery service. Keep it
-        # suppressed so it cannot restart the stale pre-wipe planner step; this
-        # Forsaken-specific service owns both shrine and outpost recovery.
-        node.blackboard["party_wipe_recovery_suppressed"] = True
-
-        now = time.monotonic() * 1000.0
-        revived_at_shrine = _detect_revive_teleport()
-        party_wiped = bool(Routines.Checks.Party.IsPartyWiped())
-        party_defeated = bool(GLOBAL_CACHE.Party.IsPartyDefeated())
-
-        if not bool(state["active"]):
-            if not (party_wiped or party_defeated or revived_at_shrine):
-                node.blackboard["party_wipe_recovery_active"] = False
-                return BehaviorTree.NodeState.RUNNING
-
-            recovery_mode = "defeated" if party_defeated else "shrine"
-            _begin_recovery(node, recovery_mode)
-
-            # The service can first notice the wipe on the same frame as the
-            # shrine teleport. Resolve from the actual shrine position directly.
-            if recovery_mode == "shrine" and revived_at_shrine and _can_resume_in_explorable():
-                restarted = _request_restart(node, shrine=True)
-                _reset_state(node)
-                return BehaviorTree.NodeState.SUCCESS if restarted else BehaviorTree.NodeState.FAILURE
-
-            return BehaviorTree.NodeState.RUNNING
-
-        if party_defeated and state["mode"] != "defeated":
-            state["mode"] = "defeated"
-            _log(
-                "Recoverable wipe became a party defeat; switching to outpost recovery.",
-                PySystem.Console.MessageType.Warning,
-            )
-
-        node.blackboard["party_wipe_recovery_active"] = True
-        node.blackboard["party_wipe_recovery_mode"] = str(state["mode"] or "")
-        node.blackboard["party_wipe_recovery_step_name"] = str(
-            state["restart_step_name"] or state["failed_step_name"] or ""
-        )
-
-        if state["mode"] == "shrine":
-            if _can_resume_from_outpost():
-                state["mode"] = "defeated"
-                node.blackboard["party_wipe_recovery_mode"] = "defeated"
-                _log(
-                    "Party returned to an outpost during shrine recovery; switching to outpost recovery.",
-                    PySystem.Console.MessageType.Warning,
-                )
-            else:
-                shrine_recovery_complete = bool(
-                    revived_at_shrine
-                    or (not party_wiped and _can_resume_in_explorable())
-                )
-                if shrine_recovery_complete:
-                    restarted = _request_restart(node, shrine=True)
-                    _reset_state(node)
-                    return BehaviorTree.NodeState.SUCCESS if restarted else BehaviorTree.NodeState.FAILURE
-
-                return BehaviorTree.NodeState.RUNNING
-
-        if _can_resume_from_outpost():
-            restarted = _request_restart(node, shrine=False)
-            _reset_state(node)
-            return BehaviorTree.NodeState.SUCCESS if restarted else BehaviorTree.NodeState.FAILURE
-
-        if now - float(state["last_return_ms"] or 0.0) >= 1000.0:
-            GLOBAL_CACHE.Party.ReturnToOutpost()
-            state["last_return_ms"] = now
-            _log("Requesting return to outpost after party defeat.")
-
-        return BehaviorTree.NodeState.RUNNING
-
-    return BehaviorTree(
-        BehaviorTree.ActionNode(
-            name="Forsaken Party Wipe Recovery",
-            action_fn=_tick,
-            aftercast_ms=0,
-        )
-    )
 
 
 def _map_guarded_point(
@@ -2318,12 +2026,18 @@ def _vanquish_point_steps(
             point: Vec2f=point,
             name: str=name,
         ) -> BehaviorTree:
-            child = BT.VanquishNode(
-                [point],
-                name=name,
-                clear_area_radius=clear_area_radius,
-                pause_on_combat=pause_on_combat,
-                log=False,
+            child = BT.Sequence(
+                name=f"{name} - Combat Enabled",
+                children=[
+                    BottingTree.EnableCombatTree(),
+                    BT.VanquishNode(
+                        [point],
+                        name=name,
+                        clear_area_radius=clear_area_radius,
+                        pause_on_combat=pause_on_combat,
+                        log=False,
+                    ),
+                ],
             )
             return _map_guarded_point(
                 name=name,
@@ -2498,7 +2212,7 @@ def PrepareRun() -> BehaviorTree:
                 ),
             ),
             InventoryCheckAndMaintenance(),
-            BT.CreateParty(hero_ids=[24,25],multibox_invite=True, timeout_ms=30_000, log=True),
+            BT.CreateParty(multibox_invite=True, timeout_ms=30_000, log=True),
             BT.AbandonQuest(quest_id=QUEST_ID, multi_account=True, include_self=True, timeout_ms=10_000, log=True),
             _runtime_difficulty_node(),
             _runtime_restock_node(),
@@ -2558,11 +2272,11 @@ def Level1_Start() -> BehaviorTree:
     run = BT.Sequence(
         name="Tunnels Level 1 Start",
         children=[
+            _runtime_consumable_upkeep_node(True),
             _mark_run_start_node(),
             _inventory_statistics_node(after_chest=False),
             ResetKeystoneCombatPolicy(),
             ResolveKeystoneCombatPolicy(),
-            UseAvailableSummoningStone("l1"),
             BT.AddModelToLootWhitelist(ELEMENTAL_KEYSTONE_MODEL_ID),
             BT.Move(Vec2f(-15247, -5785), pause_on_combat=False, log=False),
         ],
@@ -2620,7 +2334,6 @@ def Level2_Start() -> BehaviorTree:
         children=[
             # Safety restore in case a previous interrupted wall passage left combat disabled.
             BottingTree.EnableCombatTree(),
-            UseAvailableSummoningStone("l2"),
         ],
     )
     return _on_map_or_skip(
@@ -2654,7 +2367,6 @@ def Level3_Start() -> BehaviorTree:
         children=[
             BT.IsCurrentMap(map_id=TUNNELS_L3, log=True),
             BT.AddModelToLootWhitelist(BOSS_KEY_MODEL_ID),
-            UseAvailableSummoningStone("l3"),
         ],
     )
 
@@ -2681,14 +2393,12 @@ def Level3_OpenDoor() -> BehaviorTree:
 
 
 def Level3_FinishRun() -> BehaviorTree:
-    """Finish the dungeon through reward/chest handling only."""
+    """Collect the dungeon reward and finish timing immediately before the chest."""
     return BT.Sequence(
         name="Level 3 Reward And Chest",
         children=[
             BT.WaitForClearEnemiesInArea(-13836.00, -8918.00, stable_clear_ms=2000, log=True),
-            _record_run_end_node(),
             BT.IsCurrentMap(map_id=TUNNELS_L3, log=True),
-            _runtime_consumable_upkeep_node(False),
             BT.MoveAndDialog(
                 Vec2f(-16098, -8626),
                 dialog_id=0x85B507,
@@ -2699,6 +2409,8 @@ def Level3_FinishRun() -> BehaviorTree:
             BT.InteractTargetAndSendDialog(0x85B507, multi_account=True, log=True),
             BT.SendDialog(0x85B507, multi_account=True, log=True),
             BT.WaitForQuestCleared(QUEST_ID, timeout_ms=15_000),
+            _record_run_end_node(),
+            _runtime_consumable_upkeep_node(False),
             BT.MoveAndInteractWithGadget(
                 pos=Vec2f(-16066, -8370),
                 search_distance=2_500.0,
@@ -2804,17 +2516,22 @@ def InitializeBot() -> BehaviorTree:
 
 
 def _configure_botting_tree(tree: BottingTree) -> None:
-    tree.Config.ConfigureUpkeep(
+    _configure_upkeep(tree,
         looting_enabled=_auto_loot,
         resurrection_scroll=True,
         auto_inventory_handler_enabled=True,
         consumable_upkeeps=_enabled_consumable_upkeeps(),
-        enable_party_wipe_recovery=False,
+        enable_party_wipe_recovery=True,
+        enable_nearest_shrine_recovery=True,
         heroai_state_logging=False,
     )
-    tree.AddServiceTree(
-        "ForsakenPartyWipeRecoveryService",
-        ForsakenPartyWipeRecoveryService,
+    tree.EnsureSummoningStonePartyService(
+        enabled=lambda: _use_summoning_stone and _consumables_allowed(),
+        map_ids=(TUNNELS_L1, TUNNELS_L2, TUNNELS_L3),
+        initial_grace_ms=2_000,
+        attempt_interval_ms=5_000,
+        retry_cycle_delay_ms=15_000,
+        log=True,
     )
 
 
@@ -2835,6 +2552,79 @@ def ensure_botting_tree() -> BottingTree:
     return botting_tree
 
 
+def tooltip() -> None:
+    """Tunnels of the Forsaken overview and author credits."""
+    PyImGui.set_next_window_size((600, 0))
+    PyImGui.begin_tooltip()
+
+    title_color = Color(255, 200, 100, 255)
+    ImGui.image(MODULE_ICON, (32, 32))
+    PyImGui.same_line(0, 10)
+    ImGui.push_font("Regular", 20)
+    ImGui.text_aligned(
+        MODULE_NAME,
+        alignment=Alignment.MidLeft,
+        color=title_color.color_tuple,
+        height=32,
+    )
+    ImGui.pop_font()
+
+    PyImGui.spacing()
+    PyImGui.spacing()
+    PyImGui.separator()
+    PyImGui.spacing()
+
+    PyImGui.text_wrapped(
+        "A complete multibox BottingTree expedition through Tunnels of the Forsaken. "
+        "Choose the standard four-player departure from Piken Square or the "
+        "six-player approach from Yak's Bend. The bot travels to the dungeon, "
+        "clears all three levels, completes the quest, opens the final chest "
+        "and returns the party to its selected starting outpost."
+    )
+    PyImGui.spacing()
+
+    PyImGui.text_colored("Features:", title_color.to_tuple_normalized())
+    PyImGui.bullet_text(
+        "Supports four-player and six-player multibox runs, with dedicated "
+        "surface travel for the Yak's Bend start."
+    )
+    PyImGui.bullet_text(
+        "Follows detailed BottingTree checkpoints through all three dungeon levels, "
+        "including combat routes and level transitions."
+    )
+    PyImGui.bullet_text(
+        "Handles the Elemental Keystone route, dungeon door interactions "
+        "and the final boss approach."
+    )
+    PyImGui.bullet_text(
+        "Offers Normal/Hard Mode, consets, personal PCons, independently managed "
+        "morale consumables and summoning stones."
+    )
+    PyImGui.bullet_text(
+        "Includes per-item restock quantities and multibox MerchantRules inventory "
+        "maintenance with configurable free-slot and kit thresholds."
+    )
+    PyImGui.bullet_text(
+        "Tracks full-run and floor timings, including the optional Yak's Bend "
+        "surface journey, plus Eternal Blade drops by account."
+    )
+    PyImGui.bullet_text(
+        "Collects the dungeon reward, records final-chest drops and prepares "
+        "the next automated run."
+    )
+    PyImGui.spacing()
+
+    PyImGui.text_colored("Credits:", title_color.to_tuple_normalized())
+    PyImGui.bullet_text(
+        "Tunnels of the Forsaken BottingTree implementation and multibox automation: Sky (Oo SKY oO)."
+    )
+    PyImGui.bullet_text(
+        "Built on Py4GW and the BottingTree framework by Apo and contributors."
+    )
+
+    PyImGui.end_tooltip()
+
+
 def main() -> None:
     global initialized
     if not initialized:
@@ -2845,8 +2635,8 @@ def main() -> None:
     _sync_runtime_upkeeps()
     tree.tick()
     tree.UI.draw_window(icon_path=TEXTURE,
-        main_child_dimensions=(430, 390),
-        extra_tabs=[("Statistics", _draw_statistics), ("Config", _draw_run_config)],
+        main_child_dimensions=(550, 390),
+        extra_tabs=[("Statistics", _draw_statistics), ("Config", _draw_run_config), ("Restock", _draw_restock_config)],
     )
 
 

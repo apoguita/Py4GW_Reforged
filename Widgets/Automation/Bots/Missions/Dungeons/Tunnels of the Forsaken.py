@@ -7,8 +7,11 @@ from typing import Callable
 import PySystem
 import PyImGui
 
+from Py4GWCoreLib.GlobalCache.shared_memory_src.AccountStruct import AccountStruct
+from Py4GWCoreLib.HeroAI.utils import SameMapAsAccount
 from Py4GWCoreLib.BottingTree import BottingTree
 from Py4GWCoreLib.py4gwcorelib_src.Settings import Settings
+from Py4GWCoreLib.Map import Map
 from Py4GWCoreLib.Player import Player
 from Py4GWCoreLib.GlobalCache import GLOBAL_CACHE
 from Py4GWCoreLib.Inventory import Inventory
@@ -24,6 +27,7 @@ from Py4GWCoreLib.routines_src.behaviourtrees_src.constants import *
 from Py4GWCoreLib.routines_src.behaviourtrees_src.composite import BTComposite
 from Py4GWCoreLib.routines_src.behaviourtrees_src.shared import BTShared
 from Py4GWCoreLib.routines_src.behaviourtrees_src.items import BTItems
+from Py4GWCoreLib.routines_src.behaviourtrees_src.consumables import BTConsumables
 from Sources.ApoSource.ApoBottingLib import wrappers as BT
 from Py4GWCoreLib.enums import Range
 from Py4GWCoreLib.enums_src.Model_enums import ModelID
@@ -69,7 +73,6 @@ SUMMON_RESTOCK_ITEMS: tuple[tuple[int, int], ...] = tuple(((model_id, 10) for mo
 ID_KIT_MODEL_IDS = (int(ModelID.Identification_Kit.value), int(ModelID.Superior_Identification_Kit.value))
 SALVAGE_KIT_MODEL_IDS = (int(ModelID.Expert_Salvage_Kit.value),)
 MERCHANT_RULES_WIDGET_NAME = "MerchantRules"
-INVENTORY_PLUS_WIDGET_NAME = "InventoryPlus"
 INVENTORY_MAINTENANCE_RETRY_COUNT = 2
 INVENTORY_SNAPSHOT_SETTLE_MS = 2_000
 INVENTORY_MERCHANT_TIMEOUT_MS = 240_000
@@ -251,7 +254,7 @@ def UseAvailableSummoningStone() -> BehaviorTree:
     stone_attempts = [
         BT.Sequence(
             name=f'Use Summoning Stone {model_id}',
-            children=[BTItems.HasItemQuantity(int(model_id), 1), BTItems.UseConsumable(int(model_id))],
+            children=[BTItems.HasItemQuantity(int(model_id), 1), BTConsumables.Use(int(model_id))],
         )
         for model_id in SUMMON_MODEL_IDS
     ]
@@ -1009,14 +1012,8 @@ def _set_local_auto_inventory_handler(enabled: bool) -> BehaviorTree:
     return BehaviorTree(BehaviorTree.ActionNode(name="Enable Local Auto Inventory Handler" if enabled else "Disable Local Auto Inventory Handler", action_fn=_set, aftercast_ms=0))
 
 
-def _restore_inventoryplus_after_merchant(attempt_key: str) -> BehaviorTree:
-    return BT.Sequence(
-        name="Restore InventoryPlus After MerchantRules",
-        children=[
-            _send_widget_state(INVENTORY_PLUS_WIDGET_NAME, enabled=True, refs_key=f"{attempt_key}_enable_inventoryplus_refs"),
-            _set_local_auto_inventory_handler(True),
-        ],
-    )
+def _restore_local_auto_inventory_after_merchant(_attempt_key: str) -> BehaviorTree:
+    return _set_local_auto_inventory_handler(True)
 
 
 def _run_merchant_rules(attempt_key: str) -> BehaviorTree:
@@ -1041,10 +1038,10 @@ def _run_merchant_rules(attempt_key: str) -> BehaviorTree:
         )
 
         return BT.Selector(
-            name="Execute MerchantRules And Restore InventoryPlus",
+            name="Execute MerchantRules And Restore Local Auto Inventory Handler",
             children=[
-                BT.Sequence(name="MerchantRules Completed", children=[execute, _restore_inventoryplus_after_merchant(attempt_key)]),
-                BT.Sequence(name="Restore InventoryPlus After MerchantRules Failure", children=[_restore_inventoryplus_after_merchant(f"{attempt_key}_failure"), BehaviorTree(BehaviorTree.FailerNode(name="Propagate MerchantRules Failure"))]),
+                BT.Sequence(name="MerchantRules Completed", children=[execute, _restore_local_auto_inventory_after_merchant(attempt_key)]),
+                BT.Sequence(name="Restore Local Auto Inventory Handler After MerchantRules Failure", children=[_restore_local_auto_inventory_after_merchant(f"{attempt_key}_failure"), BehaviorTree(BehaviorTree.FailerNode(name="Propagate MerchantRules Failure"))]),
             ],
         )
 
@@ -1058,7 +1055,6 @@ def _inventory_maintenance_attempt(attempt_number: int) -> BehaviorTree:
         children=[
             BT.LogMessage(message=f"Inventory maintenance attempt {attempt_number}/{INVENTORY_MAINTENANCE_RETRY_COUNT}.", module_name=MODULE_NAME),
             _set_local_auto_inventory_handler(False),
-            _send_widget_state(INVENTORY_PLUS_WIDGET_NAME, enabled=False, refs_key=f"{attempt_key}_disable_inventoryplus_refs"),
             _send_widget_state(MERCHANT_RULES_WIDGET_NAME, enabled=True, refs_key=f"{attempt_key}_enable_merchant_rules_refs"),
             BT.Wait(1_000),
             _run_merchant_rules(attempt_key),
@@ -1087,13 +1083,6 @@ def _stop_for_inventory_failure_node() -> BehaviorTree:
                         fn(True)
                     except Exception:
                         pass
-
-            sender_email = str(Player.GetAccountEmail() or "").strip()
-            for account in _all_active_accounts():
-                receiver_email = str(getattr(account, "AccountEmail", "") or "").strip()
-                if not sender_email or not receiver_email:
-                    continue
-                GLOBAL_CACHE.ShMem.SendMessage(sender_email, receiver_email, SharedCommandType.EnableWidget, (0.0, 0.0, 0.0, 0.0), (INVENTORY_PLUS_WIDGET_NAME, "", "", ""))
 
             if botting_tree is not None:
                 fn = getattr(botting_tree, "Pause", None)
@@ -1322,15 +1311,13 @@ def _all_active_accounts() -> list[object]:
     return unique
 
 
-def _account_map_id(account: object) -> int:
-    agent_data = getattr(account, "AgentData", None)
-    map_data = getattr(agent_data, "Map", None)
-    return int(getattr(map_data, "MapID", 0) or 0)
-
-
 def _all_accounts_on_map(map_id: int) -> bool:
     accounts = _all_active_accounts()
-    return bool(accounts) and all(_account_map_id(a) == int(map_id) for a in accounts)
+    return (
+        int(Map.GetMapID() or 0) == int(map_id)
+        and bool(accounts)
+        and all(isinstance(account, AccountStruct) and SameMapAsAccount(account) for account in accounts)
+    )
 
 
 def _wait_for_all_accounts_on_map(map_id: int, *, name: str, timeout_ms: int = 60000) -> BehaviorTree:

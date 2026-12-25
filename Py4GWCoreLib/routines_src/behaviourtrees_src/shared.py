@@ -540,6 +540,58 @@ class BTShared:
         )
 
     @staticmethod
+    def EqualizeGold(
+        target_gold: int,
+        *,
+        deposit_all: bool = True,
+        party_only: bool = True,
+        include_self: bool = True,
+        refs_blackboard_key: str = "equalize_gold_refs",
+        timeout_ms: int = 15000,
+        poll_interval_ms: int = 100,
+        log: bool = False,
+    ) -> BehaviorTree:
+        """Leave ``target_gold`` on the character of every selected account.
+
+        Each receiver runs Messaging's ``WithdrawGold`` handler, which deposits the
+        excess over the target and withdraws from storage when the character is short.
+        With ``party_only=True`` recipients are limited to the local in-game party,
+        including the local client when requested.
+        """
+        target = max(0, int(target_gold))
+
+        def _build(_node: BehaviorTree.Node) -> BehaviorTree:
+            recipients = (
+                _account_emails_in_local_party(include_self=include_self)
+                if party_only
+                else None
+            )
+            if party_only and not recipients:
+                return BehaviorTree(
+                    BehaviorTree.ActionNode(
+                        name="EqualizeGoldNoRecipients",
+                        action_fn=lambda _inner: BehaviorTree.NodeState.SUCCESS,
+                    )
+                )
+            return BTShared.SendAndWait(
+                command=SharedCommandType.WithdrawGold,
+                params=(float(target), float(int(deposit_all)), 0.0, 0.0),
+                recipients=recipients,
+                include_self=include_self,
+                refs_blackboard_key=refs_blackboard_key,
+                timeout_ms=timeout_ms,
+                poll_interval_ms=poll_interval_ms,
+                log=log,
+            )
+
+        return BehaviorTree(
+            BehaviorTree.SubtreeNode(
+                name="EqualizeGoldOnParty",
+                subtree_fn=_build,
+            )
+        )
+
+    @staticmethod
     def ResignAllAccounts(
         refs_blackboard_key: str = "shared_refs",
         timeout_ms: int = 15000,
@@ -1307,3 +1359,28 @@ class BTShared:
 
         invite_tree.root.reset = _reset_single_state
         return invite_tree
+
+
+def _hero_ai_hold_owner():
+    """Messaging owns the HeroAI snapshot; return its module or raise if it is not loaded."""
+    from Py4GWCoreLib.py4gwcorelib_src.WidgetManager import get_widget_handler
+
+    widget = get_widget_handler().get_widget_info("Messaging")
+    owner = widget.module if widget is not None else None
+    if owner is None or not callable(getattr(owner, "AcquireHeroAIHold", None)):
+        raise RuntimeError("Messaging's HeroAI hold owner is unavailable")
+    return owner
+
+
+def acquire_hero_ai_lease(account_email: str, owner: str, lease_ms: int) -> None:
+    """Switch HeroAI off for ``account_email`` until released or until the lease runs out.
+
+    Call it again with the same ``owner`` to renew. If the holder stops renewing (script
+    toggled off, crash, missed reset), Messaging restores HeroAI once ``lease_ms`` passes.
+    """
+    _hero_ai_hold_owner().AcquireHeroAIHold(account_email, owner, int(lease_ms))
+
+
+def release_hero_ai_lease(account_email: str, owner: str) -> None:
+    """Release a lease taken with ``acquire_hero_ai_lease`` and restore HeroAI."""
+    _hero_ai_hold_owner().ReleaseHeroAIHold(account_email, owner)

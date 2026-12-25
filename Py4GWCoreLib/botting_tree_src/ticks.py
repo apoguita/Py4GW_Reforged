@@ -5,6 +5,7 @@ import PySystem
 
 from ..GlobalCache import GLOBAL_CACHE
 from ..Routines import Routines
+from ..UIManager import UIManager
 from ..py4gwcorelib_src.BehaviorTree import BehaviorTree
 from .account_config import BottingTreeAccountConfig
 from .enums import HeroAIStatus, PlannerStatus
@@ -24,7 +25,7 @@ class _BottingTreeTicksHost(Protocol):
 
     def SetMultiAccount(self, multi_account: bool, *, apply_runtime: bool = True) -> bool: ...
     def SetIsolationEnabled(self, enabled: bool) -> bool: ...
-    def SetHeadlessHeroAIEnabled(self, enabled: bool, *, reset_runtime: bool = True) -> None: ...
+    def SetHeadlessHeroAIEnabled(self, enabled: bool, *, reset_runtime: bool = True, sync_followers: bool = True) -> None: ...
     def IsHeadlessHeroAIEnabled(self) -> bool: ...
     def SetCombatEnabled(self, enabled: bool) -> bool: ...
     def IsCombatEnabled(self) -> bool: ...
@@ -61,8 +62,13 @@ class BottingTreeTicksMixin:
 
         requested_enabled = bb.pop('headless_heroai_enabled_request', None)
         requested_reset_runtime = bool(bb.pop('headless_heroai_reset_runtime_request', True))
+        requested_sync_followers = bool(bb.pop('headless_heroai_sync_followers_request', True))
         if isinstance(requested_enabled, bool):
-            self.SetHeadlessHeroAIEnabled(requested_enabled, reset_runtime=requested_reset_runtime)
+            self.SetHeadlessHeroAIEnabled(
+                requested_enabled,
+                reset_runtime=requested_reset_runtime,
+                sync_followers=requested_sync_followers,
+            )
         bb['headless_heroai_enabled'] = self.IsHeadlessHeroAIEnabled()
         if self.started and not self.paused and self.IsHeadlessHeroAIEnabled():
             self._disable_heroai_widget_for_headless()
@@ -121,6 +127,26 @@ class BottingTreeTicksMixin:
             bb['HEROAI_STATUS'] = HeroAIStatus.DISABLED.value
             bb['HEROAI_SUCCESS'] = False
             bb['HEROAI_BUILD_CONTRACT'] = ''
+            self.headless_heroai.reset()
+            return BehaviorTree.NodeState.RUNNING
+
+        # Never let HeroAI resume combat while an NPC dialog is still open.
+        # Planner/dialog steps must remain free to continue, so this guard lives
+        # in the HeroAI tick instead of blocking MoveAndDialog/SendDialog.
+        if UIManager.IsNPCDialogVisible():
+            if self._should_log_heroai_state('npc_dialog'):
+                PySystem.Console.Log(
+                    'BottingTree',
+                    'HeroAI paused because an NPC dialog is open.',
+                    PySystem.Console.MessageType.Info,
+                )
+            self._last_heroai_state = 'npc_dialog'
+            bb['COMBAT_ACTIVE'] = False
+            bb['LOOTING_ACTIVE'] = False
+            bb['PAUSE_MOVEMENT'] = False
+            bb['HEROAI_STATUS'] = HeroAIStatus.NPC_DIALOG.value
+            bb['HEROAI_SUCCESS'] = False
+            bb['HEROAI_BUILD_CONTRACT'] = self.headless_heroai.GetBuildContractName()
             self.headless_heroai.reset()
             return BehaviorTree.NodeState.RUNNING
 
@@ -187,7 +213,16 @@ class BottingTreeTicksMixin:
     def _tick_planner(self: _BottingTreeTicksHost, node: BehaviorTree.Node) -> BehaviorTree.NodeState:
         bb = node.blackboard
 
+        def _mark_planner_suspended() -> None:
+            # One generation per interruption of the planner tick stream.
+            if not bb.get('planner_policy_suspended', False):
+                bb['MOVE_WATCHDOG_PAUSE_EPOCH'] = int(
+                    bb.get('MOVE_WATCHDOG_PAUSE_EPOCH', 0) or 0
+                ) + 1
+            bb['planner_policy_suspended'] = True
+
         if not self.started or self.paused:
+            _mark_planner_suspended()
             bb['PLANNER_STATUS'] = PlannerStatus.IDLE.value
             bb['PLANNER_OWNER'] = PlannerStatus.OWNER_PLANNER.value
             return BehaviorTree.NodeState.RUNNING
@@ -201,6 +236,7 @@ class BottingTreeTicksMixin:
             or Routines.Checks.Party.IsPartyWiped()
             or GLOBAL_CACHE.Party.IsPartyDefeated()
         ):
+            _mark_planner_suspended()
             bb['PLANNER_STATUS'] = 'PAUSED: Party wipe recovery'
             bb['PLANNER_OWNER'] = PlannerStatus.OWNER_PLANNER.value
             return BehaviorTree.NodeState.RUNNING
@@ -216,7 +252,18 @@ class BottingTreeTicksMixin:
                 or Routines.Checks.Party.IsPartyMemberDead()
             )
         ):
+            _mark_planner_suspended()
             bb['PLANNER_STATUS'] = 'PAUSED: Party member recovery'
+            bb['PLANNER_OWNER'] = PlannerStatus.OWNER_PLANNER.value
+            return BehaviorTree.NodeState.RUNNING
+
+        # The fight leash walks the player back to its spot; no route movement may pull the other way.
+        if (
+            'FightLeashService' in self.GetServiceTreeNames()
+            and bool(bb.get('fight_leash_active', False))
+        ):
+            _mark_planner_suspended()
+            bb['PLANNER_STATUS'] = 'PAUSED: Fight leash'
             bb['PLANNER_OWNER'] = PlannerStatus.OWNER_PLANNER.value
             return BehaviorTree.NodeState.RUNNING
 
@@ -239,11 +286,7 @@ class BottingTreeTicksMixin:
                 else PlannerStatus.PAUSED_ON_LOOTING.value
             )
             bb['PLANNER_OWNER'] = PlannerStatus.OWNER_HEROAI.value
-            # Publish one epoch per suspension, not one increment per frame.
-            # Consumers may use this to recognize an interrupted tick stream.
-            if not bb.get('planner_policy_suspended', False):
-                bb['MOVE_WATCHDOG_PAUSE_EPOCH'] = int(bb.get('MOVE_WATCHDOG_PAUSE_EPOCH', 0) or 0) + 1
-            bb['planner_policy_suspended'] = True
+            _mark_planner_suspended()
             return BehaviorTree.NodeState.RUNNING
 
         bb.pop('planner_policy_suspended', None)
