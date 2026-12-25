@@ -16,7 +16,7 @@ Use the direction and header together. The executable contains 674 distinct pair
 
 ## Client behavior labels
 
-Ghidra analysis supports **202 descriptive labels** among the 222 records without a dictionary name. The other 20 remain unidentified. These labels describe the observed client code. They are not original protocol symbols. The two dictionary columns below remain unchanged.
+Ghidra analysis supports **209 descriptive labels** among the 222 records without a dictionary name. The other 13 remain unidentified. These labels describe the observed client code. They are not original protocol symbols. The two dictionary columns below remain unchanged.
 
 | Direction | Header | Descriptive label | Evidence from the client |
 |---|---|---|---|
@@ -102,6 +102,7 @@ Ghidra analysis supports **202 descriptive labels** among the 222 records withou
 | StoC | `0x0078` (120) | `HERO_UNLOCK_LIST_NOTIFICATION` | The handler transforms a counted list into records for an event handled by the hero unlock interface. |
 | StoC | `0x0079` (121) | `HERO_POOL_VALUE_UPDATE` | The handler finds an existing hero in the pool and writes the supplied value to a separate field from the enable and disable flag before notifying listeners. |
 | StoC | `0x007A` (122) | `SERVER_HINT` | The handler passes a hint ID and content to a UI routine that rejects client-only hint IDs. |
+| StoC | `0x007B` (123) | `HINT_QUEUE_DISMISS_BY_ID` | The same queue that receives server hints looks up the child by the supplied ID and removes it or starts its dismissal. |
 | StoC | `0x007C` (124) | `WORLD_CHARACTER_SUMMARY_INPUT` | The handler stores a world value that the character summary builder reads and passes into summary construction. Its specific meaning is unresolved. |
 | StoC | `0x0087` (135) | `PLAYER_COMPOSITE_REBUILD` | The client releases existing handles in an indexed slot, creates a player composite and applies a counted series of component updates. |
 | StoC | `0x0088` (136) | `PLAYER_COMPOSITE_RELEASE` | The handler checks the same slot array used by the composite builder and releases and clears both handles if present. |
@@ -123,6 +124,7 @@ Ghidra analysis supports **202 descriptive labels** among the 222 records withou
 | StoC | `0x00B4` (180) | `PET_RENAME` | PetRename resolves the pet by agent and copies the new name into its record. |
 | StoC | `0x00BE` (190) | `PLAYER_AGENT_RERENDER_NOTIFICATION` | The client issues the model rerender event when the supplied agent ID matches the local player agent lookup. |
 | StoC | `0x00BF` (191) | `SCORE_DATA_APPEND` | The handler appends a counted block to the buffer consumed by the score finalization and time slice routines. |
+| StoC | `0x00C0` (192) | `SCORE_SUMMARY_WINDOW` | The game view passes the event data to the score summary controller when it creates the window. |
 | StoC | `0x00C1` (193) | `SCORE_DATA_FINALIZATION` | The handler passes two fields and buffered data into the score routine, then releases and clears the staging state. |
 | StoC | `0x00C7` (199) | `VENDOR_WINDOW_INLINE_LIST` | The handler copies a counted inline list and passes it with two values to the same vendor window notification that can consume the merchant item buffer. |
 | StoC | `0x00C8` (200) | `VENDOR_WINDOW_THREE_VALUES` | The client supplies three packet values to the shared vendor window event and leaves the optional field empty. |
@@ -161,6 +163,7 @@ Ghidra analysis supports **202 descriptive labels** among the 222 records withou
 | StoC | `0x0132` (306) | `GUILD_TRANSACTION_RESULT` | The handler forwards two packet values through the same result notification that guild transaction callers use for local validation failures. |
 | StoC | `0x0133` (307) | `GUILD_MAP_TRANSFER_VALUE_UPDATE` | Zero clears a guild context value. Other updates retain the greater value. The client copies it into both immediate and pending map transition records. |
 | StoC | `0x0136` (310) | `BOOK_WINDOW_VALUE_NOTIFICATION` | The book window handles this event, checks the supplied value and performs a lookup when it is nonzero. |
+| StoC | `0x0137` (311) | `BOOK_WINDOW_TOGGLE` | The game view finds or creates the book window and forwards both values. The controller closes the current book on a matching ID or loads the requested book. |
 | StoC | `0x013B` (315) | `ITEM_FILE_DEFINITION_ENTRY` | The item file table routine processes an indexed file definition from the packet and tracks the entry in its collection. |
 | StoC | `0x013C` (316) | `WEAPON_SET_SWAP_CANCEL_NOTIFICATION` | For one status value the handler reports a cancellation with the second packet field to the weapon bar. |
 | StoC | `0x0142` (322) | `INVENTORY_RELEASE` | The client looks up the inventory by key, clears the active reference if it matches and releases the inventory and its entries. |
@@ -175,6 +178,9 @@ Ghidra analysis supports **202 descriptive labels** among the 222 records withou
 | StoC | `0x015C` (348) | `EQUIPMENT_SPECIFICATION_UPDATE` | The handler copies a counted list into equipment state and calls the equipment specification routine. |
 | StoC | `0x015E` (350) | `ITEM_FILE_REFERENCE` | The item handler checks a file ID, reports the type on failure and forwards the file reference with the item data. |
 | StoC | `0x0168` (360) | `AGENT_VIEW_LINK_QUEUE` | The client looks up the second ID and queues the ID pair in separate lists for character and gadget views. |
+| StoC | `0x0169` (361) | `ITEM_UPGRADE_DIALOG_OPEN` | The view builds the dialog parameters from stored state and opens the inventory upgrade window, replacing an existing instance. |
+| StoC | `0x016A` (362) | `ITEM_UPGRADE_FOLLOW_UP` | The view saves the second event value and invokes the item upgrade routine with stored IDs. That routine checks the upgrade item before submitting a request. |
+| StoC | `0x016B` (363) | `ITEM_UPGRADE_DIALOG_DISMISS` | The view looks up the same inventory upgrade window and closes it if the frame passes its state check. |
 | StoC | `0x0172` (370) | `TOURNAMENT_ENTRY_REMOVAL` | The tournament routine clears the selected entry and decrements the collection count. |
 | StoC | `0x0173` (371) | `TOURNAMENT_STATE_RESET` | The tournament routine looks up an entry, clears its state and notifies the client. |
 | StoC | `0x0174` (372) | `TOURNAMENT_TIMED_RECORD` | The handler assembles a record, computes a time value against the client clock and passes the result to the tournament manager. |
@@ -187,6 +193,7 @@ Ghidra analysis supports **202 descriptive labels** among the 222 records withou
 | StoC | `0x0182` (386) | `MISSION_CLOCK_TEXT_AND_FLAG` | The handler replaces the clock text, changes one flag and sends the same display event as the mission clock initializer. |
 | StoC | `0x0183` (387) | `MISSION_CONFIG_SCALAR_ENTRY` | The mission configuration routine stores a single value in a new entry and links it into the configuration collection. |
 | StoC | `0x0184` (388) | `MISSION_CONFIG_TEXT_ENTRY` | The parallel configuration routine copies a bounded wide string into the entry before linking it. |
+| StoC | `0x018C` (396) | `CHAPTER_SELECTION_WINDOW` | When the window is absent, the view creates it and forwards the value. Its controller populates the chapter dropdown and uses the supplied selection to rebuild the list. |
 | StoC | `0x0192` (402) | `MISSION_FEAT_RECORD_UPDATE` | The mission feat routine constructs a composite key and looks up or creates a record for the incoming data. |
 | StoC | `0x0193` (403) | `MISSION_FEAT_STATE_AND_TIMESTAMP` | The handler looks up a mission feat by the same composite key, sets its state, records the time and posts a notification when found. |
 | StoC | `0x019A` (410) | `CHARACTER_MAP_AND_DISTRICT_STATE` | The client sets the player number, district, language and observer map fields. A branch also sets the current map ID and type. |
@@ -242,11 +249,8 @@ The following handlers dispatch distinct UI events. The table describes what rea
 | StoC ID | Data passed to the UI |
 |---|---|
 | 22 | A reference to the data immediately after the header |
-| 123, 365, 396 | One copied 32-bit value each |
-| 192 | Three values interleaved with two references into the record |
-| 311, 361 | Two consecutive 32-bit values each |
-| 362 | Five 32-bit values. The handler skips the third word after the header. |
-| 363, 364 | Neither handler passes event data. Each selects a different event. |
+| 364 | No event data |
+| 365 | One copied 32-bit value |
 
 ## Evidence and limits
 
