@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TypedDict
+from typing import Any, TypedDict
 
 from collections.abc import Callable, Sequence
 import os
@@ -20,11 +20,11 @@ from Py4GWCoreLib import (
     SharedCommandType,
 )
 from Py4GWCoreLib.BottingTree import BottingTree
+from Py4GWCoreLib.routines_src.behaviourtrees_src.consumables import BTConsumables
 from Py4GWCoreLib.ImGui_src.types import Alignment
 from Py4GWCoreLib import ImGui
 from Py4GWCoreLib.py4gwcorelib_src.Color import Color
 from Py4GWCoreLib.Listeners import Listeners
-from Py4GWCoreLib.enums import CONSUMABLE_MODELID_TO_EFFECT_NAME
 from Py4GWCoreLib.enums_src.GameData_enums import Range
 from Py4GWCoreLib.enums_src.Model_enums import ModelID
 from Py4GWCoreLib.enums_src.Player_enums import PlayerStatus
@@ -46,7 +46,7 @@ from Sources.Sky.ConsumableRestockUI import (
     load_restock_quantities,
     save_restock_quantities,
 )
-from Widgets.System.Messaging import get_inventory_count, reset_inventory_count, get_inventory_state, reset_inventory_state
+from Widgets.System.Messaging import get_inventory_state, reset_inventory_state
 
 
 class _InventoryStatus(TypedDict):
@@ -73,18 +73,10 @@ class _InventoryQueryState(TypedDict):
     started_at: float
 
 
-class _ScytheRequest(TypedDict):
-    email: str
-    key: str
-    section: str
-
-
 class _ScytheSnapshotState(TypedDict):
     started: bool
     local_email: str
     account_keys: list[str]
-    pending: dict[str, _ScytheRequest]
-    request_started_at: float
     local_email_wait_started_at: float
 
 
@@ -364,9 +356,6 @@ _inventory_status_snapshot: dict[str, _InventoryStatus] = {}
 _runtime_consumables_enabled = True
 _configured_consumable_upkeeps: tuple[int, ...] | None = None
 
-_PCON_DIRECT_DISPATCH_INTERVAL_MS = 650
-_pcon_direct_index = 0
-_pcon_direct_last_dispatch_ms = 0
 
 # Staff state, adapted from Shards torch handling.
 _MARTIAL_PRIMARY_PROFESSIONS = {
@@ -652,7 +641,7 @@ def _configure_runtime_upkeeps() -> None:
 
     enabled_consumables = _enabled_consumable_upkeeps()
 
-    botting_tree.Config.ConfigureUpkeep(
+    _configure_upkeep(botting_tree,
         looting_enabled=True,
         resurrection_scroll=True,
         auto_inventory_handler_enabled=True,
@@ -1110,36 +1099,6 @@ def _inventory_count(model_id: int) -> int:
     return int(GLOBAL_CACHE.Inventory.GetModelCount(int(model_id)))
 
 
-def _shared_inventory_count(account: object, model_id: int) -> int | None:
-    inventory_bags = getattr(account, "InventoryBags", None)
-    if inventory_bags is None:
-        return None
-
-    try:
-        bags = list(inventory_bags.iter_bags())
-    except Exception:
-        return None
-
-    if not bags:
-        return None
-
-    wanted = int(model_id)
-    total = 0
-    saw_slots_container = False
-
-    try:
-        for bag in bags:
-            slots = getattr(bag, "Slots", None)
-            if slots is None:
-                continue
-            saw_slots_container = True
-            for slot in slots:
-                if int(getattr(slot, "ModelID", 0) or 0) == wanted:
-                    total += max(0, int(getattr(slot, "Quantity", 0) or 0))
-    except Exception:
-        return None
-
-    return total if saw_slots_container else None
 
 
 def _inventory_statistics_node(*, after_chest: bool) -> BehaviorTree:
@@ -1152,8 +1111,6 @@ def _inventory_statistics_node(*, after_chest: bool) -> BehaviorTree:
         "started": False,
         "local_email": "",
         "account_keys": [],
-        "pending": {},
-        "request_started_at": 0.0,
         "local_email_wait_started_at": 0.0,
     }
 
@@ -1161,8 +1118,6 @@ def _inventory_statistics_node(*, after_chest: bool) -> BehaviorTree:
         state["started"] = False
         state["local_email"] = ""
         state["account_keys"] = []
-        state["pending"] = {}
-        state["request_started_at"] = 0.0
         state["local_email_wait_started_at"] = 0.0
 
     def _tracking_disabled() -> bool:
@@ -1202,8 +1157,8 @@ def _inventory_statistics_node(*, after_chest: bool) -> BehaviorTree:
         _settings.set(section, local_key, _inventory_count(model_id))
 
         account_keys = [local_key]
-        pending: dict[str, _ScytheRequest] = {}
 
+        # Other accounts' counts come from the shared-memory inventory mirror.
         for account in _shared_accounts():
             email = str(getattr(account, "AccountEmail", "") or "").strip()
             if not email or email == local_email:
@@ -1213,25 +1168,11 @@ def _inventory_statistics_node(*, after_chest: bool) -> BehaviorTree:
             if key not in account_keys:
                 account_keys.append(key)
 
-            mirrored_count = _shared_inventory_count(account, model_id)
-            if mirrored_count is not None:
-                _settings.set(section, key, int(mirrored_count))
-                continue
-
-            reset_inventory_count(email, model_id, model_id)
-            _settings.set(section, key, -1)
-            GLOBAL_CACHE.ShMem.SendMessage(
-                local_email,
-                email,
-                SharedCommandType.InventoryQuery,
-                (float(model_id), float(model_id), 0.0, 0.0),
-                ("report_inventory_count",),
+            _settings.set(
+                section,
+                key,
+                int(GLOBAL_CACHE.ShMem.GetAccountInventoryModelCount(email, model_id)),
             )
-            pending[email] = {
-                "email": email,
-                "key": key,
-                "section": section,
-            }
 
         for key in account_keys:
             _scythe_drops.setdefault(key, 0)
@@ -1239,8 +1180,6 @@ def _inventory_statistics_node(*, after_chest: bool) -> BehaviorTree:
         state["started"] = True
         state["local_email"] = local_email
         state["account_keys"] = account_keys
-        state["pending"] = pending
-        state["request_started_at"] = time.monotonic() if pending else 0.0
         state["local_email_wait_started_at"] = 0.0
         return True
 
@@ -1321,40 +1260,6 @@ def _inventory_statistics_node(*, after_chest: bool) -> BehaviorTree:
                     _reset()
                     return BehaviorTree.NodeState.SUCCESS
 
-            pending: dict[str, _ScytheRequest] = state["pending"]
-            model_id = int(INSECTOID_SCYTHE_MODEL_ID)
-
-            for email in list(pending):
-                request = pending[email]
-                count = int(get_inventory_count(email, model_id, model_id))
-                if count < 0:
-                    continue
-
-                _settings.set(
-                    str(request["section"]),
-                    str(request["key"]),
-                    count,
-                )
-                pending.pop(email, None)
-
-            if pending:
-                elapsed_ms = (
-                    time.monotonic() - float(state["request_started_at"] or 0.0)
-                ) * 1000.0
-                if elapsed_ms < _INVENTORY_QUERY_TIMEOUT_MS:
-                    return BehaviorTree.NodeState.RUNNING
-
-                for email, request in list(pending.items()):
-                    PySystem.Console.Log(
-                        MODULE_NAME,
-                        (
-                            "[Statistics] Insectoid Scythe inventory query timed "
-                            f"out on {_account_label(str(request['key']))}."
-                        ),
-                        PySystem.Console.MessageType.Warning,
-                    )
-                    pending.pop(email, None)
-
             _finish()
             _reset()
             return BehaviorTree.NodeState.SUCCESS
@@ -1379,40 +1284,13 @@ def _inventory_statistics_node(*, after_chest: bool) -> BehaviorTree:
 
 def _shared_inventory_model_counts(account: object) -> dict[int, int] | None:
     """Return per-ModelID counts from the shared-memory inventory mirror."""
-    inventory_bags = getattr(account, "InventoryBags", None)
-    if inventory_bags is None:
+    email = str(getattr(account, "AccountEmail", "") or "").strip()
+    if not email:
         return None
-
-    try:
-        bags = list(inventory_bags.iter_bags())
-    except Exception:
-        return None
-
-    if not bags:
-        return None
-
     counts: dict[int, int] = {}
-    saw_slots_container = False
-    try:
-        for bag in bags:
-            bag_id = int(getattr(bag, "BagID", 0) or 0)
-            if bag_id not in INVENTORY_BAG_IDS:
-                continue
-
-            slots = getattr(bag, "Slots", None)
-            if slots is None:
-                continue
-
-            saw_slots_container = True
-            for slot in slots:
-                model_id = int(getattr(slot, "ModelID", 0) or 0)
-                quantity = max(0, int(getattr(slot, "Quantity", 0) or 0))
-                if model_id > 0 and quantity > 0:
-                    counts[model_id] = counts.get(model_id, 0) + quantity
-    except Exception:
-        return None
-
-    return counts if saw_slots_container else None
+    for _bag_id, _slot, model_id, quantity in GLOBAL_CACHE.ShMem.GetAccountInventoryEntries(email):
+        counts[int(model_id)] = counts.get(int(model_id), 0) + int(quantity)
+    return counts
 
 
 def _chest_model_discovery_node(*, after_chest: bool) -> BehaviorTree:
@@ -2552,394 +2430,45 @@ def StartupInventoryCheck() -> BehaviorTree:
     )
 
 
-
-# =============================================================================
-# Active multibox accounts / PCons
-# =============================================================================
-
-def _pcon_account_map_tuple(
-    account: object,
-) -> tuple[int, int, int, int]:
-    map_obj = getattr(
-        getattr(account, "AgentData", None),
-        "Map",
-        None,
-    )
-    return (
-        int(
-            getattr(account, "MapID", 0)
-            or getattr(map_obj, "MapID", 0)
-            or 0
-        ),
-        int(
-            getattr(account, "MapRegion", 0)
-            or getattr(map_obj, "Region", 0)
-            or 0
-        ),
-        int(
-            getattr(account, "MapDistrict", 0)
-            or getattr(map_obj, "District", 0)
-            or 0
-        ),
-        int(
-            getattr(account, "MapLanguage", 0)
-            or getattr(map_obj, "Language", 0)
-            or 0
-        ),
-    )
-
-
-def _pcon_account_party_id(account: object) -> int:
-    return int(
-        getattr(
-            getattr(account, "AgentPartyData", None),
-            "PartyID",
-            0,
-        )
-        or 0
-    )
-
-
-def _active_party_emails() -> list[str]:
-    local_email = str(
-        Player.GetAccountEmail() or ""
-    ).strip()
-
-    if not local_email:
-        return []
-
-    try:
-        local_account = (
-            GLOBAL_CACHE.ShMem.GetAccountDataFromEmail(
-                local_email
-            )
-        )
-    except Exception:
-        local_account = None
-
-    try:
-        accounts = list(
-            GLOBAL_CACHE.ShMem.GetAllAccountData(
-                sort_results=False
-            )
-            or []
-        )
-    except TypeError:
-        accounts = list(
-            GLOBAL_CACHE.ShMem.GetAllAccountData()
-            or []
-        )
-    except Exception:
-        accounts = []
-
-    local_party_id = (
-        _pcon_account_party_id(local_account)
-        if local_account is not None
-        else 0
-    )
-    local_map = (
-        _pcon_account_map_tuple(local_account)
-        if local_account is not None
-        else None
-    )
-
-    result: list[str] = []
-    seen: set[str] = set()
-
-    for account in accounts:
-        email = str(
-            getattr(account, "AccountEmail", "")
-            or ""
-        ).strip()
-
-        if not email or email in seen:
-            continue
-
-        if bool(getattr(account, "IsHero", False)):
-            continue
-        if bool(getattr(account, "IsNPC", False)):
-            continue
-
-        account_party_id = _pcon_account_party_id(
-            account
-        )
-        account_map = _pcon_account_map_tuple(account)
-
-        same_party = (
-            local_party_id > 0
-            and account_party_id == local_party_id
-        )
-        same_map_fallback = (
-            local_party_id <= 0
-            and local_map is not None
-            and account_map == local_map
-        )
-
-        if not same_party and not same_map_fallback:
-            continue
-
-        seen.add(email)
-        result.append(email)
-
-    if local_email not in seen:
-        result.append(local_email)
-
-    return result
-
-
-def _pcon_effect_name(model_id: int) -> str:
-    model_id = int(model_id)
-
-    overrides = {
-        int(ModelID.Blue_Rock_Candy.value):
-            "Blue_Rock_Candy_Rush",
-        int(ModelID.Green_Rock_Candy.value):
-            "Green_Rock_Candy_Rush",
-        int(ModelID.Red_Rock_Candy.value):
-            "Red_Rock_Candy_Rush",
-        int(ModelID.Birthday_Cupcake.value):
-            "Birthday_Cupcake_skill",
-        int(ModelID.Bowl_Of_Skalefin_Soup.value):
-            "Skale_Vigor",
-        int(ModelID.Candy_Apple.value):
-            "Candy_Apple_skill",
-        int(ModelID.Candy_Corn.value):
-            "Candy_Corn_skill",
-        int(ModelID.Drake_Kabob.value):
-            "Drake_Skin",
-        int(ModelID.Golden_Egg.value):
-            "Golden_Egg_skill",
-        int(ModelID.Pahnai_Salad.value):
-            "Pahnai_Salad_item_effect",
-        int(ModelID.Slice_Of_Pumpkin_Pie.value):
-            "Pie_Induced_Ecstasy",
-        int(ModelID.War_Supplies.value):
-            "Well_Supplied",
-    }
-
-    if model_id in overrides:
-        return overrides[model_id]
-
-    return str(
-        CONSUMABLE_MODELID_TO_EFFECT_NAME.get(
-            model_id,
-            "",
-        )
-        or ""
-    )
-
-
-def _shared_party_min_morale_for_direct_pcons() -> int | None:
-    """Return the lowest valid shared party morale, or None while unavailable."""
-    try:
-        entries = GLOBAL_CACHE.ShMem.GetSharedPartyMorale() or []
-    except Exception:
-        return None
-
-    values: list[int] = []
-    for entry in entries:
-        try:
-            morale = int(entry[1] or 0)
-        except (TypeError, ValueError, IndexError):
-            continue
-        if morale > 0:
-            values.append(morale)
-    return min(values) if values else None
-
-
-def _dispatch_party_morale_pcon(model_id: int, recipients: list[str], sender_email: str) -> None:
-    """Use one party-wide morale PCon when the shared morale is below its target.
-
-    Only one account is allowed to attempt the party-wide item per service pass;
-    this prevents Four-Leaf Clover / Honeycomb from being consumed by several
-    multibox clients at the same time before SharedMemory reflects the new morale.
-    """
-    global _pcon_direct_morale_remote_index
-
-    target_morale = _PCON_PARTY_MORALE_TARGET_BY_MODEL.get(int(model_id))
-    if target_morale is None:
-        return
-
-    party_min_morale = _shared_party_min_morale_for_direct_pcons()
-    if party_min_morale is None or party_min_morale >= int(target_morale):
-        return
-
-    local_agent_id = int(Player.GetAgentID() or 0)
-    local_is_dead = bool(local_agent_id and Agent.IsDead(local_agent_id))
-    if (
-        not local_is_dead
-        and GLOBAL_CACHE.Inventory.GetModelCount(int(model_id)) > 0
-    ):
-        item_id = int(GLOBAL_CACHE.Item.GetItemIdFromModelID(int(model_id)) or 0)
-        if item_id > 0:
-            GLOBAL_CACHE.Inventory.UseItem(item_id)
-            return
-
-    remote_recipients = [
-        email for email in recipients
-        if email and email != sender_email
-    ]
-    if not remote_recipients:
-        return
-
-    # If the leader cannot consume it (dead/missing item), rotate the single
-    # remote attempt so another account gets a chance on the next service pass.
-    receiver_email = remote_recipients[
-        _pcon_direct_morale_remote_index % len(remote_recipients)
-    ]
-    _pcon_direct_morale_remote_index = (
-        _pcon_direct_morale_remote_index + 1
-    ) % max(1, len(remote_recipients))
-
-    try:
-        GLOBAL_CACHE.ShMem.SendMessage(
-            sender_email,
-            receiver_email,
-            SharedCommandType.PCon,
-            (int(model_id), 0, 0, 0),
-        )
-    except Exception:
-        return
-
-
-
-
-_PCON_PARTY_MORALE_TARGET_BY_MODEL = {
-    int(ModelID.Four_Leaf_Clover.value): 100,
-    int(ModelID.Honeycomb.value): 110,
-}
-_pcon_direct_morale_remote_index = 0
-
-def _tick_direct_pcon_upkeep() -> None:
-    global _pcon_direct_index
-    global _pcon_direct_last_dispatch_ms
-
-    if (
-        botting_tree is None
-        or not botting_tree.IsStarted()
-        or not _runtime_consumables_enabled
-        or not (_activate_pcons or _activate_morale_cons)
-    ):
-        return
-
-    try:
-        if (
-            not Map.IsMapReady()
-            or not Map.IsExplorable()
-            or int(Map.GetMapID() or 0)
-            not in (
-                ARACHNI_LEVEL_1,
-                ARACHNI_LEVEL_2,
-            )
-        ):
-            return
-    except Exception:
-        return
-
-    enabled_models = ((PCON_UPKEEPS if _activate_pcons else ()) +
-                      (MORALE_CON_MODEL_IDS if _activate_morale_cons else ()))
-    if not enabled_models:
-        return
-
-    now_ms = int(time.monotonic() * 1000.0)
-
-    if (
-        now_ms - int(_pcon_direct_last_dispatch_ms)
-        < _PCON_DIRECT_DISPATCH_INTERVAL_MS
-    ):
-        return
-
-    _pcon_direct_last_dispatch_ms = now_ms
-
-    recipients = _active_party_emails()
-    if not recipients:
-        return
-
-    model_id = int(
-        enabled_models[
-            _pcon_direct_index % len(enabled_models)
-        ]
-    )
-    _pcon_direct_index = (
-        _pcon_direct_index + 1
-    ) % len(enabled_models)
-
-    sender_email = str(
-        Player.GetAccountEmail() or ""
-    ).strip()
-    if not sender_email:
-        return
-
-    if model_id in _PCON_PARTY_MORALE_TARGET_BY_MODEL:
-        _dispatch_party_morale_pcon(model_id, recipients, sender_email)
-        return
-
-    effect_name = _pcon_effect_name(model_id)
-    effect_id = (
-        int(GLOBAL_CACHE.Skill.GetID(effect_name) or 0)
-        if effect_name
-        else 0
-    )
-
-    # Persistent PCons. Morale items are still accepted by Messaging.PCon;
-    # effect_id 0 lets the remote handler apply its item-specific logic.
-    params = (
-        int(model_id),
-        int(effect_id),
-        0,
-        0,
-    )
-
-    for receiver_email in recipients:
-        if not receiver_email:
-            continue
-
-        if receiver_email == sender_email:
-            try:
-                local_agent_id = int(
-                    Player.GetAgentID() or 0
-                )
-                has_effect = bool(
-                    effect_id > 0
-                    and local_agent_id > 0
-                    and GLOBAL_CACHE.Effects.HasEffect(
-                        local_agent_id,
-                        effect_id,
-                    )
-                )
-                if (
-                    not has_effect
-                    and GLOBAL_CACHE.Inventory.GetModelCount(
-                        model_id
-                    )
-                    > 0
-                ):
-                    item_id = int(
-                        GLOBAL_CACHE.Item.GetItemIdFromModelID(
-                            model_id
-                        )
-                        or 0
-                    )
-                    if item_id > 0:
-                        GLOBAL_CACHE.Inventory.UseItem(item_id)
-            except Exception:
-                pass
-            continue
-
-        try:
-            GLOBAL_CACHE.ShMem.SendMessage(
-                sender_email,
-                receiver_email,
-                SharedCommandType.PCon,
-                params,
-            )
-        except Exception:
-            continue
-
-
 # =============================================================================
 # Summoning stones
 # =============================================================================
+
+def _dungeon_consumable_upkeep(model_id: int, is_enabled: Callable[[], bool]) -> BehaviorTree:
+    """Run the library upkeep for one consumable, only on the dungeon levels.
+
+    BTConsumables.Upkeep owns the use decision, the effect and party-morale
+    checks and which party accounts are asked; this bot only decides whether
+    and where it runs.
+    """
+    service = BTConsumables.Upkeep(int(model_id))
+
+    def _tick(node: BehaviorTree.Node) -> BehaviorTree.NodeState:
+        if is_enabled() and _consumables_allowed():
+            service.blackboard = node.blackboard
+            if service.tick() != BehaviorTree.NodeState.RUNNING:
+                service.reset()
+        return BehaviorTree.NodeState.RUNNING
+
+    return BehaviorTree(
+        BehaviorTree.ActionNode(name=f"DungeonConsumableUpkeep({int(model_id)})", action_fn=_tick)
+    )
+
+
+def _configure_upkeep(tree: BottingTree, **upkeep_options: Any) -> None:
+    """Apply the library upkeep configuration, then add the dungeon-only PCon services."""
+    tree.Config.ConfigureUpkeep(**upkeep_options)
+    for model_id in PCON_UPKEEPS:
+        tree.AddUpkeepTree(
+            f"DungeonPcon{model_id}",
+            lambda model_id=model_id: _dungeon_consumable_upkeep(model_id, lambda: _activate_pcons),
+        )
+    for model_id in MORALE_CON_MODEL_IDS:
+        tree.AddUpkeepTree(
+            f"DungeonMoraleCon{model_id}",
+            lambda model_id=model_id: _dungeon_consumable_upkeep(model_id, lambda: _activate_morale_cons),
+        )
+
 
 def _consumables_allowed() -> bool:
     return (
@@ -4789,7 +4318,7 @@ def ReturnRetakeAndReenter() -> BehaviorTree:
 def _configure_botting_tree(
     tree: BottingTree,
 ) -> None:
-    tree.Config.ConfigureUpkeep(
+    _configure_upkeep(tree,
         looting_enabled=True,
         resurrection_scroll=True,
         auto_inventory_handler_enabled=True,
@@ -5101,7 +4630,6 @@ def main() -> None:
     _sync_consumable_upkeeps()
 
     tree.tick()
-    _tick_direct_pcon_upkeep()
 
 
     tree.UI.draw_window(icon_path=TEXTURE,
