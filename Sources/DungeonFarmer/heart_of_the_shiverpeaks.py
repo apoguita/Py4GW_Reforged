@@ -305,7 +305,7 @@ def _build_steps(dungeon: Dungeon) -> list[Step]:
         return name, lambda: steps.on_map(dungeon, map_id, name, build())
 
     def _blessing(name: str, map_id: int, shrine: Point) -> Step:
-        return _step(name, map_id, lambda: [steps.use_summoning_stone(), steps.visit_beacon(shrine, BUDGER_MODEL)])
+        return _step(name, map_id, lambda: [steps.visit_beacon(shrine, BUDGER_MODEL)])
 
     return [
         _step(
@@ -339,4 +339,5 @@ DUNGEON = Dungeon(
     player_templates=SHIVERPEAKS_PLAYER_TEMPLATES,
     build_steps=_build_steps,
     end_chest_gadget_id=MOUNTAIN_HEART_CHEST_GADGET,
+    escort_npc_names=('Budger Blackpowder',),
 )

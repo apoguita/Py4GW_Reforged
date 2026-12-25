@@ -572,7 +572,6 @@ def _build_steps(dungeon: Dungeon) -> list[Step]:
             map_id,
             lambda: [
                 CoreBT.Party.SetTitle(TitleID.Deldrimor.value),
-                steps.use_summoning_stone(),
                 steps.visit_beacon(shrine),
             ],
             at_shrine=True,

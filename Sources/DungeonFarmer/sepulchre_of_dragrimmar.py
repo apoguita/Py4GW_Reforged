@@ -235,7 +235,7 @@ def _build_steps(dungeon: Dungeon) -> list[Step]:
             lambda: _step(
                 'Level 1 - Blessing',
                 LEVEL_1,
-                [steps.use_summoning_stone(), steps.visit_beacon(L1_ENTRY_SHRINE, OUTRUNNER_REMLOK_MODEL)],
+                [steps.visit_beacon(L1_ENTRY_SHRINE, OUTRUNNER_REMLOK_MODEL)],
             ),
         ),
         (
@@ -250,7 +250,7 @@ def _build_steps(dungeon: Dungeon) -> list[Step]:
             lambda: _step(
                 'Level 2 - Blessing',
                 LEVEL_2,
-                [steps.use_summoning_stone(), steps.visit_beacon(L2_ENTRY_SHRINE, OUTRUNNER_REMLOK_MODEL)],
+                [steps.visit_beacon(L2_ENTRY_SHRINE, OUTRUNNER_REMLOK_MODEL)],
             ),
         ),
         ('Level 2 - Reach Boss', lambda: _step('Level 2 - Reach Boss', LEVEL_2, _to_boss_arena())),
@@ -276,4 +276,5 @@ DUNGEON = Dungeon(
     player_templates=PLAYER_TEMPLATES,
     build_steps=_build_steps,
     end_chest_gadget_id=DRAGRIMMAR_CHEST_GADGET,
+    escort_npc_names=('Outrunner Remlok',),
 )

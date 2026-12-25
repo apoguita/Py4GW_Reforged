@@ -23,7 +23,6 @@ from Py4GWCoreLib.BottingTree import BottingTree
 from Py4GWCoreLib.enums_src.GameData_enums import Range
 from Py4GWCoreLib.enums_src.Hero_enums import HeroType
 from Py4GWCoreLib.enums_src.Model_enums import SpiritModelID
-from Py4GWCoreLib.enums_src.Multiboxing_enums import SharedCommandType
 from Py4GWCoreLib.Map import Map
 from Py4GWCoreLib.Party import Party
 from Py4GWCoreLib.Player import Player
@@ -736,20 +735,6 @@ def accept_quest(dungeon: Dungeon, npc: Point, dialog_id: int, talk_dialog_id: i
             stop_bot(f'The quest of {dungeon.name} could not be accepted. Is it available on this character?'),
         ],
     )
-
-
-def use_summoning_stone() -> BehaviorTree:
-    """Fire-and-forget request to the Messaging widget; having no stone must not block the run."""
-
-    def _dispatch() -> BehaviorTree.NodeState:
-        email = str(Player.GetAccountEmail() or '').strip()
-        if CONTEXT.options.use_summoning_stones and email:
-            GLOBAL_CACHE.ShMem.SendMessage(
-                email, email, SharedCommandType.UseSummoningStone, (0.0, 0.0, 0.0, 0.0), ('', '', '', '')
-            )
-        return _State.SUCCESS
-
-    return BehaviorTree(BehaviorTree.ActionNode(name='UseSummoningStone', action_fn=_dispatch))
 
 
 def cast_hero_skills(hero_id: int, skill_ids: Sequence[int], interval_ms: int) -> BehaviorTree:

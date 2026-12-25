@@ -97,6 +97,11 @@ class DungeonBot:
             heroai_state_logging=False,
         )
         tree.AddUpkeepTree('DungeonHeroFlag', steps.hero_flag_service)
+        tree.EnsureSummoningStonePartyService(
+            enabled=lambda: self.options.use_summoning_stones,
+            map_ids=self.dungeon.dungeon_map_ids,
+            excluded_summon_npc_names=self.dungeon.escort_npc_names,
+        )
         for model_id in CONSET_UPKEEPS:
             tree.AddUpkeepTree(f'DungeonConset{model_id}', lambda model_id=model_id: self._conset_service(model_id))
 

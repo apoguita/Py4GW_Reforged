@@ -307,7 +307,7 @@ def _build_steps(dungeon: Dungeon) -> list[Step]:
         (
             'Level 1 - Blessing',
             lambda: _step(
-                'Level 1 - Blessing', LEVEL_1, [steps.use_summoning_stone(), steps.visit_beacon(L1_ENTRY_SHRINE)]
+                'Level 1 - Blessing', LEVEL_1, [steps.visit_beacon(L1_ENTRY_SHRINE)]
             ),
         ),
         (REACH_L1_MID_SHRINE, lambda: _step(REACH_L1_MID_SHRINE, LEVEL_1, _level_1_to_middle_shrine())),
@@ -315,7 +315,7 @@ def _build_steps(dungeon: Dungeon) -> list[Step]:
         (
             'Level 2 - Blessing',
             lambda: _step(
-                'Level 2 - Blessing', LEVEL_2, [steps.use_summoning_stone(), steps.visit_beacon(L2_ENTRY_SHRINE)]
+                'Level 2 - Blessing', LEVEL_2, [steps.visit_beacon(L2_ENTRY_SHRINE)]
             ),
         ),
         (
@@ -331,7 +331,7 @@ def _build_steps(dungeon: Dungeon) -> list[Step]:
         (
             'Level 3 - Blessing',
             lambda: _step(
-                'Level 3 - Blessing', LEVEL_3, [steps.use_summoning_stone(), steps.visit_beacon(L3_ENTRY_SHRINE)]
+                'Level 3 - Blessing', LEVEL_3, [steps.visit_beacon(L3_ENTRY_SHRINE)]
             ),
         ),
         (

@@ -53,6 +53,8 @@ class Dungeon:
     keep_finished_quest: bool = False
     # Label of the option to keep the quest item instead of handing it in; empty when the dungeon has none.
     keep_quest_item_label: str = ''
+    # Escort NPCs walking with the party, which the summoning-stone service must not take for a summon.
+    escort_npc_names: tuple[str, ...] = ()
 
     @property
     def town_map_id(self) -> int:

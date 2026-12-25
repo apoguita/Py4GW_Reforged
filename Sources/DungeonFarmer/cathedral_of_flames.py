@@ -227,7 +227,6 @@ def _leave_level_2() -> list[BehaviorTree]:
 
 def _level_3_entry() -> list[BehaviorTree]:
     return [
-        steps.use_summoning_stone(),
         steps.fight_along([(16659.35, -517.89)], 'Clear Level 3 Entry'),
         steps.collect_key(DUNGEON_KEY, KEY_PASSING_MS),
         steps.visit_beacon(L3_ENTRY_SHRINE),
@@ -365,7 +364,6 @@ def _build_steps(dungeon: Dungeon) -> list[Step]:
                 LEVEL_1,
                 [
                     CoreBT.Party.SetTitle(TitleID.Ebon_Vanguard.value),
-                    steps.use_summoning_stone(),
                     steps.visit_beacon(L1_ENTRY_SHRINE),
                 ],
             ),
@@ -378,7 +376,7 @@ def _build_steps(dungeon: Dungeon) -> list[Step]:
         (
             'Level 2 - Blessing',
             lambda: _step(
-                'Level 2 - Blessing', LEVEL_2, [steps.use_summoning_stone(), steps.visit_beacon(L2_ENTRY_SHRINE)]
+                'Level 2 - Blessing', LEVEL_2, [steps.visit_beacon(L2_ENTRY_SHRINE)]
             ),
         ),
         (
