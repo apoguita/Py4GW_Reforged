@@ -1,0 +1,13 @@
+{
+  "id": "ferndale",
+  "name": "Ferndale (Vanquish)",
+  "category": "Automation",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "Vanquish Ferndale over and over with a multibox party.",
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Vanquish - Ferndale.png",
+  "replaces": [
+    "Automation/Bots/Vanquish/Factions/Echovald Forest/Ferndale.py"
+  ]
+}

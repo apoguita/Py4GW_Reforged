@@ -1,0 +1,26 @@
+{
+  "id": "survival_title_helper",
+  "name": "Survival Title Helper",
+  "category": "Automation",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "Protect the Survivor title by leaving when your health gets too low. It monitors character health in real-time and forces a map travel to the last known outpost if health drops below a configurable safety threshold.",
+  "details": {
+    "Features": [
+      "Dynamic Thresholds: Automatic scaling of health safety limits based on level",
+      "Emergency Evacuation: Auto-travels to safety when life is critically low",
+      "Outpost Memory: Tracks the last visited safe zone for rapid extraction",
+      "Status HUD: Visual display of current safety thresholds and survival state",
+      "Death Prevention: Stops all bot routines to prioritize character survival",
+      "Configuration: Persistent settings for custom health percentages and intervals"
+    ],
+    "Credits": [
+      "Developed by Zilvereyes"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Survival Title Helper.png",
+  "replaces": [
+    "Automation/Enhancements/Survival Title Helper.py"
+  ]
+}

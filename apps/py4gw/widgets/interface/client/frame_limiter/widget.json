@@ -1,0 +1,21 @@
+{
+  "id": "frame_limiter",
+  "name": "Frame Limiter",
+  "category": "System",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "Keep the game at 60 frames per second or less.",
+  "details": {
+    "Features": [
+      "Ensures frame limiter is set to 60 FPS or lower Automatically adjusts frame limiter if set above 60 FPS Maintains compatibility with certain features"
+    ],
+    "Credits": [
+      "Developed by Apo"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Frame Limiter.png",
+  "replaces": [
+    "System/Frame Limiter.py"
+  ]
+}

@@ -16,7 +16,7 @@ Covers work across both repos: `Py4GW_Reforged` (Python) and `Py4GW_Reforged_Nat
 **Symptom:** aC library scripts froze the client when drawing in the 3D world. Other
 libraries drew fine.
 
-**Cause:** `Py4GWCoreLib/DXOverlay.py` constructs a *new native* renderer on every
+**Cause:** `apps/py4gw/engine/basics/ui/DXOverlay.py` constructs a *new native* renderer on every
 `DXOverlay()`. Under Reforged, any overlay whose `Draw*3D` is called appends to its own draw
 list and lazily calls `GW::world_render::RegisterDraw([this]...)` — and `DXOverlay` has no
 destructor, so that registration outlives the object. Code shaped like
@@ -40,9 +40,9 @@ this.
 
 | File | Change |
 |---|---|
-| `Widgets/Automation/Bots/Runners/Outpostrunner v1.0.py` | module-level `dx_renderer` |
-| `Py4GWCoreLib/botting_src/subclases_src/UI_src.py` | lazily cached `self._path_overlay` |
-| `Sources/frenkeyLib/SulfurousRunner/ui.py` | module-level `path_overlay` |
+| `apps/py4gw/widgets/campaigns/any_campaign/outposts/outpost_runner/v1/widget.py` | module-level `dx_renderer` |
+| `apps/py4gw/engine/bot_building/botting/actions/UI.py` | lazily cached `self._path_overlay` |
+| `apps/py4gw/widgets/interface/map/sulfurous_runner/ui.py` | module-level `path_overlay` |
 | `navmesh_debug.py` | module-level `_path_overlay` |
 | `Examples/autopathing-library test.py` | module-level `path_overlay` |
 | `Legacy code and tests/Pathing/a-star-*.py` (5 files) | module-level `path_overlay` |
@@ -61,7 +61,7 @@ Nothing in the repo constructs an overlay per draw any more.
 (`Py4GW\src\py_overlay.cpp:253`) did ONE `QueryZ` at the player's plane and had the
 multi-plane version commented out; its binding exposed no `multi_plane` argument at all.
 Reforged's `overlay_bindings.cpp:78` defaults `multi_plane=true`, which costs one altitude
-query per floor layer. Every Python caller got it silently because `Py4GWCoreLib/Overlay.py`
+query per floor layer. Every Python caller got it silently because `apps/py4gw/engine/basics/ui/Overlay.py`
 passed only three args. **This default was left as-is** — multi-plane support is wanted.
 
 **b) `autoz` was being dropped.** `Overlay.DrawPoly3D` accepted `autoz` and never forwarded
@@ -144,7 +144,7 @@ concrete task if this resumes.
 
 ## 4. BottingTree move-path drawing — current behaviour
 
-`Py4GWCoreLib/botting_tree_src/ui.py`, options under "Draw Move Path Debug Options".
+`apps/py4gw/engine/bot_building/botting_tree/ui.py`, options under "Draw Move Path Debug Options".
 
 - **Draw with DirectX** (`draw_move_path_directx`, default off) — surface: ImGui vs DXOverlay
 - **Use Occlusion (DirectX only)** (`draw_move_path_occluded`, default off) — passes
@@ -228,7 +228,7 @@ Established by reading source during this work; several contradict reasonable as
   sub-segment, so segment count is a direct draw-call multiplier.
 - **`DrawPoly3D`/`DrawPolyFilled3D` call `findZ` per vertex regardless of `autoZ`** — `autoZ`
   only controls the centre z (`dx_overlay.cpp:1429` vs `1459-1461`).
-- **`Py4GWCoreLib/DXOverlay.py` adds `+100` to centre z** in the poly wrappers. Smaller z is
+- **`apps/py4gw/engine/basics/ui/DXOverlay.py` adds `+100` to centre z** in the poly wrappers. Smaller z is
   up, so that pushes the shape *down*. Looks like a migration bug; not investigated.
 - **BottingTree draws through ImGui `Overlay`, not `DXOverlay`** by default. Any DXOverlay
   work is irrelevant to it unless the DirectX toggle is on.

@@ -1,0 +1,18 @@
+{
+  "id": "rollerbeetle_racing",
+  "name": "Rollerbeetle Racing",
+  "category": "Automation",
+  "authors": [
+    "Andrew Cope"
+  ],
+  "description": "Single Account, constantly runs the Rollerbeetle Racing event.",
+  "details": {
+    "Credits": [
+      "Developed by Copephobia"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Rollerbeetle Racing.jpg",
+  "replaces": [
+    "Automation/Bots/Events/Rollerbeetle Racing.py"
+  ]
+}

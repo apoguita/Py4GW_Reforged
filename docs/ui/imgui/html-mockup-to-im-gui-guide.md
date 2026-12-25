@@ -4,8 +4,8 @@ A practical guide for turning an approved **HTML mockup** into a working **Py4GW
 plus the hard-won gotchas from the Launch Bar build. Read this before starting a new
 mockup-driven feature; it will save you the same debugging loop.
 
-Companion docs: `../../archive/ui/launch-bar/launch-bar-im-gui-implementation-plan.md` (a worked example of the plan format),
-and the binding stubs at `stubs/PyImGui.pyi` (useful but **not fully trustworthy** — see §4).
+Companion docs: `docs/archive/ui/launch-bar/launch-bar-im-gui-implementation-plan.md` (a worked example of the plan format),
+and the binding stubs at `apps/py4gw/engine/game/native/stubs/PyImGui.pyi` (useful but **not fully trustworthy** — see §4).
 
 ---
 
@@ -69,7 +69,7 @@ without ImGui (the offline test in §5 depends on this).
 
 ## 4. Gotchas (the expensive ones)
 
-**The stubs are NOT 100% faithful to the compiled binding.** `stubs/PyImGui.pyi` is a forward
+**The stubs are NOT 100% faithful to the compiled binding.** `apps/py4gw/engine/game/native/stubs/PyImGui.pyi` is a forward
 declaration and has been wrong about argument order. When an optional-arg call fails at runtime,
 **pass those args by keyword** — it is immune to ordering.
 - Example that bit us: `DrawList.add_rect` — real order is `(p_min, p_max, col, rounding,
@@ -119,7 +119,7 @@ Do all three, in order — they catch progressively more without the game:
    rules from a plain interpreter (load the file in isolation via `importlib` to skip the heavy
    `Py4GWCoreLib` facade; register it in `sys.modules` so dataclass annotation resolution works).
 
-2. **Signature check against the stub.** `grep` `stubs/PyImGui.pyi` for every function/enum you
+2. **Signature check against the stub.** `grep` `apps/py4gw/engine/game/native/stubs/PyImGui.pyi` for every function/enum you
    call; confirm arg shapes and enum member names. Treat it as a hint, not gospel (§4) — prefer
    keyword args for optional params.
 

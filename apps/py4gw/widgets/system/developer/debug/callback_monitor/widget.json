@@ -1,0 +1,25 @@
+{
+  "id": "callback_monitor",
+  "name": "Callback Monitor",
+  "category": "Coding",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "A low-level debugging utility for monitoring the Py4GW engine. It visualizes the internal execution order of scripts and engine callbacks across the different update phases of the game frame.",
+  "details": {
+    "Features": [
+      "Phase Tracking: Categorizes callbacks into PreUpdate, Data, and Update phases",
+      "Priority Visualization: Displays execution order based on priority and ID",
+      "Real-time Metrics: Shows the number of active callbacks per phase",
+      "Deep Inspection: Identifies specific scripts by name to find performance bottlenecks",
+      "UI Organization: Uses collapsing headers to keep the debug view manageable"
+    ],
+    "Credits": [
+      "Developed by Apo"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Callback Monitor.png",
+  "replaces": [
+    "Coding/Debug/Py4GW/Callback Monitor.py"
+  ]
+}

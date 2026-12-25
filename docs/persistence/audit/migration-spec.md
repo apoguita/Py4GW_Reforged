@@ -5,9 +5,9 @@ so every converted file behaves the same way.
 
 ## The only sanctioned persistence
 
-- **JSON** → `from Py4GWCoreLib import JsonFactory` (or `from Py4GWCoreLib.py4gwcorelib_src.JsonFactory
+- **JSON** → `from py4gw.engine.basics.storage.JsonFactory import JsonFactory` (or `from py4gw.engine.basics.storage.JsonFactory
   import JsonFactory`). Structured/nested data, lists, per-key trees.
-- **INI/flat config** → `from Py4GWCoreLib import Settings` (or `...py4gwcorelib_src.Settings import
+- **INI/flat config** → `from py4gw.engine.basics.storage.Settings import Settings` (or `...py4gwcorelib_src.Settings import
   Settings`). Flat `(section, key) -> value`.
 - **Nothing else may touch disk.** No `open`, `json.load/dump`, `configparser`, `pickle`, `codecs`,
   `Path.read_text/write_text`, `shutil` copies of config, `os.remove/rename` of data files.
@@ -24,9 +24,9 @@ files used as signals, `.fd`/temp handshake files, files written by one account 
   file); move that data to `global` scope or send it over `Messaging`.
 
 ### The only exceptions (do NOT migrate these)
-1. `DBMgr` (sqlite) — `Py4GWCoreLib/database_src/DBMgr.py`. Reworked later; leave its file I/O.
+1. `DBMgr` (sqlite) — `apps/py4gw/engine/basics/storage/database/DBMgr.py`. Reworked later; leave its file I/O.
 2. `Py4GW.ini` — reached ONLY via `Settings.py4gw_ini()` (no `scope="root"` anywhere; it now raises).
-3. The external launcher `Py4GW_Reforged_Launcher/` — separate non-injected process; out of scope.
+3. The external launcher `apps/launcher/` — separate non-injected process; out of scope.
 
 ## Scope choice
 - **`account`** (default) — per-account / per-character preferences and state. Lands under
@@ -89,7 +89,7 @@ def save(data):
 ```
 After (jailed, self-persisting, start-clean — no legacy read, no file dance):
 ```python
-from Py4GWCoreLib import JsonFactory
+from py4gw.engine.basics.storage.JsonFactory import JsonFactory
 _cfg = JsonFactory("Widgets/Travel.json")           # account scope
 def get_favorites(): return _cfg.get_json("favorites", [])
 def set_favorites(v): _cfg.set_json("favorites", v)  # autosaved

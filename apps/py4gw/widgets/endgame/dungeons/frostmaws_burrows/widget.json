@@ -1,0 +1,29 @@
+{
+  "id": "frostmaws_bt",
+  "name": "Frostmaw's Burrows BT",
+  "category": "Automation",
+  "authors": [
+    "sky51100"
+  ],
+  "description": "A complete multibox BottingTree automation for Frostmaw's Burrows. The run handles the Jaga Moraine approach and all five dungeon levels, including quest progression, boss encounters, the final Burrows chest and preparation for the next run.",
+  "details": {
+    "Features": [
+      "Automates the complete Level 1 through Level 5 Frostmaw route.",
+      "Supports multibox party control, synchronized dialogs and floor progression.",
+      "Handles Frozen Soil recovery: living clients kill the spirit, regroup on fallen party members and wait for HeroAI resurrection before resuming the paused step.",
+      "Configurable Normal/Hard Mode, consets, direct personal consumables, morale items and summoning stones.",
+      "MerchantRules is enabled only for inventory verification/maintenance and disabled again before gameplay.",
+      "Tracks run/floor times plus Silverwing, Bonecage Scythe and Icicle Staff drops across accounts."
+    ],
+    "Credits": [
+      "Original Frostmaw AutoIt script and route: BubbleTea.",
+      "BottingTree / multibox conversion and adaptations: Sky.",
+      "Built on Py4GW and the BottingTree framework by Apo and contributors.",
+      "Script by Sky (Oo SKY oO)."
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Frostmaws2.png",
+  "replaces": [
+    "Automation/Bots/Missions/Dungeons/Frostmaws BT.py"
+  ]
+}

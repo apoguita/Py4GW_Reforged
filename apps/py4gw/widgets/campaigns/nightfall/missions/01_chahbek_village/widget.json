@@ -1,0 +1,18 @@
+{
+  "id": "chahbek_village_zm",
+  "name": "Chahbek Village (Zaishen Quest)",
+  "category": "Automation",
+  "authors": [
+    "Wick-Divinus"
+  ],
+  "description": "Single Account, finish Chahbek Village ZM Mission.",
+  "details": {
+    "Credits": [
+      "Developed by Sky, Wick-Divinus"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Zaishen Quest - Chabek Village.png",
+  "replaces": [
+    "Automation/Bots/Missions/NightFall/Chahbek Village ZM.py"
+  ]
+}

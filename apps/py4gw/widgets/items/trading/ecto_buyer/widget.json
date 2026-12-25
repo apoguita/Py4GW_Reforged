@@ -1,0 +1,30 @@
+{
+  "id": "ecto_buyer",
+  "name": "Ecto Buyer",
+  "category": "Automation",
+  "authors": [
+    "Aura1391"
+  ],
+  "description": "Buys Glob of Ectoplasm from the Rare Material Trader.",
+  "details": {
+    "Rules": [
+      "Buys only when you press Buy on main, or when an alt obeys an order.",
+      "Never runs while the storage gold is at or below the threshold.",
+      "Spends the character's gold first, then pulls from storage.",
+      "Stops when the storage balance reaches the threshold."
+    ],
+    "Buy on alts": [
+      "Asks the same widget to open on every alt of this party.",
+      "This account never buys on that path: Buy on main is its only purchase.",
+      "Each alt buys with the threshold and cap sent by the issuer.",
+      "An alt only obeys an order from its own party.",
+      "Each alt buys at its own trader: same outpost not required.",
+      "Closing the window with its X switches the widget off.",
+      "Closing it cancels the alts that have not started."
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Item Models/00930-Glob_of_Ectoplasm.png",
+  "replaces": [
+    "Automation/Bots/Miscellaneous/Ecto buyer.py"
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "id": "floating_icon_example",
+  "name": "Floating Icon Example",
+  "category": "Coding",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "Example of a floating icon button that opens a window.",
+  "replaces": [
+    "Coding/Examples/FloatingIcon example.py"
+  ]
+}

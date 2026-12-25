@@ -1,0 +1,25 @@
+{
+  "id": "game_config_viewer",
+  "name": "Game Config Viewer",
+  "category": "Coding",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "A powerful low-level utility for inspecting and debugging the internal game engine configuration, key mappings, and UI window states.",
+  "details": {
+    "Features": [
+      "Input Mapping: Visualizes scan code to VK code translations for keybinds",
+      "Control Map Audit: Identifies cyan-colored overrides in the game's control system",
+      "Interface Debugger: Direct access to toggle and inspect internal game windows",
+      "Window ID Tracking: Monitors visibility and state of every engine-level window",
+      "Color-Coded Status: Differentiates between standard, identity, and custom mappings"
+    ],
+    "Credits": [
+      "Developed by Apo"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/GW.png",
+  "replaces": [
+    "Coding/Debug/Guild Wars/GameConfigViewer.py"
+  ]
+}

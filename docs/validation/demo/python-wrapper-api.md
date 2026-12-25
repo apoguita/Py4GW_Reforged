@@ -1,7 +1,7 @@
 # Python Wrapper API Surface (per-domain getters & actions)
 
 This document is the per-domain content checklist for the demo/test widget. It inventories the
-**public** API of every domain wrapper base class under `Py4GWCoreLib/`: the classes and nested
+**public** API of every domain wrapper base class under `apps/py4gw/engine/game/`: the classes and nested
 sub-namespaces a script touches, and for each the public methods a script calls — marked **getter**
 (data to display) or **action** (a button that mutates/queues/sends).
 
@@ -666,7 +666,7 @@ GLOBAL_CACHE equivalent** — low-level D3D geometry renderer. Nested via instan
 
 ---
 
-## Keystroke.py  (`py4gwcorelib_src/Keystroke.py`)
+## Keystroke.py  (`apps/py4gw/engine/basics/Keystroke.py`)
 
 **Backend:** native `PyKeystroke.PyKeyHandler()` (Reforged rename of legacy `PyScanCodeKeystroke`).
 **No GLOBAL_CACHE equivalent** — direct input injection. All actions except the instance getter.

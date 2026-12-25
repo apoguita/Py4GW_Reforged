@@ -13,7 +13,7 @@ RE methods. It is evidence, not current runtime authority.
   behavior and its game-thread crash fix.
 - `struct-identification-methodology.md` is the reusable struct-identification
   method.
-- `../../archive/game-client/research/` preserves historical backups and
+- `docs/archive/game-client/research/` preserves historical backups and
   superseded callable-function catalogs.
 
 UI-specific native findings live in `../../ui/research/`; item-modifier

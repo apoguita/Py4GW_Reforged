@@ -62,7 +62,7 @@ These numbers are a research snapshot. The current `mods_types.py`,
 
 ## Dumped output
 
-- `docs/items/modifiers/tools/game_mod_table.py` — `MOD_UNLOCKS`, one dict per unlock:
+- `docs/archive/items/modifiers/tools/game_mod_table.py` — `MOD_UNLOCKS`, one dict per unlock:
   `{i, model, name_id, desc_id, mask, cnt, upgrade_id, codes[]}`.
 - Regenerate per patch via the inline Ghidra dumper (needs `GHIDRA_MCP_ALLOW_SCRIPTS=1`).
 

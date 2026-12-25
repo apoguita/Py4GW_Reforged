@@ -1,0 +1,40 @@
+{
+  "id": "dragon_moss_fiber_farmer",
+  "name": "Dragon Moss Fiber Farmer",
+  "category": "Automation",
+  "authors": [
+    "XLeek"
+  ],
+  "description": "Farm plant fibers alone from Dragon Moss. Needs a Ranger / Assassin. Designed for repeated HM farming with automatic reset and inventory handling.",
+  "details": {
+    "Requirements": [
+      "Primary / Secondary: Ranger / Assassin (R/A)",
+      "Quest \"A New Escort\"",
+      "Skill template: OgcTcX883Rghc0ZHQWZoT48cAA",
+      "Starts from Anjeka's Shrine",
+      "Requires enough free inventory space",
+      "Requires ID kit / salvage kit support for full inventory handling"
+    ],
+    "Notes": [
+      "Designed for Hard Mode",
+      "Built for unattended farming loops",
+      "Recovery / reset flow included",
+      "Loot filters can be extended if needed",
+      "Crafting rotation uses Scroll of Resurrection batches"
+    ],
+    "Features": [
+      "Automatic outpost travel and run loop",
+      "Return anchor detection and cast range handling",
+      "Automated skill sequence and pathing",
+      "Kill window and loot phase handling",
+      "Inventory check before runs",
+      "Merchant / Xunlai recovery flow when needed",
+      "Auto identify / salvage / deposit support",
+      "Material, tome, dye, event item, and selected gold loot support",
+      "Optional Dragon Root salvage and scroll crafting rotation"
+    ]
+  },
+  "replaces": [
+    "Automation/Bots/Farmers/Materials/fiber/dragon moss fiber farmer.py"
+  ]
+}

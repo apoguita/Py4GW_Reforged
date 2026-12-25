@@ -1,0 +1,25 @@
+{
+  "id": "color_palette",
+  "name": "Color Palette Explorer",
+  "category": "Coding",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "An interactive reference library for the Py4GW constant color palette. This utility allows for quick browsing of predefined colors with instant code generation for style implementation.",
+  "details": {
+    "Features": [
+      "Visual Grid: Displays the full range of colors from the ColorPalette library",
+      "Adaptive Buttons: Each entry uses its own color for its 'Copy' button background",
+      "Contrast Logic: Automatically negates text color to ensure visibility on any background",
+      "Quick Copy: Copy the raw color name directly to your clipboard",
+      "Code Snippets: Copy the full 'ColorPalette.GetColor()' method call for easy pasting"
+    ],
+    "Credits": [
+      "Developed by Apo"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Color Palette.png",
+  "replaces": [
+    "Coding/ImGui/Color Pallete.py"
+  ]
+}

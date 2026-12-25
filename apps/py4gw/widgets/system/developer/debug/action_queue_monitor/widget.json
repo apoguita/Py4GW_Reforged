@@ -1,0 +1,26 @@
+{
+  "id": "action_queue_monitor",
+  "name": "Action Queue Monitor",
+  "category": "Coding",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "A real-time monitoring utility for the Py4GW Action Queue system. This tool tracks pending automation tasks and keeps a detailed history of executed game actions across various subsystems.",
+  "details": {
+    "Features": [
+      "Multi-Queue Tracking: Monitor specialized queues including Action, Loot, Merchant, and Salvage",
+      "Live Action View: See currently pending actions that are waiting to be processed",
+      "Execution History: View a persistent, reversible log of all completed actions per category",
+      "Queue Management: Tools to manually reset active queues or clear history logs",
+      "Developer Export: Quickly copy the entire action history to the clipboard for debugging"
+    ],
+    "Credits": [
+      "Developed by Apo",
+      "Contributors: frenkey, Torx"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Action Queue.png",
+  "replaces": [
+    "Coding/Debug/Py4GW/Action Queue Monitor.py"
+  ]
+}

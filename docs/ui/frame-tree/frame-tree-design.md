@@ -1,7 +1,7 @@
 # FrameTree - design spec
 
 Status: agreed requirements; the original status is historical and must be
-checked against the current `Py4GWCoreLib/FrameTree/` implementation.
+checked against the current `apps/py4gw/engine/game/frame_tree/` implementation.
 Source review on 2026-08-04 found the FrameTree package present, so the old
 "not yet implemented" wording is stale for the current tree. The design,
 registry decisions, and deferred verification notes remain useful as the
@@ -47,7 +47,7 @@ to touch a frame.
 | surface | existence/state, interaction, text, geometry, navigation - everything |
 | runtime-code entries | kept, marked dynamic |
 | verification | deferred; resolver must allow adding it without reshaping the registry |
-| location | `Py4GWCoreLib/FrameTree/` |
+| location | `apps/py4gw/engine/game/frame_tree/` |
 | scope | becomes the only path; `UIManager` frame statics, `FrameInfo` and the 39 raw call sites migrate to it |
 
 ## 4. Registry format
@@ -90,7 +90,7 @@ rather than failing opaquely.
 ## 5. Caller API
 
 ```python
-from Py4GWCoreLib.FrameTree import Frame, FrameId
+from py4gw.engine.game.frame_tree import Frame, FrameId
 
 f = Frame(FrameId.SalvageMaterials.YesButton)
 if f.exists:
@@ -223,7 +223,7 @@ something else - the remaining escapes (`FramePosition`, `settings.FrameCoords`,
 ## 11. Identity, and the end of the alias JSON
 
 A live frame carries only a hash and a chain of child codes. Naming one used to mean
-building a `"<hash>,<code>,<code>"` string and looking it up in `Py4GWCoreLib/frame_aliases.json`
+building a `"<hash>,<code>,<code>"` string and looking it up in `apps/py4gw/engine/game/frame_aliases.json`
 - read with a bare `open()` + `json.load`, which the library forbids, and duplicated inside
 each debug tool.
 

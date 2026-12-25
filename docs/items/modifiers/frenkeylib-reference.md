@@ -6,7 +6,7 @@ of generic dataclasses matched against **JSON tables** (`weapon_mods.json`, `run
 whose names were scraped from the live game. This doc documents that model as a reference
 for the redesign.
 
-There are two independent mod subsystems in `Sources/frenkeyLib`:
+There are two independent mod subsystems in the former `frenkeyLib` (now `Sources/frenkeyLib/LootEx/` and `apps/py4gw/engine/systems/inventory/item_handling/`):
 - **`LootEx/`** — the full data-driven engine (this doc's focus).
 - **`ItemHandling/`** — a leaner layer that **delegates** parsing to `Py4GWCoreLib.item_mods_src`
   (see §6). It does *not* re-implement decoding.
@@ -142,7 +142,7 @@ So `ItemHandling` is a consumer of the *current* system, while `LootEx` is a par
 self-contained one. `ItemHandling/Items/ItemData.py:338-481` holds the authoritative
 `DAMAGE_RANGES` table (per weapon type, req 0-9).
 
-## 7. `Sources/marks_sources/mods_parser.py`
+## 7. `apps/py4gw/widgets/items/trading/merchant_rules/mods_parser.py`
 
 A standalone, JSON-driven matcher ("stolen from Frenkey") — the same model as `LootEx`,
 condensed into one file. Parses `(identifier, arg1, arg2)` triples against a `ModDatabase`

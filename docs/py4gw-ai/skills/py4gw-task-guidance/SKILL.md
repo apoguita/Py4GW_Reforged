@@ -30,7 +30,7 @@ description: Use when a Py4GW request is broad, ambiguous, under-specified, or f
    the next verification. Keep it in the plan or response unless a durable
    project record is explicitly needed.
 5. Explain unfamiliar Py4GW terms and tradeoffs in practical terms. Prefer
-   composing existing Py4GWCoreLib, bindings, helpers, and examples before
+   composing existing `apps/py4gw/engine/` code, bindings, helpers, and examples before
    proposing a new abstraction or restructuring.
 
 ## Output Contract

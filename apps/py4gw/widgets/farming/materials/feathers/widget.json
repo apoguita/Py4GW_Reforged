@@ -1,0 +1,9 @@
+{
+  "id": "dervish_feather_farmer",
+  "name": "Dervish Feather Farmer",
+  "category": "Automation",
+  "authors": [
+    "Mark"
+  ],
+  "description": "Solo farm sensali in Jaya Bluffs for feathers. Needs a dervish."
+}

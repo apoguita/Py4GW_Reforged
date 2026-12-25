@@ -1,0 +1,28 @@
+{
+  "id": "gates_of_kryta_55_monk_bt",
+  "name": "Gates of Kryta 55 Monk BT",
+  "category": "Automation",
+  "authors": [
+    "Kendor695"
+  ],
+  "description": "Farm festival items alone at the Gates of Kryta, as a 55 health monk.",
+  "details": {
+    "Skills": [
+      "HeroAI manages every cast - bring your own bar.",
+      "This bot does not load a skillbar, so whatever",
+      "you have equipped is what gets used in the run."
+    ],
+    "Recommended Skill Template": [
+      "Owok4wPI0tiT9g9eXXJUfDCAReA"
+    ],
+    "What this bot handles": [
+      "Travels to the Gates of Kryta and farms the route.",
+      "Waits for aggro, then holds until the area is clear.",
+      "Loots between fights and resigns when the run ends."
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Skill_Icons/[262] - Shield of Judgment.jpg",
+  "replaces": [
+    "Automation/Bots/Farmers/Events/Gates of Kryta 55 Monk BT.py"
+  ]
+}

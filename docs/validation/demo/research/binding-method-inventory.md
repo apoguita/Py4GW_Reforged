@@ -1346,7 +1346,7 @@ Modules: PyMap, PyCamera, PyPathing, PyPing, PyPacketSniffer, PyNameObfuscator
 No `py::class_` registered. All aggregate returns are `py::tuple` / `py::list` (built ad-hoc in the lambdas); there are no bound struct types to enumerate.
 
 ### Stub vs Native disagreements
-- No stub exists (`stubs/PyMap.pyi` not present). Native-only entirely — 30 free functions, all undocumented at stub level.
+- No stub exists (`apps/py4gw/engine/game/native/stubs/PyMap.pyi` not present). Native-only entirely — 30 free functions, all undocumented at stub level.
 
 ---
 
@@ -1495,7 +1495,7 @@ Note: native struct also has private/non-bound fields (`h0004`, `h0008`, `h000C`
 All private data (`ping_history_`, `ping_index_`, `history_size_`, `ping_count_`, `is_initialized_`, `ping_callback_`) is unbound. `Initialize()` (public in header) is NOT bound — only `Terminate` and the 4 getters. Return values are plain `uint32_t`; no bound struct returned.
 
 ### Stub vs Native disagreements
-- No stub exists (`stubs/PyPing.pyi` not present). Native-only. Note the native class `PingTracker` is exposed under the Python name `PingHandler`. The header-public `Initialize()` is intentionally not bound.
+- No stub exists (`apps/py4gw/engine/game/native/stubs/PyPing.pyi` not present). Native-only. Note the native class `PingTracker` is exposed under the Python name `PingHandler`. The header-public `Initialize()` is intentionally not bound.
 
 ---
 
@@ -1590,7 +1590,7 @@ All private data (`ping_history_`, `ping_index_`, `history_size_`, `ping_count_`
 `get_aliases()` returns `std::map<wstring,wstring>` → Python `dict[str,str]` (stl.h auto-convert).
 
 ### Stub vs Native disagreements
-- No stub exists (`stubs/PyNameObfuscator.pyi` not present). Native-only — 23 free functions + `ObservedPlayer` read-only class. Note `clear` is a bound duplicate alias of `clear_aliases`. Native `NameObfuscator` C++ class methods (LookupReverse, ScrubGuildRoster body, packet handlers, etc.) are NOT directly bound — only the free-function facade above is exposed.
+- No stub exists (`apps/py4gw/engine/game/native/stubs/PyNameObfuscator.pyi` not present). Native-only — 23 free functions + `ObservedPlayer` read-only class. Note `clear` is a bound duplicate alias of `clear_aliases`. Native `NameObfuscator` C++ class methods (LookupReverse, ScrubGuildRoster body, packet handlers, etc.) are NOT directly bound — only the free-function facade above is exposed.
 
 
 ---

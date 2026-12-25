@@ -23,9 +23,9 @@ The project foundation starts at the game process and the extraction mechanisms:
 
 3. Native function callers
    - Native Python-side extraction path replacing C++ primitives with pure-Python primitives.
-   - Located in `Py4GWCoreLib/native_src`.
+   - Located in `apps/py4gw/engine/game/native`.
 
-These mechanisms feed the first authoritative Python-facing source-of-truth layer: `Py4GWCoreLib`.
+These mechanisms feed the first authoritative Python-facing source-of-truth layer: `apps/py4gw/engine/game`.
 
 The C++ binding-backed primitives and the native function callers are the same conceptual abstraction level implemented through different access paths. The project is migrating from the former to the latter.
 
@@ -47,13 +47,13 @@ Additional foundational primitive systems also exist at this level:
 - `Py2DRenderer` as the primitive base of `DXOverlay`
 - `PyOverlay` as the primitive base of `Overlay`
 
-## Py4GWCoreLib Source-of-Truth Layer
+## Engine Source-of-Truth Layer
 
-Above the foundational extraction mechanisms, there is a distinct `Py4GWCoreLib` source-of-truth layer.
+Above the foundational extraction mechanisms, there is a distinct `apps/py4gw/engine/game` source-of-truth layer.
 
 For project architecture, this is the single primary Python-facing source-of-truth layer.
 
-This is where Py4GW semantics begin. `stubs` and `native_src` are primitives; `Py4GWCoreLib` is where project/library semantics start.
+This is where Py4GW semantics begin. `stubs` and `native_src` are primitives; `apps/py4gw/engine/game` is where project/library semantics start.
 
 For UI semantics, this means modules such as `ImGui_Legacy`, `DXOverlay`, `Overlay`, and `UIManager` are higher-level project-facing layers built on top of the lower-level `PyImGui` primitive interface.
 
@@ -103,7 +103,7 @@ For MCP and bridge modeling, this layer should be treated separately from both t
 
 Above the core library, cache, and shared-memory coordination, the project has a combat automation layer built around two near-parallel systems:
 
-- `Py4GWCoreLib.SkillManager.Autocombat` for single-account local combat automation
+- `py4gw.engine.systems.hero_ai.skill_manager.Autocombat` for single-account local combat automation
 - `HeroAI.CombatClass` for the multibox/party-aware analog
 
 These two systems share essentially the same combat engine shape:
@@ -123,7 +123,7 @@ The key difference is operational context, not combat reasoning:
 
 ## Bot Orchestration Layer
 
-Above combat automation, the project has a higher bot orchestration layer centered on `Py4GWCoreLib.Botting.BottingClass`.
+Above combat automation, the project has a higher bot orchestration layer centered on `py4gw.engine.bot_building.botting.Botting.BottingClass`.
 
 This layer should be treated as the main automation-composition runtime:
 
@@ -143,7 +143,7 @@ Conceptually:
 
 ## `py4gwcorelib_src` Support Infrastructure
 
-Above the `Py4GWCoreLib` source-of-truth modules, there is a support/infrastructure layer in `Py4GWCoreLib/py4gwcorelib_src`.
+Above the `apps/py4gw/engine/game` source-of-truth modules, there is a support/infrastructure layer in `apps/py4gw/engine/basics`.
 
 This layer is not a new primitive source and not a new source-of-truth layer. It is complementary support code used as the shared base for more abstract Python-side systems.
 
@@ -167,15 +167,15 @@ Currently identified examples:
 
 ## `GLOBAL_CACHE` Consumer Layer
 
-`GLOBAL_CACHE` sits above `Py4GWCoreLib` and consumes those source-of-truth libraries.
+`GLOBAL_CACHE` sits above `apps/py4gw/engine/game` and consumes those source-of-truth libraries.
 
-It is desirable because it provides caching support, but it is optional. It is valid to use `Py4GWCoreLib` directly without `GLOBAL_CACHE`.
+It is desirable because it provides caching support, but it is optional. It is valid to use `apps/py4gw/engine/game` directly without `GLOBAL_CACHE`.
 
-When a corresponding cache getter exists, `GLOBAL_CACHE` should be treated as the preferred read interface. When no corresponding cache surface exists, fall back to direct `Py4GWCoreLib` usage.
+When a corresponding cache getter exists, `GLOBAL_CACHE` should be treated as the preferred read interface. When no corresponding cache surface exists, fall back to direct `apps/py4gw/engine/game` usage.
 
 The same preference rule applies to actions and mutating operations when a corresponding cache-backed operation exists.
 
-`GLOBAL_CACHE` is derivative of `Py4GWCoreLib`, not a parallel peer source-of-truth layer.
+`GLOBAL_CACHE` is derivative of `apps/py4gw/engine/game`, not a parallel peer source-of-truth layer.
 
 It is also a managed cache-runtime layer, not only a loose set of mirrors: the root `GlobalCache` singleton owns shared throttled update cadence, a shared action queue, and shared cache substrates such as the raw item cache.
 
@@ -197,28 +197,28 @@ It:
 
 ## Bridge Layer
 
-The bridge stack is an exposure/remoting layer over the `Py4GWCoreLib` source-of-truth layer and derivative `GLOBAL_CACHE` projections:
+The bridge stack is an exposure/remoting layer over the `apps/py4gw/engine/game` source-of-truth layer and derivative `GLOBAL_CACHE` projections:
 
-- Injected widget client: `Widgets/Coding/Tools/Bridge Client.py`
-- External daemon: `py4gw_bridge/daemon.py`
-- CLI tester/operator: `py4gw_bridge/cli.py`
+- Injected widget client: `apps/py4gw/widgets/system/developer/bridge_client/widget.py`
+- External daemon: `apps/bridge/daemon.py`
+- CLI tester/operator: `apps/bridge/cli.py`
 
 This layer does not define the architecture of the underlying library. It only exposes selected capabilities from the wrapper/base systems over a local TCP protocol.
 
 In the current implementation, the bridge's generic namespace map primarily projects:
 
-- `Py4GWCoreLib` source-of-truth libraries such as `Map`, `Player`, `Agent`, `AgentArray`, `Party`, `Skill`, `SkillBar`, `Inventory`, `Quest`, and `Effects`
+- `apps/py4gw/engine/game` source-of-truth libraries such as `Map`, `Player`, `Agent`, `AgentArray`, `Party`, `Skill`, `SkillBar`, `Inventory`, `Quest`, and `Effects`
 - `GLOBAL_CACHE` namespaces for party, skillbar, inventory, quest, effects, and shared memory
 
 The `shmem` bridge namespace is the currently modeled bridge-facing handle into this shared memory / multiboxing coordination layer. It represents both the pushed cross-account data layer and the account-to-account messaging layer.
 
-This means the bridge should currently be modeled as exposing project-facing `Py4GWCoreLib` surfaces plus derivative `GLOBAL_CACHE` projections, not the lowest-level binding/native base directly.
+This means the bridge should currently be modeled as exposing project-facing `apps/py4gw/engine/game` surfaces plus derivative `GLOBAL_CACHE` projections, not the lowest-level binding/native base directly.
 
 ## Current State
 
 What exists today:
 
-- The bridge transport (`py4gw_bridge/transport.py`)
+- The bridge transport (`apps/bridge/transport.py`)
 - The injected bridge client widget
 - The bridge daemon with routing by `HWND` / `PID`
 - The CLI for testing daemon control calls
@@ -233,7 +233,7 @@ What is still missing:
 
 A first MCP stdio adapter now exists:
 
-- `py4gw_bridge/mcp_server.py`
+- `apps/bridge/mcp_server.py`
 
 This adapter currently exposes a narrow safe tool set over the daemon control API:
 
@@ -257,15 +257,15 @@ The bridge documentation must stay aligned with the real architecture:
 
 - `docs/architecture/reference/py4-gw-conceptual-model.md` is the current source-of-truth for the conceptual architecture.
 - `mcp-bridge.md` is the architecture note for MCP planning.
-- `py4gw_bridge/README.md` is the bridge operator usage reference.
-- The actual bridge widget path in this repo is `Widgets/Coding/Tools/Bridge Client.py`.
+- `apps/bridge/README.md` is the bridge operator usage reference.
+- The actual bridge widget path in this repo is `apps/py4gw/widgets/system/developer/bridge_client/widget.py`.
 
 ## Design Rule Going Forward
 
 When modeling or exposing functionality for MCP:
 
-- Treat the foundational base as `Gw.exe` plus the extraction mechanisms (`stubs` + `Py4GWCoreLib/native_src`).
-- Treat `Py4GWCoreLib` as the first authoritative Python-facing source-of-truth layer.
-- Treat `GLOBAL_CACHE` as a separate consumer layer above `Py4GWCoreLib`.
+- Treat the foundational base as `Gw.exe` plus the extraction mechanisms (`stubs` + `apps/py4gw/engine/game/native`).
+- Treat `apps/py4gw/engine/game` as the first authoritative Python-facing source-of-truth layer.
+- Treat `GLOBAL_CACHE` as a separate consumer layer above `apps/py4gw/engine/game`.
 - Treat the bridge as a transport/exposure layer over those project-facing surfaces.
 - Add new architectural layers only when they are explicitly defined or required by the task at hand.

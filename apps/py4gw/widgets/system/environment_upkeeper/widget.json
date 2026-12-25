@@ -1,0 +1,27 @@
+{
+  "id": "environment_upkeeper",
+  "name": "Environment Upkeeper",
+  "category": "System",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "Runs the action queues every other widget depends on. Never turn it off.",
+  "details": {
+    "Do not turn it off": [
+      "Looting, merchants, salvaging and identifying wait forever without it."
+    ],
+    "Features": [
+      "Manages multiple action queues for different activities.",
+      "Throttles queue processing to optimize performance.",
+      "Integrates with Loot Filters for item management.",
+      "Upkeeps Singletons"
+    ],
+    "Credits": [
+      "Developed by Apo"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Environment Upkeeper.png",
+  "replaces": [
+    "System/Environment Upkeeper.py"
+  ]
+}

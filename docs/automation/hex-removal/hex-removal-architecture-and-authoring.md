@@ -6,14 +6,14 @@ layer, and how to wire a hex-removal skill into a build.
 
 It is based on:
 
-- `Py4GWCoreLib/GlobalCache/HexRemovalPriority.py`
-- `Py4GWCoreLib/GlobalCache/WhiteboardLocks.py`
-- `Py4GWCoreLib/HeroAI/hex_removal_src/hex_removal_config.py`
-- `Py4GWCoreLib/HeroAI/hex_removal_src/hex_removal_ui.py`
-- `Py4GWCoreLib/HeroAI/ui_base.py` (Hex Removal tab wiring)
-- `Py4GWCoreLib/Builds/Skills/Monk/NoAttribute.py` (`Remove_Hex` reference helper)
-- `Py4GWCoreLib/Builds/Skills/mesmer/DominationMagic.py` (`Shatter_Hex` reference helper)
-- `Py4GWCoreLib/Builds/Ritualist/Rt_Any/Soul Twisting.py` (reference rotation)
+- `apps/py4gw/engine/systems/hero_ai/hex_removal/hex_removal_priority.py`
+- `apps/py4gw/engine/systems/accounts/whiteboard_locks.py`
+- `apps/py4gw/engine/systems/hero_ai/hex_removal/hex_removal_config.py`
+- `apps/py4gw/engine/systems/hero_ai/hex_removal/hex_removal_ui.py`
+- `apps/py4gw/engine/systems/hero_ai/ui_base.py` (Hex Removal tab wiring)
+- `apps/py4gw/builds/skills/monk/no_attribute.py` (`Remove_Hex` reference helper)
+- `apps/py4gw/builds/skills/mesmer/domination_magic.py` (`Shatter_Hex` reference helper)
+- `apps/py4gw/builds/ritualist/rt_any/soul_twisting.py` (reference rotation)
 
 ## Purpose
 
@@ -36,19 +36,19 @@ build helpers consume the same merged data.
 
 ## Implementation Files
 
-- `Py4GWCoreLib/GlobalCache/HexRemovalPriority.py`
+- `apps/py4gw/engine/systems/hero_ai/hex_removal/hex_removal_priority.py`
   - Priority enums, the default table, the resolved skill-id lookup,
     the selector (`get_hexed_ally_for_removal`), and the cast wrapper
     (`cast_hex_removal_and_track`).
-- `Py4GWCoreLib/GlobalCache/WhiteboardLocks.py`
+- `apps/py4gw/engine/systems/accounts/whiteboard_locks.py`
   - Cross-hero lock helpers for `WhiteboardLockKind.HEX_REMOVAL_TARGET`.
-- `Py4GWCoreLib/HeroAI/hex_removal_src/hex_removal_config.py`
+- `apps/py4gw/engine/systems/hero_ai/hex_removal/hex_removal_config.py`
   - Per-character JSONC persistence, parser/serializer, runtime debug-flag
     application, hot-reload invalidation.
-- `Py4GWCoreLib/HeroAI/hex_removal_src/hex_removal_ui.py`
+- `apps/py4gw/engine/systems/hero_ai/hex_removal/hex_removal_ui.py`
   - The Hex Removal tab UI. Profession sub-tabs, configure panel,
     Settings sub-tab, Info sub-tab.
-- `Py4GWCoreLib/HeroAI/ui_base.py`
+- `apps/py4gw/engine/systems/hero_ai/ui_base.py`
   - 4-line lazy import that mounts the tab inside
     `DrawBuildMatchesWindow`.
 
@@ -312,11 +312,11 @@ without waiting for the lock's natural expiry.
 
 ## Wiring A Hex-Removal Skill
 
-The `Remove_Hex` helper in `Py4GWCoreLib/Builds/Skills/Monk/NoAttribute.py`
+The `Remove_Hex` helper in `apps/py4gw/builds/skills/monk/no_attribute.py`
 is the canonical template:
 
 ```python
-from Py4GWCoreLib.GlobalCache.HexRemovalPriority import (
+from py4gw.engine.systems.hero_ai.hex_removal.hex_removal_priority import (
     HexRemovalPriority, cast_hex_removal_and_track, get_hexed_ally_for_removal,
 )
 
@@ -372,7 +372,7 @@ The convention is a 3-slot rotation with energy gates:
 - **MEDIUM** mid-rotation, gated `>= 0.50` energy.
 - **LOW** at the bottom, gated `>= 0.70` energy.
 
-Real example from `Py4GWCoreLib/Builds/Ritualist/Rt_Any/Soul Twisting.py`:
+Real example from `apps/py4gw/builds/ritualist/rt_any/soul_twisting.py`:
 
 ```python
 def _run_local_skill_logic(self):
@@ -427,7 +427,7 @@ the Energy Surge and Panic builds.
 
 The GUI is a 4th tab inserted into the `HeroAI Build Matches` window
 (`Hex Removal`). It is wired by a single 4-line lazy import in
-`Py4GWCoreLib/HeroAI/ui_base.py`:
+`apps/py4gw/engine/systems/hero_ai/ui_base.py`:
 
 ```python
 if PyImGui.begin_tab_item("Hex Removal"):

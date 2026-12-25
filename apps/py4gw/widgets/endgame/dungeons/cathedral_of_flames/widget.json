@@ -1,0 +1,13 @@
+{
+  "id": "cathedral_of_flames_bt",
+  "name": "Cathedral of Flames BT",
+  "category": "Automation",
+  "authors": [
+    "C.N."
+  ],
+  "description": "Cathedral of Flames farmer for one account and seven heroes. Route ported from the GwAu3 dungeon scripts by Bubbletea.",
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Cathedral of Flames.png",
+  "replaces": [
+    "Automation/Bots/Missions/Dungeons/Cathedral of Flames BT.py"
+  ]
+}

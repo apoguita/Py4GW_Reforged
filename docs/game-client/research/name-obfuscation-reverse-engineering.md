@@ -39,11 +39,11 @@ That has two immediate consequences:
 
 - `test_name_obfuscation_smoke.py`
 - `capture_name_surfaces.py`
-- `Py4GWCoreLib/PacketSniffer.py`
+- `apps/py4gw/engine/game/native/PacketSniffer.py`
 
 ### Supporting packet hooks
 
-- `Py4GWCoreLib/PacketSniffer.py`
+- `apps/py4gw/engine/game/native/PacketSniffer.py`
 - `docs/game-client/research/packet-sniffers-reference.md`
 
 ### What the sniffers already give us

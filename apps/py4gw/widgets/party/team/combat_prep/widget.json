@@ -1,0 +1,22 @@
+{
+  "id": "combat_prep",
+  "name": "Combat Prep",
+  "category": "Automation",
+  "authors": [
+    "Mark"
+  ],
+  "description": "Prepare a HeroAI party for the next fight: formations and buffs for everyone. Optimizes team readiness before engaging hostile targets.",
+  "details": {
+    "Features": [
+      "Buff Automation: Managed casting of 'Combat Prep' category skills",
+      "Formation Hotkeys: Quick-toggle tactical party positioning via JSON config",
+      "Status Monitoring: Visual tracking of party-wide adrenaline and energy",
+      "Sync Control: Forces party members into specific states (Attack, Follow, Idle)",
+      "Shared Commands: Broadcasts setup instructions to all multibox instances",
+      "Persistent Settings: INI-based configuration for UI layouts and preferences"
+    ]
+  },
+  "replaces": [
+    "Automation/Multiboxing/CombatPrep.py"
+  ]
+}

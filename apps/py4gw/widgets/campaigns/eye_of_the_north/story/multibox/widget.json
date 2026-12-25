@@ -1,0 +1,13 @@
+{
+  "id": "eotn_storyline_multibox",
+  "name": "EotN Storyline Multibox BT",
+  "category": "Automation",
+  "authors": [
+    "sky51100"
+  ],
+  "description": "Play the Eye of the North story with a multibox party.",
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/eotn.png",
+  "replaces": [
+    "Automation/Bots/Levelers/Eotn storyline bot Multibox.py"
+  ]
+}

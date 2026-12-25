@@ -1,0 +1,12 @@
+{
+  "id": "dump_item_catalogs",
+  "name": "Dump Item Catalogs",
+  "category": "Coding",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "Write the item catalogs with their in-game names to a file.",
+  "replaces": [
+    "Coding/Debug/Py4GW/Dump Item Catalogs.py"
+  ]
+}

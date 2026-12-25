@@ -1,0 +1,12 @@
+{
+  "id": "outpost_fighter",
+  "name": "Outpost Fighter",
+  "category": "Automation",
+  "authors": [
+    "Ben Lu"
+  ],
+  "description": "Fight your way from outpost to outpost with your party, along the Outpost Runner routes.",
+  "replaces": [
+    "Automation/Bots/Runners/OutpostFighter.py"
+  ]
+}

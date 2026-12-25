@@ -7,7 +7,7 @@ agent-workflow research documents.
 ## Authority and status
 
 - `bottingtree-and-bt-routines-guide.md` describes the current relationship
-  between `BehaviorTree`, `RoutinesBT`, `BottingTree`, and `ApoSource` wrappers.
+  between `BehaviorTree`, `RoutinesBT`, `BottingTree`, and the ready-made step wrappers.
 - `behavior-tree-metadata-preparation-guide.md` records the metadata contract
   prepared for discovery/configurator tooling without redesigning runtime
   execution.
@@ -17,19 +17,19 @@ agent-workflow research documents.
 - `gwau3-to-bottingtree-conversion-guide.md` records lessons from porting GwAu3
   (AutoIt) mission scripts to BottingTree widgets; current, with each finding
   labelled source, observed, or fix unverified.
-- Current source under `Py4GWCoreLib/`, `Sources/`, and active scripts outranks
+- Current source under `apps/py4gw/` outranks
   examples or historical parity references in the guides.
 - The `C:\Users\Apo\Py4GW_python_files` paths in the BottingTree guide are
   legacy parity references, not current source paths.
 
 ## Related implementation
 
-- `Py4GWCoreLib/py4gwcorelib_src/BehaviorTree.py` — core node/state/runtime
+- `apps/py4gw/engine/basics/BehaviorTree.py` — core node/state/runtime
   semantics.
-- `Py4GWCoreLib/routines_src/BehaviourTrees.py` — reusable routine trees.
-- `Py4GWCoreLib/BottingTree.py` and `Py4GWCoreLib/botting_tree_src/` —
+- `apps/py4gw/engine/bot_building/steps/behaviour_trees/BehaviourTrees.py` — reusable routine trees.
+- `apps/py4gw/engine/bot_building/botting_tree/BottingTree.py` and `apps/py4gw/engine/bot_building/botting_tree/` —
   orchestration and script-facing control.
-- `Sources/ApoSource/` — local wrapper/authoring layer when used by a script.
+- `apps/py4gw/engine/bot_building/botting_tree/steps/wrappers.py` — ready-made steps that scripts import as `BT`.
 
 ## Review order
 

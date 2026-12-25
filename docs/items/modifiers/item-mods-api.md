@@ -4,15 +4,15 @@ The clean, game-sourced mod-read/filter layer that the whole RE effort was build
 Self-contained, reads the raw `ItemModifier` words directly, and **does not** depend on the
 (deprecated, deleted) `Item.Customization.Modifiers` or the old `item_mods_src` parser.
 
-> **This doc matches the live code** (`Py4GWCoreLib/Item.py` → `Item.Mods`, backed by
-> `Py4GWCoreLib/mods_core.py` + `Py4GWCoreLib/mods_types.py`). Earlier drafts of this file
+> **This doc matches the live code** (`apps/py4gw/engine/game/Item.py` → `Item.Mods`, backed by
+> `apps/py4gw/engine/game/mods_core.py` + `apps/py4gw/engine/game_data/mods_types.py`). Earlier drafts of this file
 > described a `Has/HasAll/GetAll` API, a `Mod` value object, and `mod_ids.py` /
 > `mods_value_args.py` — **none of those exist**. If you see them referenced anywhere, they are
 > stale. The names below are the real ones.
 
-## The API — `Py4GWCoreLib/Item.py`
+## The API — `apps/py4gw/engine/game/Item.py`
 
-Identifiers come from `ModifierIdentifier` (aliased `ModId`) in `Py4GWCoreLib/mods_types.py`.
+Identifiers come from `ModifierIdentifier` (aliased `ModId`) in `apps/py4gw/engine/game_data/mods_types.py`.
 The value axis is **type-routed**: an `IntEnum` narrows the *subtype*, and a
 number is one direction-aware threshold (see below). Callable predicates and
 two-number/range-shaped input are not accepted.
@@ -100,9 +100,9 @@ Each extra arg is dispatched by its Python type:
 ### Usage
 
 ```python
-from Py4GWCoreLib.Item import Item
-from Py4GWCoreLib.mods_types import ModifierIdentifier as ModId
-from Py4GWCoreLib.enums_src.GameData_enums import Attribute, DamageType
+from py4gw.engine.game.Item import Item
+from py4gw.engine.game_data.mods_types import ModifierIdentifier as ModId
+from py4gw.engine.game_data.game_data_enums import Attribute, DamageType
 
 Item.Mods.HasMod(item_id, ModId.AttributeRequirement, Attribute.Marksmanship, 9)  # Marks req ≤ 9
 Item.Mods.HasEffect(item_id, Item.Mods.EffectCriterion(ModId.Damage, 28, 1))      # damage high end ≥ 28
@@ -129,7 +129,7 @@ value-arg table** in the binary.
 
 **We derive it from the game itself, not from a JSON.** The per-identifier read rule
 (value arg, subtype enum, better-direction) is declared in the `_Def` table inside
-`Py4GWCoreLib/mods_core.py` — matched against the numbers the game *displays*. `value_of`,
+`apps/py4gw/engine/game/mods_core.py` — matched against the numbers the game *displays*. `value_of`,
 `subtype_of`, and `is_better` read that table; `Item.Mods` calls them.
 
 - **Confidence:** the value/threshold axis is solid (from displayed numbers). The subtype axis
@@ -140,16 +140,16 @@ value-arg table** in the binary.
 
 | File | What |
 |---|---|
-| `Py4GWCoreLib/Item.py` (`Item.Mods`) | the public API above |
-| `Py4GWCoreLib/mods_core.py` | the one decoder + `_Def` read-rule table + `Slot`; `decode_item`, `find`, `value_of`, `subtype_of`, `is_better`, `upgrades_on`, `describe_item`, `raw_dump` |
-| `Py4GWCoreLib/mods_types.py` | `ModifierIdentifier` (`ModId`) — the identifier constants (~548 entries) |
+| `apps/py4gw/engine/game/Item.py` (`Item.Mods`) | the public API above |
+| `apps/py4gw/engine/game/mods_core.py` | the one decoder + `_Def` read-rule table + `Slot`; `decode_item`, `find`, `value_of`, `subtype_of`, `is_better`, `upgrades_on`, `describe_item`, `raw_dump` |
+| `apps/py4gw/engine/game_data/mods_types.py` | `ModifierIdentifier` (`ModId`) — the identifier constants (~548 entries) |
 | `docs/items/modifiers/game-mod-table.md` | provenance and verification record for the game-derived mod list |
 
 ## Validate before building on it
 
-`Widgets/Coding/Debug/Py4GW/Item Mods Playground.py` latches a hovered item,
+`apps/py4gw/widgets/system/developer/debug/item_mods_playground/widget.py` latches a hovered item,
 compares public descriptions with the game tooltip, and exercises directional
-ALL/ANY and threshold helpers. `Widgets/Coding/Debug/Py4GW/Mod Parity Scan.py`
+ALL/ANY and threshold helpers. `apps/py4gw/widgets/system/developer/debug/mod_parity_scan/widget.py`
 writes the broader game-versus-Reforged report. If a row is off, fix the
 owner's `_Def` in `mods_core.py`; do not give a consumer a raw fallback.
 

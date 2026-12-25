@@ -1,0 +1,13 @@
+{
+  "id": "ministerial_commendations_bt",
+  "name": "Ministerial Commendations BT",
+  "category": "Automation",
+  "authors": [
+    "sky51100"
+  ],
+  "description": "Farm Ministerial Commendations with a multibox party.",
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Ministerial Commendations BT.png",
+  "replaces": [
+    "Automation/Bots/Farmers/Trophies/WOC/MinisterialCommendations_BT.py"
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "id": "vaettir_farm_bt",
+  "name": "Vaettir Farm BT",
+  "category": "Automation",
+  "authors": [
+    "sky51100"
+  ],
+  "description": "Farm Vaettirs in Jaga Moraine in Hard Mode on one account, with an Assassin or Mesmer using Shadow Form.",
+  "details": {
+    "Notes": [
+      "Travels to Longeye's Ledge by itself.",
+      "Sets up its own skill bar.",
+      "Does not visit a merchant or restock consumables. Bring your own supplies."
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Vaettir.png",
+  "tags": [
+    "Vaettir",
+    "Farm",
+    "BT",
+    "Hard Mode"
+  ],
+  "aliases": [
+    "BT",
+    "Vaettir"
+  ],
+  "replaces": [
+    "Automation/Bots/Farmers/Trophies/VAETTIR FARM BT.py"
+  ]
+}

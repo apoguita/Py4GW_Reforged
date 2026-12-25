@@ -1,0 +1,24 @@
+{
+  "id": "switch_character",
+  "name": "Switch Character",
+  "category": "Guild Wars",
+  "authors": [
+    "Torx10"
+  ],
+  "description": "This widget allows you to quickly switch between characters from the character select screen. Select a character from the list and the widget will log out and switch to the selected character automatically.",
+  "details": {
+    "Features": [
+      "Displays a list of available characters.",
+      "Allows quick selection and switching between characters.",
+      "Automates logout and login process."
+    ],
+    "Credits": [
+      "Developed by Torx",
+      "Contributors: Apo"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Switch Character.png",
+  "replaces": [
+    "Guild Wars/Switch Character.py"
+  ]
+}

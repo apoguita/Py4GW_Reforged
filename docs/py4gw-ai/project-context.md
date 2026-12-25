@@ -21,7 +21,7 @@ the other current Py4GW AI guides; it does not replace them.
 
 This file is the active destination for concrete project facts removed from
 the compact `AGENTS.md`/`CLAUDE.md` behavior rules. The archival companion
-`project-specific-context-recovered.md` preserves the previous tracked
+`instruction-history/project-specific-context-recovered.md` preserves the previous tracked
 `AGENTS.md` verbatim and records unique facts recovered from the former local
 `CLAUDE.md`; use it when provenance or wording from the original rules matters.
 Do not add provider-specific prompt behavior here: this document is for
@@ -57,11 +57,11 @@ workflow constraints.
 
 ## Scope and source authority
 
-- Primary Python project: `C:\\Users\\Apo\\Py4GW_Reforged`.
-- Related native project: `C:\\Users\\Apo\\Py4GW_Reforged_Native`.
-- Legacy Python parity tree: `C:\\Users\\Apo\\Py4GW_python_files` (read-only reference).
-- Legacy GWCA-era project: `C:\\Users\\Apo\\Py4GW`; its `vendor/gwca` tree is a cross-reference only.
-- Related reverse-engineering project: `C:\\Users\\Apo\\D3CA` when a task explicitly uses it.
+- Primary Python project: this repository, `Py4GW_Reforged`. The others are separate checkouts, usually beside it.
+- Related native project: `Py4GW_Reforged_Native`.
+- Legacy Python parity tree: `Py4GW_python_files` (read-only reference).
+- Legacy GWCA-era project: `Py4GW`; its `vendor/gwca` tree is a cross-reference only.
+- Related reverse-engineering project: `D3CA` when a task explicitly uses it.
 - Current implementation and runtime evidence outrank plans, handovers, generated exports, names, memory, and legacy code.
 - Distinguish `current`, `legacy`, `planned`, `abandoned`, `historical`, and
   `runtime-verified` claims when reading project material.
@@ -73,18 +73,20 @@ workflow constraints.
 - Injected/runtime work targets Python 3.13.0 32-bit. Changing the interpreter
   version casually can crash the Guild Wars client.
 - The Python-facing architecture has two data paths:
-  - bindings: embedded `Py*` modules with type stubs under `stubs/`;
+  - bindings: embedded `Py*` modules with type stubs under
+    `apps/py4gw/engine/game/native/stubs/`;
   - context: ctypes structures read from shared memory under
-    `Py4GWCoreLib/native_src/context/`.
+    `apps/py4gw/engine/game/native/context/`.
 - The practical layer stack is Guild Wars process/native bindings,
-  `Py4GWCoreLib/` as the Python source-of-truth layer,
-  `Py4GWCoreLib/py4gwcorelib_src/` support infrastructure,
+  `apps/py4gw/engine/game/` as the Python source-of-truth layer,
+  `apps/py4gw/engine/basics/` support infrastructure,
+  `apps/py4gw/engine/game_data/` ids and names of the game,
   `GLOBAL_CACHE`/shared-memory consumers, and combat-automation schedulers.
 - When an owning API provides an action queue, active operations route through
   that queue instead of direct writes.
-- `Py4GWCoreLib/__init__.py` is a broad convenience facade: it appends system
-  `site-packages`, re-exports high-level modules, and redirects stdout/stderr
-  to the Py4GW console. Treat importing it as potentially side-effectful.
+- Importing `py4gw` runs `apps/py4gw/engine/startup.py`: it appends system
+  `site-packages` and redirects stdout/stderr to the Py4GW console. It re-exports
+  nothing; import each name from the module that defines it.
 
 ## Native migration and API parity
 
@@ -128,13 +130,15 @@ workflow constraints.
 The persistence policy is a project hard rule:
 
 - INI and flat configuration use `Settings` in
-  `Py4GWCoreLib/py4gwcorelib_src/Settings.py`, backed by native `PySettings`.
+  `apps/py4gw/engine/basics/storage/Settings.py`, backed by native `PySettings`.
 - JSON and structured data use `JsonFactory` in
-  `Py4GWCoreLib/py4gwcorelib_src/JsonFactory.py`, backed by native `PyJson`.
+  `apps/py4gw/engine/basics/storage/JsonFactory.py`, backed by native `PyJson`.
 - `Settings` and `JsonFactory` are mandatory persistence jail boundaries, not
   convenience APIs. No other handler, wrapper, protocol, provider,
   repository, adapter, or bypass may replace, hide, or duplicate their
   persistence access, even when it delegates internally to the owning class.
+- `SavedOptions` in `apps/py4gw/engine/bot_building/saved_options.py` draws a widget's option checkboxes.
+  It is a control, not a storage layer: the widget gives it the `Settings` object to use.
 - The owning class enforces storage roots, valid scopes, path handling,
   account/global isolation, native locking, autosave, and the Python/native
   persistence contract. These guarantees are the reason feature code must
@@ -158,7 +162,7 @@ The persistence policy is a project hard rule:
   the feature change. Only a separately approved persistence-infrastructure
   change may modify the owning implementation, and it must preserve the
   folder jail.
-- The sanctioned non-class disk access is `Py4GWCoreLib/database_src/DBMgr.py`
+- The sanctioned non-class disk access is `apps/py4gw/engine/basics/storage/database/DBMgr.py`
   for SQLite, plus external processes that cannot load embedded modules (the
   launcher and bridge/MCP stack).
 - `docs/persistence/` and `docs/persistence/audit/` contain the migration,
@@ -169,7 +173,7 @@ The persistence policy is a project hard rule:
 - `docs/architecture/reference/py4-gw-conceptual-model.md` is the canonical architecture and
   terminology reference.
 - `docs/bridge/mcp/mcp-bridge.md` is the MCP-facing planning summary; use
-  `py4gw_bridge/README.md` for daemon, injected client, CLI, and operator
+  `apps/bridge/README.md` for daemon, injected client, CLI, and operator
   usage.
 - `docs/archive/architecture/reference/py4-gw-model-features-detail.txt` is a derived quick-scan export, not a
   separate authority.
@@ -178,11 +182,10 @@ The persistence policy is a project hard rule:
   `WidgetCatalog`.
 - `docs/architecture/records/reforged-migration/` records the ongoing legacy-GWCA to
   Reforged-Native migration.
-- Read subsystem handovers before changes in their area, including
-  `FOLLOW_REFACTOR_HANDOVER.md`, `DBMGR_HANDOVER.md`,
-  `SYSTEM_SETTINGS_HANDOVER.md`,
-  `ui/widget-manager/widget-manager-and-catalog.md`, `automation/behavior-trees/bottingtree-and-bt-routines-guide.md`,
-  `heroai-combat-handover.md`, and `settings_database_cache_model.md`.
+- Before changing behaviour trees or HeroAI combat, read
+  `docs/automation/behavior-trees/bottingtree-and-bt-routines-guide.md` and
+  `docs/automation/hero-ai/heroai-combat-handover.md`. Older handovers (follow, database, system
+  settings) are history, in `docs/archive/handovers/`.
 - The documentation index at `docs/documentation-index.md` is a navigation aid;
   it does not override an owning implementation or an explicit status record.
 
@@ -203,8 +206,8 @@ The persistence policy is a project hard rule:
   `Py4GW_Reforged_Native/offsets/`.
 - Legacy GWCA cross-reference sources are under
   `Py4GW/vendor/gwca/Source/` and `Py4GW/vendor/gwca/Include/`.
-- Python native bindings are under `Py4GWCoreLib/native_src/`; scanner helpers
-  are in `Py4GWCoreLib/Scanner.py` (`FindAssertion`, `FindInRange`,
+- Python native bindings are under `apps/py4gw/engine/game/native/`; scanner helpers
+  are in `apps/py4gw/engine/game/native/Scanner.py` (`FindAssertion`, `FindInRange`,
   `ToFunctionStart`).
 - Ghidra references are `/Gw.exe(Symbols)` (x86 LE 32-bit, base `0x00400000`)
   and `/Gw.wasm` (Wasm LE 32-bit, base `ram:80000000`).
@@ -242,69 +245,68 @@ The persistence policy is a project hard rule:
   `docs/archive/ui/name-tag-colors/reverse-engineering.md` records the native name-tag
   pipeline, `GetConsiderColor` resolver detour/ABI, allegiance-to-ARGB table,
   and item-rarity markup. The current Python surface is `AgentRecolor` /
-  `PyAgentRecolor` under `Py4GWCoreLib/AgentRecolor.py`,
-  `Py4GWCoreLib/py4gwcorelib_src/system_settings/agent_recolor/`, and
-  `stubs/PyAgentRecolor.pyi`; the historical native implementation reference
+  `PyAgentRecolor` under `apps/py4gw/engine/game/AgentRecolor.py`,
+  `apps/py4gw/engine/systems/system_settings/agent_recolor/`, and
+  `apps/py4gw/engine/game/native/stubs/PyAgentRecolor.pyi`; the historical native implementation reference
   is `Py4GW/src/py_agent_tag_color.cpp`. Its in-client test harness is
-  `tests/name_tag_color/name_tag_color_test.py`.
+  `Examples and tests/tests/name_tag_color/name_tag_color_test.py`.
 
 ## ImGui and script runtime facts
 
 - Py4GW scripts use the embedded `PyImGui` module for immediate-mode rendering;
   inspect existing scripts and stubs for the supported surface.
-- The project helper wrapper is exported from `Py4GWCoreLib/ImGui.py`, which
-  imports `ImGui` from `Py4GWCoreLib/ImGui_src/ImGuisrc.py`. Existing scripts
-  commonly use `from Py4GWCoreLib import ImGui` or
-  `from Py4GWCoreLib.ImGui import ImGui` alongside `import PyImGui`.
+- The project helper wrapper is exported from `apps/py4gw/engine/basics/ui/imgui/ImGui.py`, which
+  imports `ImGui` from `apps/py4gw/engine/basics/ui/imgui/wrapper.py`. Existing scripts
+  use
+  `from py4gw.engine.basics.ui.imgui.ImGui import ImGui` alongside `import PyImGui`.
 - `ImGui_Legacy` and the abandoned `ImGuiRuntime` facade are not active
   implementations. Historical facade plans live under `docs/ui/imgui/`.
 - The normal script frame callbacks are `update()` for non-UI work and
   `draw()`/`main()` for UI work when present; each callback can run once per
   frame. Confirm the loader's callback contract before changing lifecycle code.
-- Widget discovery is folder-based: a `Widgets/` folder is a discovery root
-  only when it contains a `.widget` marker, and every Python file in that folder
-  can load as a widget.
+- A folder under `apps/py4gw/widgets/` is a widget when it holds a `widget.json`; only its
+  `widget.py` is loaded and its ID comes from that file. A user's own scripts can
+  still go in a `Widgets/` folder with a `.widget` marker; the repository has none.
 - Widget metadata defaults come from
-  `Py4GWCoreLib/py4gwcorelib_src/WidgetManager.py`: `MODULE_CATEGORY` defaults
+  `apps/py4gw/engine/systems/widget_loader/widget_manager.py`: `MODULE_CATEGORY` defaults
   to the first `widget_path` segment, `MODULE_TAGS` defaults to all path
   segments, and `OPTIONAL` defaults to `False` except for `System` and
   `Py4GW` categories.
-- `Py4GWCoreLib/HeroAI/follow/__init__.py` intentionally exports nothing; import exact
-  submodules such as `Py4GWCoreLib.HeroAI.follow.leader_publish`.
-- `Py4GWCoreLib/GlobalCache/SharedMemory.py` is startup-sensitive and imports
+- `apps/py4gw/engine/systems/hero_ai/follow/__init__.py` intentionally exports nothing; import exact
+  submodules such as `py4gw.engine.systems.hero_ai.follow.leader_publish`.
+- `apps/py4gw/engine/systems/accounts/shared_memory_manager.py` is startup-sensitive and imports
   that exact submodule; do not broaden the package-root import.
 
 ## Entry points, bridge, and focused checks
 
 - `Py4GW_widget_manager.py` bootstraps in-client widgets, creates the manager
-  INI key, runs widget discovery, and hands off to
-  `Widgets/WidgetCatalog/Py4GW_widget_catalog.py`.
-- `Py4GW_Launcher.py` is the external launcher/injector UI.
-- Bridge flow: `Widgets/Coding/Tools/Bridge Client.py` -> `py4gw_bridge/daemon.py`
-  -> `py4gw_bridge/cli.py`.
-- `py4gw_bridge/mcp_server.py` is the MCP adapter; it bridges to the daemon over stdio
+  INI key, and runs widget discovery.
+- `apps/launcher/` is the external launcher/injector UI.
+- Bridge flow: `apps/py4gw/widgets/system/developer/bridge_client/widget.py` -> `apps/bridge/daemon.py`
+  -> `apps/bridge/cli.py`.
+- `apps/bridge/mcp_server.py` is the MCP adapter; it bridges to the daemon over stdio
   rather than directly to injected clients.
 - The MCP adapter intentionally exposes a narrow safe surface rather than
   arbitrary bridge calls: `list_clients`, `list_namespaces`, `list_commands`,
   `describe_runtime`, `get_map_state`, `get_player_state`, and `list_agents`.
 - Bridge defaults are the widget server `127.0.0.1:47811` and control server
   `127.0.0.1:47812`; the CLI defaults to control port `47812`.
-- `Sources/modular_bot/` is authoritative for ModularBot; widget copies are
-  mostly wrappers.
+- `apps/py4gw/engine/bot_building/modular/` runs modular recipes; `apps/py4gw/widgets/system/developer/modular/` holds
+  their windows. A mission's recipe is in its folder in `apps/py4gw/widgets/campaigns/<campaign>/missions/`; the other
+  recipes are in `apps/py4gw/engine/bot_building/modular/recipes/`.
 - Focused checks include:
-  - `python -m py4gw_bridge.daemon --help`
-  - `python -m py4gw_bridge.cli --help`
-  - `python -m py4gw_bridge.mcp_server --help`
-  - `python "Sources/modular_bot/tools/validate_modular_docs.py"`
-  - `python "Widgets/Data/test_merchant_rules_regression.py"`
-  - applicable standalone root `test_*.py` scripts
-- There is no repository-wide CI, pytest/tox configuration, Makefile, or
-  global test runner. Use targeted checks and report what was actually run.
-- `requirements.txt` is empty. `pyproject.toml` configures Black with line
+  - `python -m apps.bridge.daemon --help`
+  - `python -m apps.bridge.cli --help`
+  - `python -m apps.bridge.mcp_server --help`
+  - `python dev/library_tests` (library and modular recipes)
+- Pull requests run Ruff, `dev/check.py`, `dev/tests` and `dev/library_tests` in GitHub
+  Actions. There is no pytest/tox configuration or Makefile. Use targeted checks and
+  report what was actually run.
+- `pyproject.toml` configures Black with line
   length 120 and keeps existing string choices
   (`skip-string-normalization = true`); isort uses one-import-per-line style
   (`force_single_line = true`).
-- `pyrightconfig.json` sets `stubPath = ./stubs` and suppresses missing-module
+- `pyrightconfig.json` sets `stubPath` to `apps/py4gw/engine/game/native/stubs` and suppresses missing-module
   source noise. Pyright/Pylance is required for changed Python when available;
   `py_compile` alone is insufficient.
 
@@ -318,12 +320,11 @@ The persistence policy is a project hard rule:
   Python, and runtime boundaries involved.
 - Do not commit local runtime/config churn such as `Py4GW.ini`,
   `Py4GW_Launcher.ini`, or `py4-gw-injection-log.txt` unless the task explicitly
-  concerns those files. The README documents the repository's
-  `git update-index --skip-worktree` convention for local runtime/config files.
+  concerns those files.
 
 ## Historical provenance
 
-- `project-specific-context-recovered.md` preserves the previous tracked
+- `instruction-history/project-specific-context-recovered.md` preserves the previous tracked
   `AGENTS.md` verbatim and reconstructed unique `CLAUDE.md` facts. Keep it as
   an archival source while this document is the concise, active context map.
 - Historical design and migration documents remain useful evidence but do not

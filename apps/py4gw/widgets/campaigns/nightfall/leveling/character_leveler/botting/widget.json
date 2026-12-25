@@ -1,0 +1,21 @@
+{
+  "id": "nightfall_leveler",
+  "name": "Nightfall Leveler",
+  "category": "Automation",
+  "authors": [
+    "Wick-Divinus"
+  ],
+  "description": "Level a new Nightfall character from 1 to 20, with the key quests and unlocks on the way. It is designed to be efficient and user-friendly, providing a smooth leveling experience for new players or those looking to quickly level an alt.",
+  "details": {
+    "Features": [
+      "Levels a character from 1 to 20 in the Nightfall campaign"
+    ],
+    "Credits": [
+      "Developed by Wick aka Divinus and Kendor"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Leveler - Nightfall.png",
+  "replaces": [
+    "Automation/Bots/Levelers/Nightfall/Nightfall_leveler.py"
+  ]
+}

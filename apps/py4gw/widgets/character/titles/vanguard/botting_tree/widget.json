@@ -1,0 +1,13 @@
+{
+  "id": "vanguard_farm_bt",
+  "name": "Vanguard Title Farm BT",
+  "category": "Automation",
+  "authors": [
+    "sky51100"
+  ],
+  "description": "Farm the Vanguard title in Dalada Uplands, alone with heroes or with a multibox party.",
+  "icon": "apps/py4gw/engine/basics/assets/textures/Skill_Icons/[2233] - Ebon Battle Standard of Honor.jpg",
+  "replaces": [
+    "Automation/Bots/Farmers/Titles/Vanguard Farm BT.py"
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "id": "quest_auto_runner_simple",
+  "name": "Quest Auto-Runner (Simple)",
+  "category": "Automation",
+  "authors": [
+    "RaphaelHoefer"
+  ],
+  "description": "A streamlined automation bot that follows active quest markers. It bridges the gap between navigation and combat by pausing movement to allow HeroAI to clear hostiles.",
+  "details": {
+    "Features": [
+      "Auto-Pathing: Intelligently follows active quest markers across the map",
+      "Combat Integration: Smart-pauses navigation when enemies are engaged",
+      "Consumable Manager: Automated upkeep of pcons and consets via search filter",
+      "Multibox Sync: Broadcasts state changes to the party via Shared Commands",
+      "Dynamic Wait: Automatically waits for party members and loading screens",
+      "Safety Logic: Detects stuck states and stale markers with auto-timeout"
+    ],
+    "Credits": [
+      "Developed by RaphaelHoefer",
+      "Contributors: Icefox"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Quest Auto Runner.png",
+  "replaces": [
+    "Automation/Bots/Runners/Quest Auto-Runner (Simple).py"
+  ]
+}

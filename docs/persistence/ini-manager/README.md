@@ -3,16 +3,16 @@
 This folder records the completed `IniManager`/`IniHandler`/`configparser` to
 `Settings` migration. All migration plans, handovers, and the removed-API
 behavior guide are historical and preserved under
-`../../archive/persistence/ini-manager/`; see `../../archive/README.md`.
+`docs/archive/persistence/ini-manager/`; see `docs/archive/README.md`.
 
 ## Current implementation evidence
 
-- `Py4GWCoreLib/py4gwcorelib_src/Settings.py` is present and is the active
+- `apps/py4gw/engine/basics/storage/Settings.py` is present and is the active
   Python settings implementation.
 - `Py4GWCoreLib/IniManager.py` and
   `Py4GWCoreLib/py4gwcorelib_src/IniHandler.py` are absent from the current
   tree.
-- `Widgets/Automation/Helpers/Pycons.py`, `Widgets/System/Messaging.py`,
+- `apps/py4gw/widgets/items/consumables/pycons/widget.py`, `apps/py4gw/widgets/system/messaging/widget.py`,
   `Py4GW_Launcher.py`, and any legacy/deprecated trees must be checked
   separately because their persistence boundaries differ.
 - Current source and runtime evidence outrank plans, handovers, and historical

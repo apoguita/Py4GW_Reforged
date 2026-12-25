@@ -1,6 +1,6 @@
 # BuildMgr And SkillsTemplate
 
-This document describes the current contract between `BuildMgr` and the shared skill scaffold under `Py4GWCoreLib/Builds/Skills`.
+This document describes the current contract between `BuildMgr` and the shared skill scaffold under `apps/py4gw/builds/skills`.
 
 ## Purpose
 
@@ -86,7 +86,7 @@ If a skill needs very special behavior that should not affect the rest of the sy
 
 Root file:
 
-- `Py4GWCoreLib/Builds/Skills/SkillsTemplate.py`
+- `apps/py4gw/builds/skills/skills_template.py`
 
 Profession packages:
 
@@ -105,7 +105,7 @@ Profession packages:
 Each profession package contains:
 
 - one module per enum-defined attribute
-- `NoAttribute.py`
+- `no_attribute.py`
 - a package `__init__.py` that instantiates all attribute classes
 
 Example:
@@ -133,9 +133,9 @@ There is also `self.skills.Any.NoAttribute` for shared non-profession-specific s
 
 Examples:
 
-- Monk healing skill: `Py4GWCoreLib/Builds/Skills/Monk/HealingPrayers.py`
-- Ritualist communing skill: `Py4GWCoreLib/Builds/Skills/ritualist/Communing.py`
-- Necromancer curse skill: `Py4GWCoreLib/Builds/Skills/necromancer/Curses.py`
+- Monk healing skill: `apps/py4gw/builds/skills/monk/healing_prayers.py`
+- Ritualist communing skill: `apps/py4gw/builds/skills/ritualist/communing.py`
+- Necromancer curse skill: `apps/py4gw/builds/skills/necromancer/curses.py`
 
 ### 2. Keep the build lean
 
@@ -280,8 +280,8 @@ Recent support/protection examples that follow this contract:
 
 `Healing Burst` currently demonstrates the pattern:
 
-- build file: `Py4GWCoreLib/Builds/Monk/Mo_Any/Healing Burst.py`
-- shared skill file: `Py4GWCoreLib/Builds/Skills/Monk/HealingPrayers.py`
+- build file: `apps/py4gw/builds/monk/mo_any/healing_burst.py`
+- shared skill file: `apps/py4gw/builds/skills/monk/healing_prayers.py`
 
 The build calls:
 

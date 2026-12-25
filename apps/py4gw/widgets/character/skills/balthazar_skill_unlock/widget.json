@@ -1,0 +1,13 @@
+{
+  "id": "balthazar_skill_unlock",
+  "name": "Balthazar Skill Unlock",
+  "category": "Automation",
+  "authors": [
+    "TckTcm"
+  ],
+  "description": "Unlock a skill with Balthazar faction. Search or enter a skill ID, then send the Balthazar unlock dialog. The helper verifies result by watching unlocked-skill bits and Balthazar faction. It uses Player.SendRawDialog() through the approved UI message path.",
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Skill Learner.png",
+  "replaces": [
+    "Automation/Helpers/Dialogs/Balthazar Skill Unlock.py"
+  ]
+}

@@ -8,7 +8,7 @@ consumers and the Reforged Native C++ writer.
 
 - `multibox-shmem-cpp-writer-postmortem.md` records the resolved layout bug,
   root cause, and corrective evidence. Read it before changing the layout.
-- `../../archive/bridge/shared-memory/multibox-shmem-cpp-writer-plan.md` preserves the locked migration
+- `docs/archive/bridge/shared-memory/multibox-shmem-cpp-writer-plan.md` preserves the locked migration
   scope and the byte/layout invariants as implemented; note its layout table
   predates the postmortem correction.
 - Both records report the migration as implemented and working; verify live
@@ -20,7 +20,7 @@ consumers and the Reforged Native C++ writer.
 ## Related implementation
 
 - Python shared-memory readers and structures are under
-  `Py4GWCoreLib/GlobalCache/` and its `shared_memory_src/` support modules.
+  `apps/py4gw/engine/systems/global_cache/` and its `shared_memory_src/` support modules.
 - Native writer ownership is in the Reforged Native sibling project under its
   multibox module; inspect that source for ABI and layout changes.
 - `docs/bridge/mcp/mcp-bridge.md` covers bridge/MCP integration, not the

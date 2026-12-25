@@ -1,0 +1,26 @@
+{
+  "id": "heroic_refrain",
+  "name": "Heroic Refrain Manager",
+  "category": "Automation",
+  "authors": [
+    "SikroK"
+  ],
+  "description": "A specialized buff management widget for the Paragon 'Heroic Refrain' skill. It monitors the status of this essential attribute-boosting shout across all players and heroes in the multiboxed party.",
+  "details": {
+    "Features": [
+      "Buff Tracking: Real-time visual monitoring of HR status for every party member",
+      "One-Click Application: Interactive buttons to instantly apply HR to those without it",
+      "Hero & Player Support: Differentiates between account players and AI heroes for casting",
+      "Shared Memory Sync: Leverages AccountData to track status across multiple clients",
+      "Optimized Performance: Throttled timers for buff checking and data caching to save CPU"
+    ],
+    "Credits": [
+      "Developed by SikroK",
+      "Contributors: Mnemonicide, Apo, frenkey"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Skill_Icons/[3431] - Heroic Refrain.jpg",
+  "replaces": [
+    "Automation/Enhancements/Heroic Refrain.py"
+  ]
+}

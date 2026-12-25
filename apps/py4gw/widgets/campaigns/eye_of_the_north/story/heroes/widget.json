@@ -1,0 +1,13 @@
+{
+  "id": "eotn_storyline_bot",
+  "name": "EotN Storyline",
+  "category": "Automation",
+  "authors": [
+    "sky51100"
+  ],
+  "description": "Play the Eye of the North story with heroes. Older version of EotN Storyline BT.",
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/eotn.png",
+  "replaces": [
+    "Automation/Bots/Levelers/Eotn storyline bot.py"
+  ]
+}

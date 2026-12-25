@@ -28,8 +28,8 @@ address. WASM addresses and symbol names in those records still hold.
 - `probes/` contains the live reproducible native UI harnesses.
 - `probes/tools/` contains the two current in-client harnesses.
 - Superseded findings, exploratory probe scripts, scratch tools, and captured
-  logs are preserved under `../../archive/ui/research/`; see
-  `../../archive/README.md` for the full retired-material index.
+  logs are preserved under `docs/archive/ui/research/`; see
+  `docs/archive/README.md` for the full retired-material index.
 
 Use the owning native source and live injected-client reproduction to determine
 current behavior.

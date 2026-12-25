@@ -1,0 +1,13 @@
+{
+  "id": "sepulchre_of_dragrimmar_bt",
+  "name": "Sepulchre of Dragrimmar BT",
+  "category": "Automation",
+  "authors": [
+    "C.N."
+  ],
+  "description": "Sepulchre of Dragrimmar farmer for one account and seven heroes. Route ported from the GwAu3 dungeon scripts by Bubbletea.",
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/eotn.png",
+  "replaces": [
+    "Automation/Bots/Missions/Dungeons/Sepulchre of Dragrimmar BT.py"
+  ]
+}

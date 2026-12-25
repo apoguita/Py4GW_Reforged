@@ -1,0 +1,20 @@
+{
+  "id": "script_runner",
+  "name": "Script Runner",
+  "category": "Coding",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "Loads, runs, stops, and reloads Py4GW scripts.",
+  "details": {
+    "Notes": [
+      "Fast reload loop for test scripts.",
+      "Preset for native_labeled_frame_test.py.",
+      "Built-in log tail viewer."
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Template.png",
+  "replaces": [
+    "Coding/Tools/Script Runner.py"
+  ]
+}

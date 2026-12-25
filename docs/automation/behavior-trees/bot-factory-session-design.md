@@ -19,7 +19,7 @@ The intended audience for this tool is close to zero-code users. They need a RAD
 - how builder functions are written by hand
 - how planner trees are normally assembled in Python
 
-At the start of the session, there was an initial idea of using a drag-and-drop node system, partly inspired by `Py4GWCoreLib/dNodes/dNodes.py`.
+At the start of the session, there was an initial idea of using a drag-and-drop node system, partly inspired by `apps/py4gw/engine/basics/ui/node_editor/dNodes.py`.
 
 As the discussion evolved and more repo context was reviewed, the direction became much clearer:
 
@@ -34,16 +34,16 @@ As the discussion evolved and more repo context was reviewed, the direction beca
 The following files were examined and used as the main source of truth during the session:
 
 - [docs/automation/behavior-trees/bottingtree-and-bt-routines-guide.md]
-- [Py4GWCoreLib/py4gwcorelib_src/BehaviorTree.py]
-- [Py4GWCoreLib/routines_src/BehaviourTrees.py]
-- [Py4GWCoreLib/BottingTree.py]
+- [apps/py4gw/engine/basics/BehaviorTree.py]
+- [apps/py4gw/engine/bot_building/steps/behaviour_trees/BehaviourTrees.py]
+- [apps/py4gw/engine/bot_building/botting_tree/BottingTree.py]
 - [Absolute Pre-Searing.py]
 - [Sources/ApoSource/absolute_pre_searing_src/prepare_quests.py]
-- [Py4GWCoreLib/dNodes/dNodes.py]
-- [Py4GWCoreLib/Botting.py]
-- [Py4GWCoreLib/botting_src/config.py]
-- [Py4GWCoreLib/botting_src/subclases_src/TEMPLATES_src.py]
-- [Py4GWCoreLib/botting_src/subclases_src/UI_src.py]
+- [apps/py4gw/engine/basics/ui/node_editor/dNodes.py]
+- [apps/py4gw/engine/bot_building/botting/Botting.py]
+- [apps/py4gw/engine/bot_building/botting/config.py]
+- [apps/py4gw/engine/bot_building/botting/actions/TEMPLATES.py]
+- [apps/py4gw/engine/bot_building/botting/actions/UI.py]
 
 ## Architectural Context Learned During The Session
 
@@ -84,7 +84,7 @@ These are critical because the authoring tool must generate valid BT structure, 
 
 #### `RoutinesBT`
 
-`Py4GWCoreLib/routines_src/BehaviourTrees.py` is the reusable helper library.
+`apps/py4gw/engine/bot_building/steps/behaviour_trees/BehaviourTrees.py` is the reusable helper library.
 
 It exposes public helper surfaces grouped as:
 
@@ -108,7 +108,7 @@ Important observations from the session:
 
 #### `BottingTree`
 
-`Py4GWCoreLib/BottingTree.py` is the wrapper/controller that orchestrates:
+`apps/py4gw/engine/bot_building/botting_tree/BottingTree.py` is the wrapper/controller that orchestrates:
 
 - planner tree
 - HeroAI service branch
@@ -150,7 +150,7 @@ The system should think in terms of users constructing one big tree by stitching
 
 ### 3. `dNodes.py` Is Useful Inspiration, But Not Required
 
-`Py4GWCoreLib/dNodes/dNodes.py` already provides:
+`apps/py4gw/engine/basics/ui/node_editor/dNodes.py` already provides:
 
 - draggable nodes
 - pins
@@ -173,8 +173,8 @@ So `dNodes.py` remains a possible future reference, but not part of the required
 
 The session also reviewed the sibling botting system in:
 
-- `Py4GWCoreLib/Botting.py`
-- `Py4GWCoreLib/botting_src/*`
+- `apps/py4gw/engine/bot_building/botting/Botting.py`
+- `apps/py4gw/engine/bot_building/botting/*`
 
 This system is not the target runtime for the new configurator, but it provided useful architectural inspiration:
 
@@ -785,7 +785,7 @@ The following decisions were explicitly made during the session.
 
 ### Built-in helper discovery
 
-- Only `Py4GWCoreLib/routines_src/BehaviourTrees.py` should be scanned for built-in helpers.
+- Only `apps/py4gw/engine/bot_building/steps/behaviour_trees/BehaviourTrees.py` should be scanned for built-in helpers.
 - Public end-user helpers are exposed.
 - Internal helper-of-helper functions starting with `_` are not exposed.
 
@@ -864,8 +864,8 @@ The built-in catalog is discovered, not hardcoded.
 Discovery rules:
 
 - scan the prepared BT discovery surfaces, starting from:
-  - `Py4GWCoreLib/py4gwcorelib_src/BehaviorTree.py`
-  - `Py4GWCoreLib/routines_src/BehaviourTrees.py`
+  - `apps/py4gw/engine/basics/BehaviorTree.py`
+  - `apps/py4gw/engine/bot_building/steps/behaviour_trees/BehaviourTrees.py`
   - approved BT helper package sources
   - approved external BT helper sources
 - include only entries that opted in through the shared `Meta:` contract

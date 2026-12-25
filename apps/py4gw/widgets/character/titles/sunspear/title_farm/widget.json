@@ -1,0 +1,22 @@
+{
+  "id": "sunspear_title_farm",
+  "name": "Sunspear Title Farm",
+  "category": "Automation",
+  "authors": [
+    "Eduard Hernandez"
+  ],
+  "description": "Farm the Sunspear title with a multibox party.",
+  "details": {
+    "Requirements": [
+      "Yohlon Haven outpost"
+    ],
+    "Credits": [
+      "Developed by Aura",
+      "Contributors: Wick-Divinus for script template"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Skill_Icons/[1816] - Sunspear Rebirth Signet.jpg",
+  "replaces": [
+    "Automation/Bots/Farmers/Titles/Sunspear title farm.py"
+  ]
+}

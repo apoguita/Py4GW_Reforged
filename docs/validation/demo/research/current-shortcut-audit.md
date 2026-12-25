@@ -1,7 +1,7 @@
 # R4 — Current DEMO 2.0 Shortcut Audit
 
 Ruthless punch-list of every shortcut, blank-list, address-only render, and reflection/auto-discovery
-hack in the CURRENT `Sources/ApoSource/py4gw_demo_src/` implementation. Scope: all section files
+hack in the CURRENT `apps/py4gw/widgets/system/developer/_examples/api_demo/` implementation. Scope: all section files
 **except** the known-good `map_demo.py`, `agent_demo.py`, `pathing_map_demo.py`, `helpers.py`.
 
 Two systemic defects sit under almost everything below and are the reason for the reengineer:

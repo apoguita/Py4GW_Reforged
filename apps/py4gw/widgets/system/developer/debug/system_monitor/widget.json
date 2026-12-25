@@ -1,0 +1,26 @@
+{
+  "id": "system_monitor",
+  "name": "System Monitor",
+  "category": "Coding",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "Live per-widget frame cost: fps, frame time and usage share. Click an entry for a phase breakdown, 60s history and metrics. Run a detailed cProfile capture, rendered as an ImPlot flame graph.",
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Monitor Diagnostic.png",
+  "tags": [
+    "performance",
+    "profiler",
+    "fps",
+    "frametime",
+    "flame graph",
+    "monitor",
+    "debug"
+  ],
+  "aliases": [
+    "Widget Profiler",
+    "System Monitor UI"
+  ],
+  "replaces": [
+    "Coding/Debug/Py4GW/System Monitor.py"
+  ]
+}

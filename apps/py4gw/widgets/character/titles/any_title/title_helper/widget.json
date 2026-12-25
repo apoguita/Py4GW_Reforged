@@ -1,0 +1,25 @@
+{
+  "id": "title_helper",
+  "name": "Title Helper",
+  "category": "Automation",
+  "authors": [
+    "aC"
+  ],
+  "description": "Track titles and raise the ones that come from using sweets, drinks, party items and Trick-or-Treat bags.",
+  "details": {
+    "Features": [
+      "Title Tracking: Real-time progress monitoring for active title goals",
+      "Item Selector: Integrated utility for choosing specific items for title tasks",
+      "Automation: Handles repetitive actions required for title advancement",
+      "State Persistence: Automatically saves window position and collapsed state",
+      "HeroAI Sync: Leverages shared cache data for optimized party coordination"
+    ],
+    "Credits": [
+      "Developed by aC"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/TitleHelper.png",
+  "replaces": [
+    "Automation/Helpers/TitleHelper.py"
+  ]
+}

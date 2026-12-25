@@ -1,0 +1,24 @@
+{
+  "id": "style_manager",
+  "name": "Style Manager",
+  "category": "System",
+  "authors": [
+    "frenkey-derp"
+  ],
+  "description": "Customize the appearance of the GUI.",
+  "details": {
+    "Features": [
+      "Select and apply different style themes.",
+      "Customize style variables and colors.",
+      "Preview changes in real-time.",
+      "Supports textured themes."
+    ],
+    "Credits": [
+      "Developed by frenkey"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/StyleManager.png",
+  "replaces": [
+    "System/Style Manager.py"
+  ]
+}

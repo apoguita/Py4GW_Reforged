@@ -9,8 +9,8 @@ the reforged-migration records).
 Authority: current sources `system_settings/loot_filter_factory/{model,store,matcher,config_ui}.py`,
 `system_settings/loot_filters/{store,controller}.py`,
 `system_settings/recolor_beacons/{store,controller}.py`,
-`Py4GWCoreLib/{Item.py,mods_core.py,mods_types.py}` (`Item.Mods` surface), and
-`Py4GWCoreLib/py4gwcorelib_src/JsonFactory.py` (scopes)
+`apps/py4gw/engine/game/{Item.py,mods_core.py,mods_types.py}` (`Item.Mods` surface), and
+`apps/py4gw/engine/basics/storage/JsonFactory.py` (scopes)
 
 ## Profile concept scrapped (2026-08-13)
 
@@ -105,11 +105,11 @@ Executed (2026-08-13):
   document is not rewritten, so a transiently unreadable filter pool cannot
   destroy a valid selection) with a console log. The shared pure resolver is
   `resolve_filter_set_selection` in the factory store; offline fixtures
-  `Examples and tests/tests/test_filter_set_selection.py` and
-  `Examples and tests/tests/test_settings_migration.py`.
+  `dev/library_tests/test_filter_set_selection.py` and
+  `dev/library_tests/test_settings_migration.py`.
 - `min_damage` defect fixed: the criterion now compares the damage range's top
   end through `Item.Mods.GetValues` instead of passing lambdas to `HasMod`;
-  offline fixture `Examples and tests/tests/test_loot_filter_matcher.py`.
+  offline fixture `dev/library_tests/test_loot_filter_matcher.py`.
 
 - `mark_*` relocation: a filter is now criteria only. Recolor & Beacons owns
   the outcome in its own account store
@@ -119,7 +119,7 @@ Executed (2026-08-13):
   are never overwritten, so a cleared outcome cannot resurrect); the factory
   document keeps the legacy fields readable via a preserve-on-save shim until
   the live gate removes the bridge. Offline fixture
-  `Examples and tests/tests/test_recolor_outcomes.py`.
+  `dev/library_tests/test_recolor_outcomes.py`.
 
 - `agent_recolor` and `title_on_map_load` naming follow-ups settled: `Rule` →
   `AgentRule` (API `*_rule` → `*_agent_rule`), `TitleMapRule`/`TITLE_MAP_RULES`
@@ -137,10 +137,10 @@ needs it, not before.
 - Offline fixtures: selection name→id adoption, rename/delete integrity, the
   outcome round-trip with its one-time import, and the matcher damage-range
   regression are covered by
-  `Examples and tests/tests/test_filter_set_selection.py`,
-  `Examples and tests/tests/test_settings_migration.py`,
-  `Examples and tests/tests/test_recolor_outcomes.py` and
-  `Examples and tests/tests/test_loot_filter_matcher.py` (all run offline,
+  `dev/library_tests/test_filter_set_selection.py`,
+  `dev/library_tests/test_settings_migration.py`,
+  `dev/library_tests/test_recolor_outcomes.py` and
+  `dev/library_tests/test_loot_filter_matcher.py` (all run offline,
   no client).
 - Live client: filter sets selectable per feature; selections survive reload;
   documents stay in the jails.

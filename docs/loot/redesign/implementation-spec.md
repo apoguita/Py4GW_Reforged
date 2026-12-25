@@ -240,7 +240,7 @@ holds: heavy configuration is settings-only, and the quick access carries no con
 plan's earlier wording is superseded by this entry.
 
 **P3 — a missing texture renders the "no texture" texture.** No rendering is ever hidden or disabled
-for lack of textures. The asset already exists — `Assets/Textures/Item Models/0-File_Not_found.png`, which
+for lack of textures. The asset already exists — `apps/py4gw/engine/basics/assets/textures/Item Models/0-File_Not_found.png`, which
 `get_texture_for_model` (`enums_src/Texture_enums.py:12-22`) already returns as its fallback for any
 model id it cannot resolve. So the textured grid is offered on every surface, and shows the placeholder
 where there is nothing to show.
@@ -263,7 +263,7 @@ renderings the user chose. No bespoke picker, no separate design.
 
 #### A5 · A6 — mod conditions · **SETTLED: copy the playground**
 
-**The reference is `Widgets/Coding/Debug/Py4GW/Item Mods Playground.py:206-280`** — the existing
+**The reference is `apps/py4gw/widgets/system/developer/debug/item_mods_playground/widget.py:206-280`** — the existing
 script that already exemplifies filtering items by mods. Its shape is copied, not reinvented.
 
 **Conditions are slot-based upgrade pickers, never modifier ids.** `_build_lists()` (`:59-74`) derives
@@ -620,7 +620,7 @@ in the same sense as a colour picker. Several dates may be active at once alongs
 
 That is all this is. A picked date resolves to that week's item; nothing recurs, nothing expires.
 
-**Not related:** the **Calendar widget** (`Widgets/Guild Wars/Calendar.py`) is an *event* calendar, a
+**Not related:** the **Calendar widget** (`apps/py4gw/widgets/interface/calendar_and_timers/calendar/widget.py`) is an *event* calendar, a
 different feature. It is not the model for this surface and is not ported.
 
 *Implementation note, separate from the UI:* resolving a date to its cycle entry is still needed. The
@@ -629,7 +629,7 @@ and the shipped list must **never** be rebound or grown while doing it (the lega
 `expand_cycle_if_needed` mutates a module global; that bug does not carry over).
 
 **No new control is built.** There is no date picker in `PyImGui` today — nothing in
-`stubs/PyImGui.pyi`, nothing in `ImGui_src`. Rather than build one, **the user enters the date with
+`apps/py4gw/engine/game/native/stubs/PyImGui.pyi`, nothing in `ImGui_src`. Rather than build one, **the user enters the date with
 ordinary controls**. Plain inputs, the date is read from them, done.
 
 Any date entered is normalised to the Monday of its week before resolving, since the schedule is

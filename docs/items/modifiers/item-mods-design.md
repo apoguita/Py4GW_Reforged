@@ -1,7 +1,7 @@
 # 12 — `Item.Mods`: Agreed Design
 
 > **BUILT — as-shipped note.** This design landed. The live surface is `Item.Mods`
-> (`Py4GWCoreLib/Item.py`) over `Py4GWCoreLib/mods_core.py` + `Py4GWCoreLib/mods_types.py`.
+> (`apps/py4gw/engine/game/Item.py`) over `apps/py4gw/engine/game/mods_core.py` + `apps/py4gw/engine/game_data/mods_types.py`.
 > Two naming differences between this doc's plan and what shipped:
 > - The planned separate files `mods_value_args.py` / `mod_ids.py` / `mods_metadata.py` were
 >   **never created as separate files** — the per-identifier read rules live in the `_Def` table
@@ -11,8 +11,8 @@
 > For the current API, follow **doc 10** (it matches the code). This doc remains the rationale.
 
 > This is the **settled design** for the mod read/filter subsystem, distilled from the whole
-> design conversation. It supersedes the exploratory shape in `../../archive/items/modifiers/mod-system-research.md`
-> (research) and `../../archive/items/modifiers/mod_defs_sketch.py` (an early sketch that predates the final API). Where a
+> design conversation. It supersedes the exploratory shape in `docs/archive/items/modifiers/mod-system-research.md`
+> (research) and `docs/archive/items/modifiers/mod_defs_sketch.py` (an early sketch that predates the final API). Where a
 > point still needs the user's final word it is marked **[pending]**.
 
 `Item.Mods` is the subsystem that reads an item's modifier words and answers questions about
@@ -20,7 +20,7 @@ them. It **replaces** `Item.Customization.Modifiers` and the old `item_mods_src`
 
 ## 1. Where it lives (structure)
 
-- **`Item.Mods`** — a nested subclass inside `Item` (`Py4GWCoreLib/Item.py`), alongside
+- **`Item.Mods`** — a nested subclass inside `Item` (`apps/py4gw/engine/game/Item.py`), alongside
   `Item.Properties` / `Item.Type` / `Item.Usage`. It is **not** a separate top-level package.
   Mods are a subsystem *of items*, so they live under `Item`.
 - **Data** (the mod table) lives in a plain **data module inside the existing items package** —

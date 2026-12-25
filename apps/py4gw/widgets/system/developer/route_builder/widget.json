@@ -1,0 +1,22 @@
+{
+  "id": "route_builder",
+  "name": "Route Builder",
+  "category": "Coding",
+  "authors": [
+    "fruitchewy"
+  ],
+  "description": "Visual editor for designing waypoint routes on any game map. Build, refine, and export coordinate paths for bots and scripts.",
+  "details": {
+    "Features": [
+      "Interactive canvas with navmesh overlay for any map",
+      "Auto-pathing between waypoints via the navigation mesh",
+      "Off-mesh and z-plane ambiguity warnings",
+      "Range selection, reordering, and undo history",
+      "Import/export coordinate lists to clipboard"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Route Planner.png",
+  "replaces": [
+    "Coding/Tools/Route Builder.py"
+  ]
+}

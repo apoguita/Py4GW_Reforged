@@ -1,0 +1,18 @@
+{
+  "id": "norn_title_farm",
+  "name": "Norn Title Farm",
+  "category": "Automation",
+  "authors": [
+    "Wick-Divinus"
+  ],
+  "description": "Multi Account, farm Norn title in Varajar Fells.",
+  "details": {
+    "Credits": [
+      "Developed by Wick Divinus"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Skill_Icons/[2373] - Heart of the Norn.jpg",
+  "replaces": [
+    "Automation/Bots/Farmers/Titles/Norn title farmer by Wick Divinus.py"
+  ]
+}

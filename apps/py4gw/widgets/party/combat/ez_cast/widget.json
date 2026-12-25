@@ -1,0 +1,26 @@
+{
+  "id": "ez_cast",
+  "name": "EZ Cast",
+  "category": "Automation",
+  "authors": [
+    "Dharmantrix"
+  ],
+  "description": "An advanced quality-of-life automation tool designed to assist with combat rotations. It handles complex conditional spell casting to reduce micromanagement during high-intensity play.",
+  "details": {
+    "Features": [
+      "Smartcast System: Intelligent logic for automated spell targeting",
+      "Self-Maintainer: Keeps essential buffs and self-heals active",
+      "Condition Monitoring: Casts based on HP thresholds and energy levels",
+      "Auto-Maintenance: Automated upkeep of Weapon Spells and Echoes",
+      "Customization: Extensive UI for fine-tuning casting priorities",
+      "Persistence: Automatically saves settings to 'ezcast_settings.ini'"
+    ],
+    "Credits": [
+      "Developed by Dharmanatrix"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/EZ Cast.png",
+  "replaces": [
+    "Automation/Helpers/EZ Cast.py"
+  ]
+}

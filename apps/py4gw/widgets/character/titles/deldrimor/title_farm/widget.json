@@ -1,0 +1,18 @@
+{
+  "id": "deldrimor_title_farm",
+  "name": "Deldrimor Title Farm",
+  "category": "Automation",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "Multi Account, farm Deldrimor title in Slavers' Exile.",
+  "details": {
+    "Credits": [
+      "Developed by Wick Divinus"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Skill_Icons/[2424] - Stout-Hearted.jpg",
+  "replaces": [
+    "Automation/Bots/Farmers/Titles/Deldrimor title farm by Wick Divinus.py"
+  ]
+}

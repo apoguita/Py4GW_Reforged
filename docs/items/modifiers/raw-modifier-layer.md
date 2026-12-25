@@ -73,7 +73,7 @@ The bit math is identical to the backend struct. Notes:
 - C++ also has `GetIdentifierBits`/`GetArg1Bits`/… but only `GetModBits` is bound.
 - There is **no setter** and no mutator anywhere. This is a read-only value type.
 
-Type stub: `stubs/PyItem.pyi:14-22`.
+Type stub: `apps/py4gw/engine/game/native/stubs/PyItem.pyi:14-22`.
 
 ## 3. `PyItem.modifiers` — the list
 

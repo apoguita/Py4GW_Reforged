@@ -8,7 +8,7 @@ The goal is to make it easy to build alternate widget UIs without having to re-d
 
 Widget handling now lives in one module:
 
-- [`Py4GWCoreLib/py4gwcorelib_src/WidgetManager.py`](/Py4GWCoreLib/py4gwcorelib_src/WidgetManager.py)
+- [`apps/py4gw/engine/systems/widget_loader/widget_manager.py`](/apps/py4gw/engine/systems/widget_loader/widget_manager.py)
 
 That file currently contains three distinct concerns:
 
@@ -30,7 +30,10 @@ So conceptually:
 
 ## Widget Discovery
 
-The authoritative discovery logic is in [`WidgetHandler._scan_widget_folders()`](/Py4GWCoreLib/py4gwcorelib_src/WidgetManager.py#L2212).
+Everything the repository ships is a widget folder (see [Widget folders](#widget-folders)). The `Widgets/` rule below still works, so a
+user's own scripts keep loading, but the repository no longer has any scripts there.
+
+The authoritative discovery logic is in [`WidgetHandler._scan_widget_folders()`](/apps/py4gw/engine/systems/widget_loader/widget_manager.py#L2212).
 
 The rule is exact:
 
@@ -45,17 +48,36 @@ Important implications:
 - Intermediate folders may appear in the hierarchy even if they are not discovery roots
 - A widget's widget_path is the relative folder path of the folder that contained the .widget marker
 
-Example:
-
-- `Widgets/Automation/Bots/Farmers/Trophies/War Supply/.widget` exists
-- every `.py` file in `Widgets/Automation/Bots/Farmers/Trophies/War Supply/` is discovered as a widget
-- the discovered widgets get `widget_path == "Automation/Bots/Farmers/Trophies/War Supply"`
+Example: with a marker at `Widgets/My Scripts/.widget`, every `.py` file in `Widgets/My Scripts/` is a widget
+with `widget_path == "My Scripts"`.
 
 Discovery is implemented by:
 
-- [`WidgetHandler.discover()`](/Py4GWCoreLib/py4gwcorelib_src/WidgetManager.py#L2192)
-- [`WidgetHandler._scan_widget_folders()`](/Py4GWCoreLib/py4gwcorelib_src/WidgetManager.py#L2212)
-- [`WidgetHandler._load_widget_module()`](/Py4GWCoreLib/py4gwcorelib_src/WidgetManager.py#L2223)
+- [`WidgetHandler.discover()`](/apps/py4gw/engine/systems/widget_loader/widget_manager.py#L2192)
+- [`WidgetHandler._scan_widget_folders()`](/apps/py4gw/engine/systems/widget_loader/widget_manager.py#L2212)
+- [`WidgetHandler._load_widget_module()`](/apps/py4gw/engine/systems/widget_loader/widget_manager.py#L2223)
+
+### Widget folders
+
+`apps/py4gw/widgets/` is scanned after `Widgets/`, by `WidgetHandler._scan_widget_folders()`. It works differently:
+
+- a folder is a widget when it holds a `widget.json`; no `.widget` marker is needed
+- only its `widget.py` is loaded, so it can keep any other files next to it
+- folders whose name starts with `_`, such as `apps/py4gw/widgets/_template/`, are skipped
+- its ID is the `id` in `widget.json`, not its path, so moving the folder keeps its saved settings
+- `plain_name` is also that ID, and `widget_path` is the parent folder, for example `apps/py4gw/widgets`
+- name, category and icon come from `widget.json`; the `MODULE_NAME`, `MODULE_CATEGORY` and `MODULE_ICON` variables are ignored
+- a widget with a mistake in it is logged and skipped, and the rest still load
+
+`replaces` in `widget.json` lists the old scripts a widget takes over, by their path under `Widgets/`.
+Once an old script's file is gone, its on/off state, hidden windows and favorite move to the new widget, and its
+old ID and name find the new one. Launch bar tiles that hold the old ID therefore keep working. While the old
+file still exists, both can be used and nothing moves.
+
+This covers what the widget manager saves. A script's own settings file is found by the path written in the
+script, so keep that path when turning an old script into a widget folder.
+
+The fields are described in [`widget_manifest.py`](/apps/py4gw/engine/systems/widget_loader/widget_manifest.py).
 
 ## The `Widget` Class
 
@@ -63,7 +85,7 @@ Discovery is implemented by:
 
 Defined at:
 
-- [`Widget`](/Py4GWCoreLib/py4gwcorelib_src/WidgetManager.py#L1760)
+- [`Widget`](/apps/py4gw/engine/systems/widget_loader/widget_manager.py#L1760)
 
 It stores:
 
@@ -108,7 +130,7 @@ Metadata defaults matter:
 
 Defined at:
 
-- [`WidgetHandler`](/Py4GWCoreLib/py4gwcorelib_src/WidgetManager.py#L2092)
+- [`WidgetHandler`](/apps/py4gw/engine/systems/widget_loader/widget_manager.py#L2092)
 
 It is responsible for:
 
@@ -137,7 +159,7 @@ The richer browser UI is `Py4GWLibrary`, defined near the top of the same file.
 
 There is also a simpler tree UI in:
 
-- [`WidgetHandler.draw_ui()`](/Py4GWCoreLib/py4gwcorelib_src/WidgetManager.py#L2422)
+- [`WidgetHandler.draw_ui()`](/apps/py4gw/engine/systems/widget_loader/widget_manager.py#L2422)
 
 One important detail from the current implementation:
 
@@ -157,7 +179,7 @@ from
 
 Defined at:
 
-- [`WidgetCatalog`](/Py4GWCoreLib/py4gwcorelib_src/WidgetManager.py#L141)
+- [`WidgetCatalog`](/apps/py4gw/engine/systems/widget_loader/widget_manager.py#L141)
 
 `WidgetCatalog` does not discover widgets by walking the filesystem itself.
 
@@ -171,7 +193,7 @@ This keeps one source of truth for discovery while still giving alternate UIs a 
 
 Defined at:
 
-- [`WidgetCatalogNode`](/Py4GWCoreLib/py4gwcorelib_src/WidgetManager.py#L96)
+- [`WidgetCatalogNode`](/apps/py4gw/engine/systems/widget_loader/widget_manager.py#L96)
 
 Represents one folder node in the catalog tree.
 
@@ -194,7 +216,7 @@ Fields:
 
 Defined at:
 
-- [`WidgetCatalogSnapshot`](/Py4GWCoreLib/py4gwcorelib_src/WidgetManager.py#L120)
+- [`WidgetCatalogSnapshot`](/apps/py4gw/engine/systems/widget_loader/widget_manager.py#L120)
 
 This is the immutable UI-facing view of the discovered widgets.
 
@@ -231,7 +253,7 @@ The distinction between `paths` and `widget_container_paths` matters:
 
 Defined at:
 
-- [`WidgetCatalogQuery`](/Py4GWCoreLib/py4gwcorelib_src/WidgetManager.py#L130)
+- [`WidgetCatalogQuery`](/apps/py4gw/engine/systems/widget_loader/widget_manager.py#L130)
 
 This is a simple filter request object used by UIs.
 

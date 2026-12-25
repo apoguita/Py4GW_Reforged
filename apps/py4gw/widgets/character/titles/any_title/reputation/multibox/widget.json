@@ -1,0 +1,13 @@
+{
+  "id": "reputation_farmer_multibox_bt",
+  "name": "Reputation Farmer Multibox BT",
+  "category": "Automation",
+  "authors": [
+    "Kendor695"
+  ],
+  "description": "Farm Eye of the North titles, Kurzick or Luxon faction, Sunspear and Lightbringer with a multibox party.",
+  "icon": "apps/py4gw/engine/basics/assets/textures/Skill_Icons/[1887] - Lightbringers Insight.jpg",
+  "replaces": [
+    "Automation/Bots/Farmers/Titles/Reputation Farmer Multibox BT.py"
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "id": "party_quest_log",
+  "name": "Party Quest Log",
+  "category": "Guild Wars",
+  "authors": [
+    "frenkey-derp"
+  ],
+  "description": "Show the active quests of your party members on your mission map, mini map (compass) and in a log window. It helps you keep track of everyone's quests, making it easier to coordinate and complete them together.",
+  "details": {
+    "Features": [
+      "Show active quests of party members on the mission map and mini map.",
+      "Detailed quest log window with quest names and completion status.",
+      "Use the configuration checkbox to display the quest log window.",
+      "Options to show the log only when in a party and/or only for the party leader."
+    ],
+    "Credits": [
+      "Developed by frenkey"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Party Quest Log.png",
+  "replaces": [
+    "Guild Wars/PartyQuestLog.py"
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "id": "sadis_benediction_bt",
+  "name": "Sadi's Benediction BT",
+  "category": "Automation",
+  "authors": [
+    "Kendor695"
+  ],
+  "description": "Multi-account bot to farm Sadi's Benediction (green staff)",
+  "details": {
+    "Notes": [
+      "See the 'Staff Stats' tab for collection statistics",
+      "Boss: Commander Sadi-Belai, Forum Highlands",
+      "Route shared with the Zealous Benediction capture bot"
+    ],
+    "Requirements": [
+      "6-8 well-geared player accounts",
+      "Launch the script on the party leader only",
+      "No heroes or henchmen (lowers green drop rates)",
+      "Normal Mode (better green drop rates)"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Sadi's_Benediction.png",
+  "replaces": [
+    "Automation/Bots/Farmers/Weapons/Green_Unique/Staff/Sadi's Benediction BT.py"
+  ]
+}

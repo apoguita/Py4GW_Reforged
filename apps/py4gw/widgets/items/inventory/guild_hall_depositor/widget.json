@@ -1,0 +1,13 @@
+{
+  "id": "guild_hall_depositor",
+  "name": "Guild Hall Depositor",
+  "category": "Guild Wars",
+  "authors": [
+    "Alice"
+  ],
+  "description": "Identify and deposit items when you arrive in the guild hall.",
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Compass+.png",
+  "replaces": [
+    "Guild Wars/Guild Hall Depositor.py"
+  ]
+}

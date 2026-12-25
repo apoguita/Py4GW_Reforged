@@ -1,0 +1,12 @@
+{
+  "id": "dump_named_mod_table",
+  "name": "Dump Named Mod Table",
+  "category": "Coding",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "Write the table of item upgrades with the game's own names to a file.",
+  "replaces": [
+    "Coding/Debug/Py4GW/Dump Named Mod Table.py"
+  ]
+}

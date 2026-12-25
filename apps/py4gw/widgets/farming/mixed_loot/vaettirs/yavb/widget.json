@@ -1,0 +1,26 @@
+{
+  "id": "yavb_2_0",
+  "name": "YAVB 2.0",
+  "category": "Automation",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "A bot designed for farming Vaettir in Jaga Moraine.",
+  "details": {
+    "Features": [
+      "Inventory Control: Automated management with birthday cupcake restock",
+      "Stuck Recovery: Advanced detection to handle pathing issues in Bjora Marches",
+      "Smart Combat: Precision timing for Shadow Form and defensive skill rotations",
+      "Auto-Reset: Automatically loops the farm until inventory or supply limits are hit",
+      "Professions: Supports Assassin and Mesmer"
+    ],
+    "Credits": [
+      "Developed by Apo",
+      "Contributors: Mark"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/YAVB 2.0 mascot.png",
+  "replaces": [
+    "Automation/Bots/Farmers/Events/YAVB 2.0.py"
+  ]
+}

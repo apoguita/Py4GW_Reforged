@@ -1,0 +1,25 @@
+{
+  "id": "polymock",
+  "name": "Polymock Assistant",
+  "category": "Automation",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "Play Polymock with help: it picks the pieces, times the abilities and moves your piece.",
+  "details": {
+    "Features": [
+      "Combat Handler: Intelligent skill priority and interrupt logic for Polymock pieces",
+      "State Engine: Monitors game progress and transition states automatically",
+      "Modular UI: Integrated control panel for starting, stopping, and configuring battles",
+      "Automatic Resets: Handles post-match interactions to streamline the grind",
+      "Throttled Execution: Optimized 250ms tick rate for responsive yet stable performance"
+    ],
+    "Credits": [
+      "Developed by frenkey"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Polymock.png",
+  "replaces": [
+    "Automation/Bots/Miscellaneous/Polymock.py"
+  ]
+}

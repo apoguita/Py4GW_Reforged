@@ -1,0 +1,25 @@
+{
+  "id": "color_picker",
+  "name": "Color Picker",
+  "category": "Coding",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "A specialized design utility for testing and generating UI color schemes. This tool allows for real-time manipulation of button states and provides code-ready snippets for script development.",
+  "details": {
+    "Features": [
+      "State Management: Configure separate colors for Normal, Hovered, and Active states",
+      "Precise Selection: Integrated RGBA color editors with normalized float support",
+      "Clipboard Integration: Copy individual colors or complete style blocks instantly",
+      "Live Preview: Interactive button that reflects your current color configuration",
+      "Format Conversion: Automatically converts normalized UI values back to standard Color tuples"
+    ],
+    "Credits": [
+      "Developed by Apo"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Color Picker.png",
+  "replaces": [
+    "Coding/ImGui/Color Picker.py"
+  ]
+}

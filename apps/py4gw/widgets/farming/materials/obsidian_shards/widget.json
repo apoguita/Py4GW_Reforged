@@ -1,0 +1,32 @@
+{
+  "id": "tower_of_courage_farmer",
+  "name": "Tower of Courage Farmer",
+  "category": "Automation",
+  "authors": [
+    "marioweid"
+  ],
+  "description": "Farm obsidian shards alone at the Tower of Courage. Needs a Ranger / Assassin. Runs Normal Mode FoW from Temple of the Ages using /kneel.",
+  "details": {
+    "Requirements": [
+      "Primary / Secondary: Ranger / Assassin (R/A)",
+      "Skill template: OgcTc5+8Z6ASn5uU4ABimsBKuEA",
+      "MerchantRules configured to retain materials and protect q7/q8/q9 candidates",
+      "Recommended: enchanted armor, enchanting weapon, piercing shield, rank 5+ PvE titles"
+    ],
+    "Ground loot": [
+      "Obsidian Shards, Dark Remains, Rubies, Sapphires, and FoW passage scrolls",
+      "Purple or gold q7 and q8 weapons",
+      "Gold q9 shields and Chaos Axes",
+      "All other drops are left on the ground"
+    ],
+    "Recovery": [
+      "Returns to Temple after each run or recoverable failure",
+      "Runs MerchantRules in Guild Hall below 5 free inventory slots",
+      "Stops safely in Guild Hall when the inventory checkpoint fails"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Tower of Courage Obsidian Shard Farmer.png",
+  "replaces": [
+    "Automation/Bots/Farmers/Materials/Obsidian Shards/tower_of_courage_farmer.py"
+  ]
+}

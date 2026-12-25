@@ -1,0 +1,19 @@
+{
+  "id": "ground_item_dump",
+  "name": "Ground Item Dump",
+  "category": "Coding",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "Dumps every readable field of an item lying on the ground, then the saved item object and the live held slot after pickup.",
+  "details": {
+    "Usage": [
+      "Target an item on the ground, press button 1.",
+      "Pick it up, press button 2 to capture both identity surfaces.",
+      "Evidence lands in diagnostics/ground_item_dump.log"
+    ]
+  },
+  "replaces": [
+    "Coding/Debug/Py4GW/Ground Item Dump.py"
+  ]
+}

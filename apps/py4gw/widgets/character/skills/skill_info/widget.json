@@ -1,0 +1,26 @@
+{
+  "id": "skill_info",
+  "name": "Skill Atlas",
+  "category": "Coding",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "A comprehensive database and analytical tool for every skill in the game. It allows for deep inspection of skill data and side-by-side comparisons of different abilities.",
+  "details": {
+    "Features": [
+      "Live Hover Tracking: Instantly identifies any skill you hover over in-game",
+      "Side-by-Side Comparison: Compare two skills with color-coded differences",
+      "Data Extraction: View hidden internal values like scale factors and animation IDs",
+      "Profession Filter: Browse skills categorized by primary and secondary professions",
+      "Wiki Integration: Direct links to the official Wiki for detailed mechanics",
+      "Visual Assets: High-resolution skill textures and professional icons"
+    ],
+    "Credits": [
+      "Developed by Apo"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Skill Atlas.png",
+  "replaces": [
+    "Coding/Examples/Skills/SkillInfo.py"
+  ]
+}

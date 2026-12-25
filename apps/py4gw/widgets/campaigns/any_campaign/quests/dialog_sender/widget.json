@@ -1,0 +1,28 @@
+{
+  "id": "dialog_sender",
+  "name": "Dialog Sender",
+  "category": "Automation",
+  "authors": [
+    "Mark"
+  ],
+  "description": "Buttons that send the quest and mission dialogs of Factions and Nightfall to the NPC you are talking to, with notes for skipping quests.",
+  "details": {
+    "Features": [
+      "One tab per quest or mission, in the order of the campaign",
+      "Skips: choose a secondary profession early, Rally the Princes, To Kill a Demon",
+      "Unlock secondary professions in the Great Temple of Balthazar",
+      "Notes on parties, routes and missions"
+    ],
+    "Credits": [
+      "Developed by Mark",
+      "Contributors: Wick-Divinus"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Dialogs - Factions.png",
+  "replaces": [
+    "cantha_dialog_sender",
+    "Automation/Helpers/Dialogs/CanthaDialogSender.py",
+    "nightfall_dialog_sender",
+    "Automation/Helpers/Dialogs/NFDialogSender.py"
+  ]
+}

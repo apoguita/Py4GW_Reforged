@@ -1,0 +1,18 @@
+{
+  "id": "asterius_scythe_bt",
+  "name": "Asterius Scythe BT",
+  "category": "Automation",
+  "authors": [
+    "Kendor695"
+  ],
+  "description": "Multi-account bot to farm Asterius Scythe.",
+  "details": {
+    "Notes": [
+      "See the 'Scythe Stats' tab for collection statistics"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Asterius' Scythe.png",
+  "replaces": [
+    "Automation/Bots/Farmers/Weapons/Green_Unique/Scythe/Asterius Scythe BT.py"
+  ]
+}

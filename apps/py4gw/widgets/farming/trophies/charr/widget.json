@@ -1,0 +1,13 @@
+{
+  "id": "charr_farmer",
+  "name": "Charr Farmer",
+  "category": "Automation",
+  "authors": [
+    "LeZgw"
+  ],
+  "description": "Farm trophies from the Charr before the Searing, with a multibox party.",
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Presearing Charr Farmer.png",
+  "replaces": [
+    "Automation/Bots/Farmers/Trophies/PreAscalon/Charr Farmer.py"
+  ]
+}

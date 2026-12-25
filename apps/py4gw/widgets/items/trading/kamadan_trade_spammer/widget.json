@@ -1,0 +1,12 @@
+{
+  "id": "kamadan_trade_spammer",
+  "name": "Kamadan Trade Spammer",
+  "category": "Automation",
+  "authors": [
+    "XLeek"
+  ],
+  "description": "Tool for sending trade messages in Kamadan with a configurable timed loop.",
+  "replaces": [
+    "Automation/Enhancements/Kamadan Trade Spammer.py"
+  ]
+}

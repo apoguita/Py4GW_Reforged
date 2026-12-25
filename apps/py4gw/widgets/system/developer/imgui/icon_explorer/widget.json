@@ -1,0 +1,13 @@
+{
+  "id": "icon_explorer",
+  "name": "Icon Explorer",
+  "category": "Coding",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "Single-window FontAwesome icon browser. Favorites are saved to INI and can be filtered.",
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Explorer Search.png",
+  "replaces": [
+    "Coding/ImGui/Icon Explorer.py"
+  ]
+}

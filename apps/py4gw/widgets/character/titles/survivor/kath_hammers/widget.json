@@ -1,0 +1,18 @@
+{
+  "id": "kath_hammers",
+  "name": "Survivor Title - Kath Hammers",
+  "category": "Automation",
+  "authors": [
+    "gbelanger"
+  ],
+  "description": "Raise the Survivor title by exchanging Kath Hammers.",
+  "details": {
+    "Credits": [
+      "Developed by yellya"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Survivor Title - Kath Hammers.png",
+  "replaces": [
+    "Automation/Bots/Miscellaneous/kath_hammers.py"
+  ]
+}

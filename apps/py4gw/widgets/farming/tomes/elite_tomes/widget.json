@@ -1,0 +1,19 @@
+{
+  "id": "elite_tome_farmer",
+  "name": "Elite Tome Farmer",
+  "category": "Automation",
+  "authors": [
+    "XLeek"
+  ],
+  "description": "Farm elite tomes from bosses in Hard Mode.",
+  "details": {
+    "Notes": [
+      "Choose the target class in the interface",
+      "6-8 well-equipped accounts recommended",
+      "Hero AI widget required on all accounts",
+      "Launch only on the party leader",
+      "Created by XLeek"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Ssaresh's Kris Daggers.png"
+}

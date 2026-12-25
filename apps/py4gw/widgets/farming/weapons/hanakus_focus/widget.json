@@ -1,0 +1,23 @@
+{
+  "id": "hanakus_focus",
+  "name": "Hanaku's Focus",
+  "category": "Automation",
+  "authors": [
+    "Icefox"
+  ],
+  "description": "Multi-account bot to farm Focus of Hanaku.",
+  "details": {
+    "Requirements": [
+      "Seafarer's Rest outpost.",
+      "Does not spawn post-Winds of Change cleansing."
+    ],
+    "Credits": [
+      "Developed by Wick-Divinus",
+      "Contributors: Kendor"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Hanaku's Focus.png",
+  "replaces": [
+    "Automation/Bots/Farmers/Weapons/Green_Unique/Focus/Focus of Hanaku.py"
+  ]
+}

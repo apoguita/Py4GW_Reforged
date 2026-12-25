@@ -1,0 +1,12 @@
+{
+  "id": "proof_of_legend_nightfall",
+  "name": "Proof of Legend (Nightfall)",
+  "category": "Automation",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "Take a new Nightfall character through the first quests and Chahbek Village to earn a Proof of Legend.",
+  "replaces": [
+    "Automation/Bots/Farmers/Trophies/Proof of Legend bot 3.0 Nightfall edition by Wick Divinus.py"
+  ]
+}

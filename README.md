@@ -47,8 +47,8 @@ a plain interpreter.
 The library reaches the game through two parallel paths:
 
 - Bindings - `Py*` modules (`PyAgent`, `PyPlayer`, `PyImGui`, `PySystem`, and
-  more) provided by the DLL. The `stubs/` folder holds the type stubs for them,
-  and the wrapper classes in `Py4GWCoreLib/` build on top.
+  more) provided by the DLL. `apps/py4gw/engine/game/native/stubs/` holds their type stubs,
+  and the wrapper classes in `apps/py4gw/engine/game/` build on top.
 - Shared memory - live game state (agent positions, health, map and world
   context, and so on) read directly from the game process.
 
@@ -89,41 +89,32 @@ https://github.com/apoguita/Py4GW_Reforged_Native
 
 ## Project layout
 
-    Py4GW_Reforged/
-    |-- Py4GWCoreLib/        Core library: the single source-of-truth layer
-    |                        (Agent, Player, Map, Inventory, Skill, Party, ImGui,
-    |                        Pathing, GlobalCache, shared memory, and more)
-    |-- Py4GWCoreLib/HeroAI/ Hero AI automation and combat logic
-    |-- Widgets/             In-game widgets (folder-based discovery)
-    |-- Sources/             Larger script projects (ModularBot, tools, libraries)
-    |-- Bots/ , bot_factory/ Bot implementations and scaffolding
-    |-- py4gw_bridge/       Bridge stack for external tools and MCP integration
-    |-- stubs/               Type stubs for the Py* binding modules
-    |-- Assets/                       Shared runtime textures, fonts, styles, and branding
-    |-- Examples/            Example scripts demonstrating library usage
-    |-- docs/                Architecture notes and subsystem guides
-    |-- Py4GW_Launcher.py            External launcher and injector
-    |-- Py4GW_widget_manager.py      In-client widget bootstrap
-    |-- py4gw_bridge/daemon.py , py4gw_bridge/cli.py , py4gw_bridge/mcp_server.py
-    |                                Bridge daemon, operator CLI, and MCP adapter
+    apps/py4gw/                Everything that runs inside the game. Start with its README.md
+      widgets/                 Everything you can turn on in game
+      builds/                  How each profession fights
+      engine/                  How it works underneath
+    dev/                       Search, checks and tests for developers
+    docs/                      Guides; docs/CATALOGUE.md lists every widget
+    apps/launcher/             The launcher and injector
+    apps/bridge/               Lets external tools and MCP clients talk to the game
+    Py4GW_widget_manager.py    Started by the DLL; loads the widgets
 
-## Entry points
+While you play, `Settings/` and `json/` appear next to the DLL with what the bots save. They are not part of the repository.
 
-- Py4GW_Launcher.py - the external launcher and injector UI.
-- Py4GW_widget_manager.py - the in-client widget host. Widgets are discovered by
-  folder: any folder under `Widgets/` containing a `.widget` marker is loaded.
-- Bridge stack - lets external tools talk to injected clients: the in-client
-  Bridge Client widget, the `py4gw_bridge/daemon.py` daemon, the `py4gw_bridge/cli.py`
-  operator CLI, and the `py4gw_bridge/mcp_server.py` MCP adapter.
+**This layout needs a new `Py4GW.dll`.** The current one looks for these files in their old place, next to itself:
 
-## Documentation
+| Old place | New place |
+|---|---|
+| `offsets/` | `apps/py4gw/engine/game/native/offsets/` |
+| `Assets/Fonts/` | `apps/py4gw/engine/basics/assets/fonts/` |
+| `Settings/Defaults/` | `apps/py4gw/engine/basics/assets/defaults/settings/` |
 
-See the `docs/` folder for architecture notes and per-subsystem guides. `AGENTS.md`
-is a good starting point for how the repository is organized.
+A folder under `apps/py4gw/widgets/` is loaded when it holds a `widget.json` and a `widget.py`.
 
 ## Contributing
 
-Contributions are welcome:
+Contributions are welcome. `CONTRIBUTING.md` says where code goes and how to add a bot, and
+`AGENTS.md` holds the instructions for AI agents.
 
 1. Fork the repository.
 2. Create a branch for your feature or fix.

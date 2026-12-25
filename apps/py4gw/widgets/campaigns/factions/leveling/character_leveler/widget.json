@@ -1,0 +1,24 @@
+{
+  "id": "factions_character_leveler",
+  "name": "Factions Character Leveler",
+  "category": "Automation",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "Level a new Factions character from 1 to 20, with the key quests and unlocks on the way. It manages gold and consumables automatically, allowing you to sit back and watch your character grow.",
+  "details": {
+    "Features": [
+      "Crafts Monastery, Seitung, and Max armor sets.",
+      "Crafts a starter weapon in Shing Jea Monastery.",
+      "Unlocks secondary professions, heroes, and key skills.",
+      "Unlocks the Kilroy Stonekin and Vaettir farming runs for fast XP."
+    ],
+    "Credits": [
+      "Developed by Apo and Wick aka Divinus"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Leveler - Factions.png",
+  "replaces": [
+    "Automation/Bots/Levelers/Factions/Factions Character Leveler.py"
+  ]
+}

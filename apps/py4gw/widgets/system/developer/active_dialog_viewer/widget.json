@@ -1,0 +1,12 @@
+{
+  "id": "active_dialog_viewer",
+  "name": "Active Dialog Viewer",
+  "category": "Coding",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "Displays the current active Guild Wars dialog, the tracked context dialog, and the currently visible dialog buttons.",
+  "replaces": [
+    "Coding/Tools/Active Dialog Viewer.py"
+  ]
+}

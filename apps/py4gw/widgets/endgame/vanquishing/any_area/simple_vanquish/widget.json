@@ -1,0 +1,13 @@
+{
+  "id": "simple_vanquish",
+  "name": "Simple Vanquish",
+  "category": "Automation",
+  "authors": [
+    "Eduard Hernandez"
+  ],
+  "description": "Vanquish a queue of areas with your party.",
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/PyQuishAI.png",
+  "replaces": [
+    "Automation/Bots/Vanquish/Simple_Vanquish.py"
+  ]
+}

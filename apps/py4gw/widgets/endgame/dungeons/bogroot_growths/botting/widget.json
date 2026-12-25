@@ -1,0 +1,35 @@
+{
+  "id": "frog_scepter_bot",
+  "name": "Frog Scepter",
+  "category": "Automation",
+  "authors": [
+    "Wick-Divinus"
+  ],
+  "description": "Play Bogroot Growths over and over with a multibox party, for the Frog Scepter.",
+  "details": {
+    "Requirements": [
+      "Any number of accounts, but for best performance, 8 well-geared accounts is recommended",
+      "HeroAI widget enabled on all accounts",
+      "Launch the script on the party leader only"
+    ],
+    "Notes": [
+      "Designed for Normal Mode (NM) and Hard Mode (HM), check bot settings for more details."
+    ],
+    "Credits": [
+      "Developed by Oo SKY oO",
+      "Contributors: Wick-Divinus, Sloppynacho, XLeek, Yods, Le Z, NotNobu"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Bogroot Growths.png",
+  "tags": [
+    "Frog Scepter",
+    "BOG",
+    "Frog",
+    "Asura",
+    "Drawf",
+    "Rep"
+  ],
+  "replaces": [
+    "Automation/Bots/Missions/Dungeons/Frog Scepter bot.py"
+  ]
+}

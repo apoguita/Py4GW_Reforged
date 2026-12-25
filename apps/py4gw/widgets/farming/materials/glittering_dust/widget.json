@@ -1,0 +1,9 @@
+{
+  "id": "dervish_dust_farmer",
+  "name": "Dervish Dust Farmer",
+  "category": "Automation",
+  "authors": [
+    "Mark"
+  ],
+  "description": "Solo farm fog nightmares in The Black Curtain for glittering dust. Needs a dervish."
+}

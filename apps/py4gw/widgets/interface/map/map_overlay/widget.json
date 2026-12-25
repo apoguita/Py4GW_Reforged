@@ -1,0 +1,27 @@
+{
+  "id": "map_overlay",
+  "name": "Map Overlay",
+  "category": "Guild Wars",
+  "authors": [
+    "apoguita",
+    "Searinox",
+    "Dharmantrix",
+    "aC",
+    "jtmele1",
+    "frenkey",
+    "RyanNuttall"
+  ],
+  "description": "Draw agents and terrain on the mission map or the compass. Pick one of the two in the settings.",
+  "details": {
+    "Features": [
+      "Customizable agent markers, range rings and spirit auras",
+      "Terrain and pathing, with a strong zoom on the mission map",
+      "Click to target, alt-click to move",
+      "Your own markers by model ID"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Map Overlay.png",
+  "replaces": [
+    "Guild Wars/Map Overlay.py"
+  ]
+}

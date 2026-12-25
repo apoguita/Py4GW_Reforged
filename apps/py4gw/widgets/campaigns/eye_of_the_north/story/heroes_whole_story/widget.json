@@ -1,0 +1,28 @@
+{
+  "id": "eotn_storyline_bt",
+  "name": "EotN Storyline BT",
+  "category": "Automation",
+  "authors": [
+    "sky51100"
+  ],
+  "description": "Play the whole Eye of the North story with heroes. Guides a character through hero unlocks, major campaign missions and the Norn, Vanguard and Asura story arcs using a long, individually selectable sequence of Planner steps.",
+  "details": {
+    "Features": [
+      "Handles early Eye of the North access, story book preparation and key hero unlocks, including MOX, Olias and Xandra.",
+      "Includes Norn story progress such as Tracking the Nornbear, Curse of the Nornbear and Blood Washes Blood.",
+      "Covers Ebon Vanguard missions, Asura-related quests and later Eye of the North storyline chapters.",
+      "Prepares mission-specific hero parties and loads the appropriate hero skill templates.",
+      "Provides dedicated handling for the Xandra tournament sequence and restoration of the previous player build.",
+      "Uses granular BottingTree Planner checkpoints to follow and resume long mission sequences.",
+      "Integrates HeroAI, loot diagnostics and party-wipe recovery where configured."
+    ],
+    "Credits": [
+      "Eye of the North storyline BottingTree scripting and mission automation: Sky.",
+      "Built on Py4GW and the BottingTree framework by Apo and contributors."
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/eotn.png",
+  "replaces": [
+    "Automation/Bots/Levelers/Eotn storyline BT.py"
+  ]
+}

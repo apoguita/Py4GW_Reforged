@@ -1,0 +1,13 @@
+{
+  "id": "dhuum_helper",
+  "name": "Dhuum Helper",
+  "category": "Automation",
+  "authors": [
+    "sch0l0ka"
+  ],
+  "description": "Resurrect your party by itself during the Dhuum fight, for multibox parties.",
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Underworld.png",
+  "replaces": [
+    "Automation/Enhancements/Dhuum Helper.py"
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "id": "travel",
+  "name": "Travel",
+  "category": "Guild Wars",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "This widget provides a comprehensive interface for traveling to outposts within the game. Features include searching for outposts, maintaining a travel history, and managing favorite outposts for quick access.",
+  "details": {
+    "Features": [
+      "Search for outposts by name or initials.",
+      "Travel to the highlighted outpost by pressing Enter.",
+      "Travel history shows the last 5 outposts you traveled to.",
+      "Mark or unmark outposts as favorites with Shift + Left Click."
+    ],
+    "Credits": [
+      "Developed by frenkey"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/travel_cursor.png",
+  "replaces": [
+    "Guild Wars/Travel.py"
+  ]
+}

@@ -6,14 +6,14 @@ reference, not an auto-discovery/reflection design. The whole point is that the 
 **dereference struct returns into named fields and typed values** instead of printing raw objects.
 
 Sources read in full:
-- `Widgets/Coding/Py4GW_DEMO.py` — v1 legacy monolith (13 domains). Uses `ImGui_Legacy.table()` + `GLOBAL_CACHE.*`.
-- `Py4GW DEMO 2.0.py` — v2 host (left nav child + right content child, `registry.draw_sidebar/draw_content`).
-- `Sources/ApoSource/py4gw_demo_src/map_demo.py` — **model module** (proper, non-shortcut).
-- `Sources/ApoSource/py4gw_demo_src/agent_demo.py` — **model module** (proper, non-shortcut).
-- `Sources/ApoSource/py4gw_demo_src/pathing_map_demo.py` — **model module** (canvas render).
-- `Sources/ApoSource/py4gw_demo_src/helpers.py` — `draw_kv_table` + `MapVars`/`DisplayNode` config.
-- `Sources/ApoSource/py4gw_demo_src/registry.py` — grouped section dispatch.
-- `Sources/ApoSource/py4gw_demo_src/ui.py` — v2 shared primitives (`draw_kv_table`, `draw_multi_table`, probe harness, `fmt_value`, reflection). **This is where the current tool's "raw address" divergence originates.**
+- `apps/py4gw/widgets/system/developer/py4gw_demo/widget.py` — v1 legacy monolith (13 domains). Uses `ImGui_Legacy.table()` + `GLOBAL_CACHE.*`.
+- `apps/py4gw/widgets/system/developer/_examples/api_demo/Py4GW DEMO 2.0.py` — v2 host (left nav child + right content child, `registry.draw_sidebar/draw_content`).
+- `apps/py4gw/widgets/system/developer/_examples/api_demo/map_demo.py` — **model module** (proper, non-shortcut).
+- `apps/py4gw/widgets/system/developer/_examples/api_demo/agent_demo.py` — **model module** (proper, non-shortcut).
+- `apps/py4gw/widgets/system/developer/_examples/api_demo/pathing_map_demo.py` — **model module** (canvas render).
+- `apps/py4gw/widgets/system/developer/_examples/api_demo/helpers.py` — `draw_kv_table` + `MapVars`/`DisplayNode` config.
+- `apps/py4gw/widgets/system/developer/_examples/api_demo/registry.py` — grouped section dispatch.
+- `apps/py4gw/widgets/system/developer/_examples/api_demo/ui.py` — v2 shared primitives (`draw_kv_table`, `draw_multi_table`, probe harness, `fmt_value`, reflection). **This is where the current tool's "raw address" divergence originates.**
 
 ---
 
@@ -75,7 +75,7 @@ Model file: `map_demo.py` (this is the reference every other domain should look 
 ("Language",      f"[{Map.GetLanguage()[0]}] - {Map.GetLanguage()[1]}"),
 ```
 Time is cast with `FormatTime(Map.GetInstanceUptime(), 'hh:mm:ss:ms')` (from
-`Py4GWCoreLib.py4gwcorelib_src.Timer`). v1 instead used `time.strftime('%H:%M:%S', time.gmtime(ms/1000))`.
+`py4gw.engine.basics.Timer`). v1 instead used `time.strftime('%H:%M:%S', time.gmtime(ms/1000))`.
 An id that names another map is expanded: `f"{Map.GetMissionMapsTo()} - {Map.GetMapName(Map.GetMissionMapsTo())}"`.
 
 Bools are just interpolated (`f"{Map.IsVanquishable()}"`) → "True"/"False". (v1's `ShowPyImGuiExtraMaplWindow`
@@ -147,7 +147,7 @@ target        = Agent.GetAgentByID(Player.GetTargetID() or 0)
 ### Struct → row cast (`AgentStruct`)
 The demo imports the struct types and treats `GetAgentByID` as returning a typed struct:
 ```python
-from Py4GWCoreLib.native_src.context.AgentContext import AgentStruct, AgentLivingStruct, AgentItemStruct, AgentGadgetStruct
+from py4gw.engine.game.native.context.AgentContext import AgentStruct, AgentLivingStruct, AgentItemStruct, AgentGadgetStruct
 def _get_type(agent: AgentStruct) -> str:
     if agent.is_living_type: return "Living"
     if agent.is_item_type:   return "Item"
@@ -430,7 +430,7 @@ from `PyImGui.get_io()` (`io.mouse_wheel`, `io.mouse_pos_x/y`, `is_mouse_draggin
 
 ## 15. v2 host + section shape (how the reengineer wires panels)
 
-`Py4GW DEMO 2.0.py`: `draw_window()` opens ONE window, a left `begin_child("left_panel")` calling
+`apps/py4gw/widgets/system/developer/_examples/api_demo/Py4GW DEMO 2.0.py`: `draw_window()` opens ONE window, a left `begin_child("left_panel")` calling
 `registry.draw_sidebar()` and a right `begin_child("right_panel")` calling `registry.draw_content()`.
 `registry.GROUPS` maps group → `Section(name, zero_arg_draw_callable)`; each section draws INTO the
 host child (no own `begin`/`end` window). `draw_content` wraps the call in try/except and prints a red

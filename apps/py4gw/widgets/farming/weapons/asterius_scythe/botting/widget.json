@@ -1,0 +1,26 @@
+{
+  "id": "asterius_scythe",
+  "name": "Asterius Scythe",
+  "category": "Automation",
+  "authors": [
+    "Icefox"
+  ],
+  "description": "Multi-account bot to farm Asterius Scythe.",
+  "details": {
+    "Requirements": [
+      "6-8 well-geared accounts",
+      "Hero AI widget enabled on all accounts",
+      "Launch the script on the party leader only"
+    ],
+    "Notes": [
+      "Designed for Normal Mode (NM) for faster and easy run, but can be change editing True or False in the code."
+    ],
+    "Credits": [
+      "Developed by Mark"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Asterius' Scythe.png",
+  "replaces": [
+    "Automation/Bots/Farmers/Weapons/Green_Unique/Scythe/Asterius Scythe.py"
+  ]
+}

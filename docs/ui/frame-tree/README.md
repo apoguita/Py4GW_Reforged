@@ -8,7 +8,7 @@ ownership model while `docs/game-client/research/` records native/UI evidence.
 
 - `frame-tree-design.md` records the agreed handle, registry, snapshot, failure,
   and migration decisions. Its original "not yet implemented" status was stale:
-  `Py4GWCoreLib/FrameTree/` is present in the current tree. Treat the source
+  `apps/py4gw/engine/game/frame_tree/` is present in the current tree. Treat the source
   package as authoritative for current behavior and this document as design and
   migration context.
 - Verification and runtime claims must be checked against the current Python
@@ -31,7 +31,7 @@ ownership model while `docs/game-client/research/` records native/UI evidence.
 ## Review order
 
 1. Read the design for intended ownership and registry shape.
-2. Inspect `Py4GWCoreLib/FrameTree/` for current implementation and API shape.
+2. Inspect `apps/py4gw/engine/game/frame_tree/` for current implementation and API shape.
 3. Consult the relevant `docs/game-client/research/` evidence before changing native frame or
    control assumptions.
 4. Run focused Python/type/runtime checks appropriate to the change.

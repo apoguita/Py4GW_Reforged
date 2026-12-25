@@ -1,0 +1,19 @@
+{
+  "id": "packet_sniffer_tester",
+  "name": "Packet Sniffer Tester",
+  "category": "Coding",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "Single-button packet capture test.",
+  "details": {
+    "Notes": [
+      "Start capture",
+      "Walk, interact, use skills",
+      "Stop capture and dump all details to console"
+    ]
+  },
+  "replaces": [
+    "Coding/Debug/Guild Wars/PacketSnifferTester.py"
+  ]
+}

@@ -1,4 +1,5 @@
 {
-  "stubPath": "./stubs",
+  "stubPath": "./apps/py4gw/engine/game/native/stubs",
+  "extraPaths": ["./apps"],
   "reportMissingModuleSource": "none",
 }

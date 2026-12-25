@@ -1,0 +1,28 @@
+{
+  "id": "farm_gemstones_bt",
+  "name": "Gemstone Farm BT",
+  "category": "Automation",
+  "authors": [
+    "sky51100"
+  ],
+  "description": "Farm gemstones in the Domain of Anguish. Starts at the Gate of Anguish, enters the mission and defends Zhellix with a controlled formation before collecting the loot and preparing the next attempt.",
+  "details": {
+    "Features": [
+      "Automates mission entry, defense setup, Zhellix protection and end-of-run cleanup.",
+      "Uses a dedicated defense leash to keep combat positioning close to the chosen hold point.",
+      "Validates mission-objective progress and requires a stable clear before counting a successful run.",
+      "Includes summoning-stone recovery handling and a final loot sweep after the defense phase.",
+      "Tracks wins, failed attempts and successful-run completion times.",
+      "Records Margonite, Stygian, Titan and Torment Gemstone drops by account.",
+      "Provides persistent statistics with session totals and per-account privacy controls."
+    ],
+    "Credits": [
+      "Gemstone farming BottingTree, defense leash and statistics implementation: Sky.",
+      "Built on Py4GW and the BottingTree framework by Apo and contributors."
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/doa.png",
+  "replaces": [
+    "Automation/Bots/Farmers/Trophies/Farm Gemstones BT.py"
+  ]
+}

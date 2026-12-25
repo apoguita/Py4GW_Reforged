@@ -1,0 +1,12 @@
+{
+  "id": "item_mods_playground",
+  "name": "Item Mods Playground",
+  "category": "Coding",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "Hover an item to see its upgrades and stats, as the game and as our own code read them.",
+  "replaces": [
+    "Coding/Debug/Py4GW/Item Mods Playground.py"
+  ]
+}

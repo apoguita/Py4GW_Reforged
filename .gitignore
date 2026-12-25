@@ -24,21 +24,15 @@ Py4GW_injection_log.txt
 /.vs/
 /demo_diagnostics
 
-# 1. Ignore ALL .ini files in Settings and subfolders
-Settings/**/*.ini
-# 2. Ignore ALL directories in Settings root
-Settings/*/
-# 3. BUT keep the Defaults directory
-!Settings/Defaults/
-# 4. Keep ALL contents of Defaults directory
-!Settings/Defaults/**
-
+# What the DLL saves for each account while playing. The defaults are in apps/py4gw/engine/basics/assets/defaults/.
+/Settings/
+/json/
 
 # Ignore ALL Logs in root
 Logs/*
 
 # Ignore generated modular tool widget config
-Sources/modular_data/tools/Widgets/Config/
+dev/modular/Widgets/Config/
 
 imgui.ini
 Inject.au3
@@ -46,35 +40,10 @@ AlcoholProc.ini
 alcohol_procs.json
 Widgets/Config/Travel.ini
 Widgets/Config/*
-Sources/modular_bot/configs/*
 Widgets/Data/Inventory/**
 Widgets/Data/InventoryModelIds/**
 Widgets/Data/InventoryModHash/**
 Widgets/Data/InventoryModelFileIds/**
-json/**
-# JsonFactory seeds a new jailed document from json/Defaults. These are
-# distributable defaults, not user runtime state. Keep only the migration
-# defaults below; unrelated local seed files remain private runtime state.
-!json/Defaults/
-json/Defaults/*
-!json/Defaults/Widgets/
-json/Defaults/Widgets/*
-!json/Defaults/Widgets/Guild Wars/
-json/Defaults/Widgets/Guild Wars/*
-!json/Defaults/Widgets/Guild Wars/Items & Loot/
-json/Defaults/Widgets/Guild Wars/Items & Loot/*
-!json/Defaults/Widgets/Guild Wars/Items & Loot/LootEx/
-!json/Defaults/Widgets/Guild Wars/Items & Loot/LootEx/**
-!json/Defaults/Widgets/Guild Wars/Items & Loot/MerchantRules/
-!json/Defaults/Widgets/Guild Wars/Items & Loot/MerchantRules/**
-# Modular recipes are repository-owned distributable content, not per-account
-# JsonFactory state. Keep the rest of the runtime JSON jail ignored.
-!json/modular/
-!json/modular/**
-# Enemy Tracker's global documents are curated repository data, not private
-# per-account runtime state.
-!json/Global/EnemyTracker/
-!json/Global/EnemyTracker/*.json
 
 Bots/marks_coding_corner/alcohol_procs.ini
 Bots/marks_coding_corner/**.json
@@ -254,8 +223,8 @@ cython_debug/
 .isort.cfg
 
 # Ignore user-created style documents while keeping bundled defaults tracked.
-/Assets/Styles
-!/Assets/Styles/*.default.json
+/apps/py4gw/engine/basics/assets/styles/*
+!/apps/py4gw/engine/basics/assets/styles/*.default.json
 
 # Ignore Visual Studio Code settings folder
 .vscode/
@@ -268,16 +237,22 @@ cython_debug/
 PY4GW_LAUNCHER_HANDOVER.md
 PY4GW_Reforged_Launcher_briefing.MD
 Py4GW_Reforged_Launcher.ini
-!Py4GW_Reforged_Launcher/*.spec
+!apps/launcher/*.spec
 
 # PyInstaller build output committed by mistake in "Test build" - never commit built exes
-Py4GW_Reforged_Launcher/*.exe
+apps/launcher/*.exe
 
 # Working research/context notes exported from Claude's cross-session memory
 # so CLI sessions can read them directly (they have no access to that memory
 # store) -- not meant for the eventual PR to Apo, just internal working notes
-Py4GW_Reforged_Launcher/dev_notes/
+apps/launcher/dev_notes/
 Py4GW.dll
+
+# What the bridge supervisor writes while it runs
+/apps/bridge/supervisor_*.json
+/apps/bridge/supervisor_*.jsonl
+# The bridge was here before it moved to apps/bridge
+/py4gw_bridge/
 
 # Local Ghidra RE scratch (analysis project, redirected settings, symbol dumps).
 # Machine-generated and large; regenerate with _ghidra/scripts, never commit.

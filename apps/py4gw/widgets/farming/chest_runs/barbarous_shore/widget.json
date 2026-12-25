@@ -1,0 +1,13 @@
+{
+  "id": "barbarous_shore_chestrun",
+  "name": "Barbarous Shore (Chestrun)",
+  "category": "Automation",
+  "authors": [
+    "Reinald Van Praet"
+  ],
+  "description": "Run Barbarous Shore and open its chests.",
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Chestrun - Barbarous Shore.png",
+  "replaces": [
+    "Automation/Bots/Runners/Chest/Barbarous_Shore_Chestrun.py"
+  ]
+}

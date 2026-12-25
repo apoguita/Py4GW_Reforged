@@ -1,0 +1,9 @@
+{
+  "id": "enemy_model_id_recorder",
+  "name": "Enemy Model ID Recorder",
+  "category": "Coding",
+  "authors": [
+    "Mark"
+  ],
+  "description": "Record the names and model IDs of the enemies around you."
+}

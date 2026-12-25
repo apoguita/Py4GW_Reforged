@@ -1,0 +1,19 @@
+{
+  "id": "vanguard_title_farm",
+  "name": "Vanguard Title Farm",
+  "category": "Automation",
+  "authors": [
+    "ahukgit"
+  ],
+  "description": "Farm Vanguard title in Dalada Uplands.",
+  "details": {
+    "Credits": [
+      "Developed by AH",
+      "With help from Wick Divinus"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Skill_Icons/[2233] - Ebon Battle Standard of Honor.jpg",
+  "replaces": [
+    "Automation/Bots/Farmers/Titles/Vanguard title farm.py"
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "id": "heroai",
+  "name": "HeroAI",
+  "category": "Automation",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "Lead your other accounts and heroes as one party that fights by itself. This widget transforms extra game instances into intelligent, automated party members that behave like high-performance heroes.",
+  "details": {
+    "Features": [
+      "Multibox Logic: Synchronizes actions across multiple game clients",
+      "Advanced AI: Replaces standard hero behavior with custom combat routines",
+      "Intelligent interrupt logic, hex removal, enemy tracking, and more",
+      "Formation Control: Dynamic follower distancing and tactical positioning",
+      "Automation Suite: Integrated auto-looting, salvaging, and cutscene skipping",
+      "Behavior Trees: Complex decision-making for combat and out-of-combat states",
+      "Shared Memory: Seamless data exchange via the Shared Memory Manager (SMM)"
+    ],
+    "Credits": [
+      "Developed by Apo",
+      "Contributors: Mark, frenkey, Dharmantrix, aC, Greg-76,",
+      "Sloppynacho, Wick-Divinus, LLYANL, Zilvereyes, valkogw"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/HeroAI.png",
+  "replaces": [
+    "Automation/Multiboxing/HeroAI.py"
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "id": "outpost_runner_v2",
+  "name": "Outpost Runner v2",
+  "category": "Automation",
+  "authors": [
+    "Eduard Hernandez"
+  ],
+  "description": "Run a character to new outposts. Queue as many runs as you want.",
+  "icon": "apps/py4gw/engine/basics/assets/textures/Skill_Icons/[1543] - Pious Haste.jpg",
+  "replaces": [
+    "Automation/Bots/Runners/OutpostRunnerV2.py"
+  ]
+}

@@ -4,8 +4,8 @@ The encoded-string system is the **display** channel (see README). It is *not* w
 come from, but the current Python mod system leans on it heavily to render human-readable
 names and tooltips — so it's part of the item-mod story. There are two halves:
 
-- **Decoder** — `Py4GWCoreLib/native_src/internals/string_table.py` (encoded → text).
-- **Builder** — `Py4GWCoreLib/native_src/internals/encoded_strings.py` (text/stats → encoded bytes).
+- **Decoder** — `apps/py4gw/engine/game/native/internals/string_table.py` (encoded → text).
+- **Builder** — `apps/py4gw/engine/game/native/internals/encoded_strings.py` (text/stats → encoded bytes).
 
 This is the "native module where enc strings are decoded and translated" — it's pure
 Python, but it re-implements the game's own string-table machinery against `gw.dat`.
@@ -13,14 +13,14 @@ Python, but it re-implements the game's own string-table machinery against `gw.d
 ## 1. Where encoded bytes come from
 
 Raw `uint16` (wchar) arrays exposed by the C++ bindings as `List[int]`
-(`stubs/PyItem.pyi:98-101`):
+(`apps/py4gw/engine/game/native/stubs/PyItem.pyi:98-101`):
 
 - `GetInfoString()` — item info string (encoded)
 - `GetNameEnc()` — item name (encoded)
 - `GetCompleteNameEnc()` — name **with** color, quantity, prefix/suffix markup (encoded)
 - `GetSingleItemName()` — bare single-item name, color, no quantity (encoded)
 
-Agents use `PyAgent.get_agent_enc_name(agent_id) -> List[int]` (`stubs/PyAgent.pyi:70`);
+Agents use `PyAgent.get_agent_enc_name(agent_id) -> List[int]` (`apps/py4gw/engine/game/native/stubs/PyAgent.pyi:70`);
 the `Agent.py` facade wraps it (`GetEncNameByID`, `GetEncNameStrByID` — `Agent.py:156-162`).
 
 **These are independent of `item.modifiers`.** The encoded name encodes display/markup;
@@ -58,7 +58,7 @@ The module header (`string_table.py:1-24`) documents the full pipeline. In brief
 > time you ask. First call warms the cache; the value appears a frame later. Any UI over
 > mods has to tolerate a one-frame `""`.
 
-A near-duplicate, slightly older copy lives at `Sources/frenkeyLib/Core/encoded_names.py`
+A near-duplicate, slightly older copy lives at `apps/py4gw/engine/systems/inventory/common/encoded_names.py`
 (adds an `ItemName` facade with structured `ItemNameParts(markdown, prefix, item_name,
 suffix, num, singular, plural)` extraction and per-language part ordering). The core lib
 does **not** import that copy.

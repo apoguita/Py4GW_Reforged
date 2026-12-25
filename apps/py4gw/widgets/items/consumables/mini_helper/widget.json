@@ -1,0 +1,13 @@
+{
+  "id": "mini_helper",
+  "name": "Pop Mini on Map Load",
+  "category": "Guild Wars",
+  "authors": [
+    "Alice"
+  ],
+  "description": "Automatically pops a miniature pet from your inventory as you load a new map.",
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Pet Helper.png",
+  "replaces": [
+    "Guild Wars/MiniHelper.py"
+  ]
+}

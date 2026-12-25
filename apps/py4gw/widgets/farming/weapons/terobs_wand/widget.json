@@ -1,0 +1,22 @@
+{
+  "id": "terobs_wand",
+  "name": "Terob's Wand Farm",
+  "category": "Automation",
+  "authors": [
+    "Icefox"
+  ],
+  "description": "Farm Terob's Wand with a multibox party.",
+  "details": {
+    "Requirements": [
+      "Rilohn Refuge outpost."
+    ],
+    "Credits": [
+      "Developed by Aura",
+      "Contributors: Wick-Divinus, XLeek"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Terob's Wand.png",
+  "replaces": [
+    "Automation/Bots/Farmers/Weapons/Green_Unique/Wand/Terob.py"
+  ]
+}

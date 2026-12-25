@@ -1,0 +1,9 @@
+{
+  "id": "my_widget",
+  "name": "My Widget",
+  "category": "Automation",
+  "authors": [
+    "Your name"
+  ],
+  "description": "What it does for the user, in one or two sentences."
+}

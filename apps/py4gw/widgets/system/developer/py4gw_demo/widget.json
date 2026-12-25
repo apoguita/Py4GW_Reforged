@@ -1,0 +1,25 @@
+{
+  "id": "py4gw_demo",
+  "name": "Py4GW Demo",
+  "category": "Coding",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "A comprehensive live API reference and demonstration utility. This script showcases every internal class and data access method available within the Py4GW library for developer education.",
+  "details": {
+    "Demonstrated Modules": [
+      "Merchant Engine: Traders, Crafters, and Collectors interaction",
+      "Skill & Effect: Detailed skill data, skillbar control, and buff monitoring",
+      "Inventory: Automated identification, salvaging, and gold tracking",
+      "World Tools: 3D Overlay rings, Map travel, and Quest management",
+      "Core Utilities: Latency (Ping) statistics, Timers, and Keystroke emulation"
+    ],
+    "Credits": [
+      "Developed by Apo"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Py4GW.png",
+  "replaces": [
+    "Coding/Py4GW_DEMO.py"
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "id": "bot_factory",
+  "name": "Bot Factory",
+  "category": "Coding",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "Unfinished window for building bots.",
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Template.png"
+}

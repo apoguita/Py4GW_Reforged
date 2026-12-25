@@ -1131,8 +1131,8 @@ We could force `GameJoin()` with ANY map_id, EMission, and NetAddress. The recon
 ### Python NativeFunction Usage
 
 ```python
-from Py4GWCoreLib.native_src.internals.native_function import NativeFunction
-from Py4GWCoreLib.native_src.internals.prototypes import Prototypes
+from py4gw.engine.game.native.internals.native_function import NativeFunction
+from py4gw.engine.game.native.internals.prototypes import Prototypes
 from Py4GWCoreLib.Game import Game
 
 Travel = NativeFunction.from_address(
@@ -1339,7 +1339,7 @@ EXE GameJoin does NOT early-return on `MapIsCreated()==false` (unlike WASM versi
 
 ### 18.10 Implemented Tools (Python)
 
-**`Py4GWCoreLib/native_src/methods/MapTravelBypassMethods.py`**:
+**`apps/py4gw/engine/game/native/methods/MapTravelBypassMethods.py`**:
 - `send_ready_to_play()` — sends 0x90 directly via `MsgSendReadyToPlay` @ `0x0084CF80`
 - `force_spawn()` — sets ready gate (`0x0108195C=1`) + sends 0x90 atomically
 - `read_ready_gate()` / `write_ready_gate(value)` — global manipulation
@@ -1371,7 +1371,7 @@ Current project direction:
   - start probes
   - dump counters / logs
   - invoke exported C++ controls
-- **`Py4GWCoreLib/native_src/methods/MapTravelBypassMethods.py` should not become the primary home**
+- **`apps/py4gw/engine/game/native/methods/MapTravelBypassMethods.py` should not become the primary home**
   - it may remain temporarily as a record of the G8 experiment
   - but new handover work should not be implemented there first
 

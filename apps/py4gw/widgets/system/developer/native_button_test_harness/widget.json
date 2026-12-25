@@ -1,0 +1,12 @@
+{
+  "id": "native_button_test_harness",
+  "name": "Native Button Test Harness",
+  "category": "Coding",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "Create a native game button in an empty window, for testing.",
+  "replaces": [
+    "Coding/Tools/Native Button Test Harness.py"
+  ]
+}

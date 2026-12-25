@@ -776,9 +776,9 @@ Skill descriptions are the strongest next candidate for the same treatment becau
 
 The project also already contains a custom decoder for the game's string-table system in `gw.dat`:
 
-- `Py4GWCoreLib/native_src/internals/string_table.py`
-- `Py4GWCoreLib/native_src/context/TextContext.py`
-- `Py4GWCoreLib/native_src/methods/DatFileMethods.py`
+- `apps/py4gw/engine/game/native/internals/string_table.py`
+- `apps/py4gw/engine/game/native/context/TextContext.py`
+- `apps/py4gw/engine/game/native/methods/DatFileMethods.py`
 
 Important mapped facts:
 

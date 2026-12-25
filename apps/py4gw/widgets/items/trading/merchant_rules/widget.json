@@ -1,0 +1,32 @@
+{
+  "id": "merchant_rules",
+  "name": "Merchant Rules",
+  "category": "Guild Wars",
+  "authors": [
+    "Icefox"
+  ],
+  "description": "Sell, buy, salvage and store items by the rules you set, on one account or on all of them.",
+  "details": {
+    "Notes": [
+      "Single-account merchant planner with optional auto-travel.",
+      "Weapon and armor sell rules can filter by rarity while Protections manages kept models, upgrades, runes, and insignias.",
+      "Pinned travel targets and searchable outpost selection.",
+      "Preview projects the full post-travel merchant plan without moving the character.",
+      "Optional auto-travel to a selected outpost before merchant handling.",
+      "Top-level Overview, Preview Plan, Rules, and Profiles workspaces.",
+      "Xunlai Deposits is a separate workspace with explicit stash targets and optional outpost-entry auto deposits.",
+      "Protected Items and Equipment & Upgrades keep selected models, gear, upgrades, runes, and insignias safe.",
+      "Identify can target exact rarities and optionally run before Execute rebuilds the live merchant plan.",
+      "Destroy supports Destroy Safety, Preview -> Execute, saved Auto Destroy, and session Auto Destroy.",
+      "Leader-driven multibox sync, preview, and execute for selected active accounts.",
+      "Shared and account-only profiles load locally first, then propagate only through explicit Sync Rules to Selected.",
+      "Standalone weapon mods, runes, and insignias can route through Rune Trader when found.",
+      "Exact rune and insignia sell rules can target selected loose rune names.",
+      "Uses main-branch merchant routines."
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/MerchantRules.png",
+  "replaces": [
+    "Guild Wars/Items & Loot/MerchantRules.py"
+  ]
+}

@@ -7,12 +7,12 @@ from `docs/persistence/ini-manager/`, which covers Settings and INI migration.
 
 - `database-manager-and-database-namespace.md` describes the current
   `DBMgr`/`Database`/`Account` ownership model and points to live sources.
-- The authoritative implementation is `Py4GWCoreLib/database_src/DBMgr.py`,
-  `Py4GWCoreLib/database_src/Account.py`, and `Py4GWCoreLib/Database.py`.
+- The authoritative implementation is `apps/py4gw/engine/basics/storage/database/DBMgr.py`,
+  `apps/py4gw/engine/systems/accounts/account_database.py`, and `apps/py4gw/engine/systems/accounts/database.py`.
 - `DBMGR_HANDOVER.md` at the repository root is an earlier prototype/handover;
   it is historical context and does not override the current implementation.
 - SQLite is the sanctioned non-`Settings`/`JsonFactory` persistence exception
-  for `Py4GWCoreLib/database_src/DBMgr.py`; preserve that boundary when adding
+  for `apps/py4gw/engine/basics/storage/database/DBMgr.py`; preserve that boundary when adding
   other storage behavior.
 
 ## Review order

@@ -1,0 +1,26 @@
+{
+  "id": "calendar",
+  "name": "Calendar",
+  "category": "Guild Wars",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "This widget provides a calendar interface that highlights in-game events, weekly bonuses, and Nicholas the Traveler's schedule. Users can navigate through months, trimesters, and years to plan their in-game activities accordingly.",
+  "details": {
+    "Features": [
+      "View monthly calendars with highlighted in-game events.",
+      "See weekly PvE and PvP bonuses.",
+      "See Seasonal Events and their details.",
+      "Check Nicholas the Traveler's weekly item and location.",
+      "Navigate by month, trimester, or year.",
+      "Load farm scripts for Nicholas's items directly."
+    ],
+    "Credits": [
+      "Developed by Apo"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Calendar.png",
+  "replaces": [
+    "Guild Wars/Calendar.py"
+  ]
+}

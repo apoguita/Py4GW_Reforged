@@ -57,8 +57,8 @@ Wrappers typically return the **`(id, name)` tuple** so both are visible (e.g.
 `Agent.GetAllegiance` → `(int, str)`, `Agent.py:1420-1433`; `Map.GetRegion` → `(id, name)`,
 `Map.py:259-268`). Guard against `ValueError` for unknown ints → `"Unknown"`.
 
-- **Enum source of truth:** `Py4GWCoreLib/enums_src/*.py` (18 files), re-exported by
-  `Py4GWCoreLib/enums.py`. The `_Names` dicts live next to their enums (e.g. `Profession_Names`,
+- **Enum source of truth:** `apps/py4gw/engine/game_data/*.py` (18 files), re-exported by
+  `apps/py4gw/engine/game_data/all_enums.py`. The `_Names` dicts live next to their enums (e.g. `Profession_Names`,
   `ProfessionShort_Names`, `Weapon_Names`, `AllegianceNames` in `GameData_enums.py`;
   `InstanceTypeName`, `ServerRegionName`, `RegionTypeName`, `CampaignName`, `ContinentName` in
   `Map_enums.py`/`Region_enums.py`; `outposts`/`explorables` map-id→name in `Map_enums.py`).
@@ -430,7 +430,7 @@ action-queue-backed setters.
   (`GlobalCache.py:78`); (b) setters routed through `ActionQueueManager` instead of direct calls.
 
 **Implication for the tool:** the "richness" (enum→name, `(id,name)` tuples, context deref,
-string-table lookups) is applied **once, in the base `Py4GWCoreLib` wrappers**. The reengineered
+string-table lookups) is applied **once, in the base `apps/py4gw/engine/game` wrappers**. The reengineered
 tool should call the **base wrappers**, not the raw `Py*` bindings, and not expect GlobalCache to
 upgrade a raw pointer/id into a resolved object — the traps below are present identically at both
 layers.

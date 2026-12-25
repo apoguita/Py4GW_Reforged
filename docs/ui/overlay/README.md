@@ -20,7 +20,7 @@ overlay resource and render-thread boundary.
 
 1. Read the troubleshooting record for symptoms, root cause, affected call
    sites, and known fixes.
-2. Inspect `Py4GWCoreLib/DXOverlay.py` and the owning native renderer before
+2. Inspect `apps/py4gw/engine/basics/ui/DXOverlay.py` and the owning native renderer before
    changing lifecycle or allocation behavior.
 3. Consult `docs/architecture/records/pending-fixes.md` for the
    current status of `PF-5`.

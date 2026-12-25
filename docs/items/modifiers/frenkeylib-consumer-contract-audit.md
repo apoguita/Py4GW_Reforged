@@ -1,8 +1,8 @@
 # FrenkeyLib and Mark Mod Consumer Contract Audit
 
 Status: proposed; source-audited on 2026-08-10
-Scope: item-mod and item-rule consumption by `Sources/frenkeyLib/` and
-`Sources/marks_sources/mods_parser.py`; excludes deprecated
+Scope: item-mod and item-rule consumption by the former `Sources/frenkeyLib/` and
+`apps/py4gw/widgets/items/trading/merchant_rules/mods_parser.py`; excludes deprecated
 inventory control, `AutoInventoryHandler`, and action execution.
 Authority: current `Item.Mods`, current public item source, and current
 consumer source. The current decoder is authoritative; parity output is
@@ -23,13 +23,13 @@ feature/widget -> FrenkeyLib consumer -> public Item.Mods and item surfaces
                -> Reforged item implementation -> native item data
 ```
 
-`Py4GWCoreLib.mods_core`, `mods_upgrades`, raw `ItemModifier` triples, and the
+`py4gw.engine.game.mods_core`, `mods_upgrades`, raw `ItemModifier` triples, and the
 encoded-string decoder are implementation or diagnostic layers. The Item Mods
 Playground may inspect them to prove Reforged behaviour; feature code must not.
 
 ## Current Reforged contract
 
-`Py4GWCoreLib/Item.py::Item.Mods` is the public item-mod authority:
+`apps/py4gw/engine/game/Item.py::Item.Mods` is the public item-mod authority:
 
 - effect presence and direction-aware value/subtype matching: `HasMod`,
   `HasAllMods`, and `HasAnyMods`;
@@ -51,7 +51,7 @@ implicit constraint on this migration.
 
 | Legacy owner | Existing behaviour | Required disposition |
 |---|---|---|
-| `Sources/marks_sources/mods_parser.py` | Loads `runes.json` and `weapon_mods.json`, then turns raw triples into its own rune/weapon-mod model and verdict. | Refit as an item-ID Reforged consumer if callers still need its presentation result. Remove raw parsing and catalog ownership; do not replace it with another raw-triple parser. |
+| `apps/py4gw/widgets/items/trading/merchant_rules/mods_parser.py` | Loads `runes.json` and `weapon_mods.json`, then turns raw triples into its own rune/weapon-mod model and verdict. | Refit as an item-ID Reforged consumer if callers still need its presentation result. Remove raw parsing and catalog ownership; do not replace it with another raw-triple parser. |
 | `frenkeyLib/LootEx/models.py` and `data.py` | Own `Rune`, `WeaponMod`, `ModifierInfo`, roll ranges, names, and matching catalogues. | Do not migrate these as domain authority. Preserve only non-mod feature data after a separate ownership decision. |
 | `frenkeyLib/LootEx/utility.py` | Reads `GetModifierValues` and reinterprets identifier/argument positions. | Repoint each question to `Item.Properties` or a typed `Item.Mods` helper. |
 | `frenkeyLib/ItemHandling/{Rules,GlobalConfigs}` | Defines parallel rule classes and compares snapshots, old item data, and upgrade names. | Refit a criterion only for a genuine non-inventory consumer, using public `Item.Mods` and item calls; retain no fallback evaluator. |

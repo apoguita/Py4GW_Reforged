@@ -1,0 +1,13 @@
+{
+  "id": "party_trade_collector",
+  "name": "Party Trade Collector",
+  "category": "Automation",
+  "authors": [
+    "Xan31"
+  ],
+  "description": "Alts -> Main: your alts bring the checked items to the main: materials, equipment, dyes, keys, tomes, consumables, tokens, passages, strongboxes, custom list, gold. Can also take these items out of the characters' Xunlai storage. Main -> Alts: the main gives the same quantity to every alt.",
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Party Quest Log.png",
+  "replaces": [
+    "Automation/Multiboxing/Party Trade Collector.py"
+  ]
+}

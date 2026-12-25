@@ -13,7 +13,7 @@ Scope: injected script lifecycle and ImGui runtime rules
 ## Py4GW ImGui Scope and Conventions
 
 
-- Treat Py4GW ImGui as immediate-mode UI re-described every frame; use `import PyImGui` directly or the established `Py4GWCoreLib` re-export according to local convention.
+- Treat Py4GW ImGui as immediate-mode UI re-described every frame; use `import PyImGui` directly, with the helpers in `apps/py4gw/engine/basics/ui/imgui/`.
 - Apply single-runtime/facade migration rules only when that migration is explicitly in scope; otherwise preserve the current binding and facade ownership.
 - Keep ImGui state, stack tracking, grouped surfaces, diagnostics, and persistent runtime state owned by the established runtime; do not create ad hoc or competing persistence systems.
 - Use context-managed structural scopes with explicit `.entered` results and cleanup semantics; treat underflow as an immediate error and frame-end imbalance as an observable diagnostic.

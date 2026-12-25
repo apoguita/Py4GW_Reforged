@@ -1,0 +1,25 @@
+{
+  "id": "ui_listener",
+  "name": "UI Listener",
+  "category": "Coding",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "A low-level diagnostic tool for intercepting and logging internal game UI messages. Essential for reverse-engineering frame behaviors and identifying specific UI triggers for automation.",
+  "details": {
+    "Features": [
+      "Message Interception: Capture real-time 'WParam' and 'LParam' packet data",
+      "Frame Filtering: Track messages specifically linked to internal Frame IDs",
+      "Traffic Analysis: Separate view for Incoming vs. Outgoing UI communications",
+      "Data Logging: Precise millisecond timestamps for every intercepted message",
+      "Export Utility: Print full raw byte-logs to the console for external analysis"
+    ],
+    "Credits": [
+      "Developed by Apo"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Frame Tester.png",
+  "replaces": [
+    "Coding/Debug/Guild Wars/UI_Listener.py"
+  ]
+}

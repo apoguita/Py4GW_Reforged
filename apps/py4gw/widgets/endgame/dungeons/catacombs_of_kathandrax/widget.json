@@ -1,0 +1,13 @@
+{
+  "id": "catacombs_of_kathandrax_bt",
+  "name": "Catacombs of Kathandrax BT",
+  "category": "Automation",
+  "authors": [
+    "C.N."
+  ],
+  "description": "Catacombs of Kathandrax farmer for one account and seven heroes. Route ported from the GwAu3 dungeon scripts by Bubbletea.",
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/eotn.png",
+  "replaces": [
+    "Automation/Bots/Missions/Dungeons/Catacombs of Kathandrax BT.py"
+  ]
+}

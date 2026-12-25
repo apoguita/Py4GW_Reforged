@@ -1,0 +1,18 @@
+{
+  "id": "asura_title_farm",
+  "name": "Asura Title Farm",
+  "category": "Automation",
+  "authors": [
+    "Wick-Divinus"
+  ],
+  "description": "Single account, farm Asura title in Magus Stones.",
+  "details": {
+    "Credits": [
+      "Developed by Wick Divinus"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Skill_Icons/[2372] - Edification.jpg",
+  "replaces": [
+    "Automation/Bots/Farmers/Titles/Asura title farm by Wick Divinus.py"
+  ]
+}

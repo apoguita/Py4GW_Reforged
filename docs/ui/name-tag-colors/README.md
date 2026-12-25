@@ -1,17 +1,17 @@
 # Name-Tag Color Documentation Map
 
 This folder contains the historical feature guide and reverse-engineering
-record for native name-tag recoloring, preserved under `archive/`.
+record for native name-tag recoloring, preserved in git history under `docs/archive/`.
 
 ## Authority and status
 
-- `../../archive/ui/name-tag-colors/feature-guide.md` documents the earlier `PyAgentTagColor` API and is
+- `docs/archive/ui/name-tag-colors/feature-guide.md` documents the earlier `PyAgentTagColor` API and is
   retained for feature history and ARGB examples.
-- `../../archive/ui/name-tag-colors/reverse-engineering.md` preserves the resolver/detour evidence and
+- `docs/archive/ui/name-tag-colors/reverse-engineering.md` preserves the resolver/detour evidence and
   in-client validation record for that earlier surface.
 - The current source/stub/test surface is `AgentRecolor`/`PyAgentRecolor`, with
-  Python code under `Py4GWCoreLib/AgentRecolor.py` and
-  `Py4GWCoreLib/py4gwcorelib_src/system_settings/agent_recolor/`. It extends
+  Python code under `apps/py4gw/engine/game/AgentRecolor.py` and
+  `apps/py4gw/engine/systems/system_settings/agent_recolor/`. It extends
   coverage beyond the old guide, so current API and hook claims require source
   verification.
 - `tests/name_tag_color/` is the current in-client harness location, but its

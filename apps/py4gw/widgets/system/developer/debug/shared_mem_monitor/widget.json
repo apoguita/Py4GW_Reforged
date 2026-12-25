@@ -1,0 +1,26 @@
+{
+  "id": "shared_mem_monitor",
+  "name": "Shared Memory Monitor",
+  "category": "Coding",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "A high-level synchronization and debugging utility for the Py4GW Shared Memory Manager (SMM). It provides a cross-process view of account data, character states, and faction progress.",
+  "details": {
+    "Features": [
+      "Multi-Instance Tracking: Monitor all active players across different game instances",
+      "Account Analytics: Real-time display of Faction points, Luxon/Kurzick standing, and Title progress",
+      "Character Discovery: View available characters and account-wide metadata stored in shared memory",
+      "Live Vitals: Instant tracking of Agent health, energy, experience, and level data",
+      "Data Visualization: Includes specialized tabs for Factions, Player attributes, and Experience metrics"
+    ],
+    "Credits": [
+      "Developed by Apo",
+      "Contributors: frenkey"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Shared Memory.png",
+  "replaces": [
+    "Coding/Debug/Py4GW/SharedMem Monitor.py"
+  ]
+}

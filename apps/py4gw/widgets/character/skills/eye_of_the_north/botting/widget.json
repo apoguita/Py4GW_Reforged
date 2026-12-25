@@ -1,0 +1,12 @@
+{
+  "id": "eotn_skill_unlocker",
+  "name": "Skills Unlocker",
+  "category": "Automation",
+  "authors": [
+    "sky51100"
+  ],
+  "description": "Unlock Eye of the North skills by playing the quests that reward them. Older version of Skills Unlocker BT.",
+  "replaces": [
+    "Automation/Bots/SkillsUnlocker/EOTN_SKILL_UNLOCKER.py"
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "id": "underworld",
+  "name": "Underworld",
+  "category": "Automation",
+  "authors": [
+    "sch0l0ka"
+  ],
+  "description": "Clear the Underworld with a multibox party. You choose the quests.",
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Underworld.png",
+  "replaces": [
+    "Automation/Bots/Missions/Core/Underworld.py"
+  ]
+}

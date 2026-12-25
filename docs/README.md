@@ -13,6 +13,9 @@ provenance, and maintenance rules.
 
 | Task | Read first |
 |---|---|
+| Find where any file goes | `where-things-live.md` |
+| Add or change a widget | `../CONTRIBUTING.md` |
+| See what exists already | `CATALOGUE.md` (generated) |
 | Orient to the Python/native/runtime stack | `architecture/` |
 | Investigate a game-client or native-runtime fact | `game-client/research/` |
 | Change PyImGui, widgets, or overlay code | `ui/` |
@@ -24,7 +27,6 @@ provenance, and maintenance rules.
 | Work on loot behavior or its redesign | `loot/redesign/` |
 | Validate the demo replacement | `validation/demo/` |
 | Work with Py4GW AI guidance or agent workflows | `py4gw-ai/` |
-| Review or permanently delete retired material | `archive/README.md` |
 
 ## Specialized Records
 
@@ -54,8 +56,8 @@ behavior from an unlabelled plan or a file name.
 - Read a directory `README.md` before opening a large record in that directory.
 - Keep subsystem knowledge in its owning topic folder; use the root only for
   navigation.
-- Retired material lives in one place: `archive/`, mirroring its original
-  topic path. See `archive/README.md` before assuming a doc is current.
+- Retired documents and code are only in git history. Paths in these documents that no longer exist, such as
+  `docs/archive/...` or `Sources/...`, are there: `git show 886ed375:"<path>"`.
 - Do not store datasets, export tables, or generated catalogs here. Put them
   with the tool or runtime owner; the document records their provenance and
   refresh procedure in prose.

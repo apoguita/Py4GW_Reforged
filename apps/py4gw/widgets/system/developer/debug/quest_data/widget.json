@@ -1,0 +1,25 @@
+{
+  "id": "quest_data",
+  "name": "Quest Data Viewer",
+  "category": "Coding",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "A comprehensive utility for monitoring active quests. It extracts real-time metadata from the game engine to display objectives, NPCs, and map coordinates.",
+  "details": {
+    "Features": [
+      "Live Tracking: Monitors the current active quest and its primary/secondary objectives.",
+      "Rich Text Rendering: Custom markup system that highlights @Quest names and @Warnings in color.",
+      "NPC Discovery: Automatically identifies and displays the associated Quest NPC.",
+      "Navigation Data: Displays internal Marker X/Y coordinates and 'Travel To' locations.",
+      "Status Flags: Identifies if a quest is a Primary, Mission-specific, or Hard Mode quest."
+    ],
+    "Credits": [
+      "Developed by Apo"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Quest Data Viewer.png",
+  "replaces": [
+    "Coding/Debug/Guild Wars/Quest Data.py"
+  ]
+}

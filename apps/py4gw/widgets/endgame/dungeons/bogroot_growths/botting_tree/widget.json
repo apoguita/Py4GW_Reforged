@@ -1,0 +1,28 @@
+{
+  "id": "bogroot_growths_bt",
+  "name": "Bogroot Growths BT",
+  "category": "Automation",
+  "authors": [
+    "sky51100"
+  ],
+  "description": "A complete multibox BottingTree automation for Bogroot Growths / Frog Scepter farming. The run starts from Gadd's Encampment, handles Tekks' War and progresses through both dungeon levels before opening the final chest and preparing the next run.",
+  "details": {
+    "Features": [
+      "Automates Sparkfly Swamp and the complete Level 1 and Level 2 Bogroot route.",
+      "Handles Tekks' War, dungeon blessings, boss keys, doors, bosses and the final chest.",
+      "Uses point-by-point dungeon clearing while preserving the current step during party recovery.",
+      "Supports multibox party control, configurable Hard Mode, consets, personal consumables and summoning stones with dungeon-only upkeep.",
+      "Multibox inventory maintenance can trigger MerchantRules when an active account falls below the configured thresholds.",
+      "Tracks Level 1/Level 2 times plus Frog Scepter and Glacial Blades drops across accounts."
+    ],
+    "Credits": [
+      "Bogroot Growths / Frog Scepter BottingTree implementation: Sky.",
+      "Built on Py4GW and the BottingTree framework by Apo and contributors.",
+      "Script by Sky (Oo SKY oO)."
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Frog Scepter.png",
+  "replaces": [
+    "Automation/Bots/Missions/Dungeons/Bogroot Growths BT.py"
+  ]
+}

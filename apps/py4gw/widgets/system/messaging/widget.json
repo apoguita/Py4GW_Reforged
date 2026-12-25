@@ -1,0 +1,27 @@
+{
+  "id": "messaging",
+  "name": "Messaging",
+  "category": "System",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "Carries out the commands your other accounts send, such as travel, trade and dialogs.",
+  "details": {
+    "Do not turn it off": [
+      "Your accounts stop reacting to each other without it."
+    ],
+    "Features": [
+      "View incoming messages",
+      "Mark messages as finished",
+      "Supports various message commands"
+    ],
+    "Credits": [
+      "Developed by Apo",
+      "Contributors: Mark, frenkey, aC"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Messaging.png",
+  "replaces": [
+    "System/Messaging.py"
+  ]
+}

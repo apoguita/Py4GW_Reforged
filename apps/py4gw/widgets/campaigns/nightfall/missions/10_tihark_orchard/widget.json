@@ -1,0 +1,12 @@
+{
+  "id": "tihark_orchard",
+  "name": "Tihark Orchard (Zaishen Quest)",
+  "category": "Automation",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "Play Tihark Orchard for the Zaishen mission quest.",
+  "replaces": [
+    "Automation/Bots/Missions/NightFall/Tihark Orchard.py"
+  ]
+}

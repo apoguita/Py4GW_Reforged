@@ -1,0 +1,28 @@
+{
+  "id": "tunnels_forsaken_bt",
+  "name": "Tunnels of the Forsaken BT",
+  "category": "Automation",
+  "authors": [
+    "sky51100"
+  ],
+  "description": "A complete multibox BottingTree expedition through Tunnels of the Forsaken. Choose the standard four-player departure from Piken Square or the six-player approach from Yak's Bend. The bot travels to the dungeon, clears all three levels, completes the quest, opens the final chest and returns the party to its selected starting outpost.",
+  "details": {
+    "Features": [
+      "Supports four-player and six-player multibox runs, with dedicated surface travel for the Yak's Bend start.",
+      "Follows detailed BottingTree checkpoints through all three dungeon levels, including combat routes and level transitions.",
+      "Handles the Elemental Keystone route, dungeon door interactions and the final boss approach.",
+      "Offers Normal/Hard Mode, consets, personal PCons, independently managed morale consumables and summoning stones.",
+      "Includes per-item restock quantities and multibox MerchantRules inventory maintenance with configurable free-slot and kit thresholds.",
+      "Tracks full-run and floor timings, including the optional Yak's Bend surface journey, plus Eternal Blade drops by account.",
+      "Collects the dungeon reward, records final-chest drops and prepares the next automated run."
+    ],
+    "Credits": [
+      "Tunnels of the Forsaken BottingTree implementation and multibox automation: Sky (Oo SKY oO).",
+      "Built on Py4GW and the BottingTree framework by Apo and contributors."
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/forsaken.png",
+  "replaces": [
+    "Automation/Bots/Missions/Dungeons/Tunnels Forsaken BT.py"
+  ]
+}

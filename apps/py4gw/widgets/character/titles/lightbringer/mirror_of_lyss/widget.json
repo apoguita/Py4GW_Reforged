@@ -1,0 +1,23 @@
+{
+  "id": "lightbringer_mirror_of_lyss",
+  "name": "Lightbringer Title Farm (Mirror of Lyss)",
+  "category": "Automation",
+  "authors": [
+    "Eduard Hernandez"
+  ],
+  "description": "Farm the Lightbringer title in The Mirror of Lyss with a multibox party.",
+  "details": {
+    "Requirements": [
+      "Dzagonur Bastion outpost",
+      "Quest -The Search for Survivors- should not be active"
+    ],
+    "Credits": [
+      "Developed by Aura",
+      "Contributors: Wick-Divinus for script template, Kronos for script idea and coords"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Skill_Icons/[1813] - Lightbringer.jpg",
+  "replaces": [
+    "Automation/Bots/Farmers/Titles/Lightbringer - MirrorOfLyss.py"
+  ]
+}

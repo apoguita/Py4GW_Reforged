@@ -1,0 +1,26 @@
+{
+  "id": "path_planner",
+  "name": "Path Planner",
+  "category": "Coding",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "A navigation utility for creating, testing, and visualizing movement paths. It allows developers to record coordinates and preview pathing logic in real-time.",
+  "details": {
+    "Features": [
+      "Point Recording: Instantly add your current player coordinates to a sequence",
+      "3D Visualization: Renders the planned path directly in the game world",
+      "Autopath Integration: Toggles between straight lines and engine-calculated paths",
+      "Path Editor: Fine-tune X, Y, and Z-Plane values for individual waypoints",
+      "Clipboard Export: Copy formatted coordinate lists for use in custom scripts",
+      "Smart Caching: Asynchronous path calculation to maintain high frame rates"
+    ],
+    "Credits": [
+      "Developed by Apo"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Pathing.png",
+  "replaces": [
+    "Coding/Examples/Pathing/PathPlanner.py"
+  ]
+}

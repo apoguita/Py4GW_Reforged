@@ -1,0 +1,19 @@
+{
+  "id": "cof_bone_farmer",
+  "name": "CoF Bones Farmer",
+  "category": "Automation",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "Farm bones alone in the Cathedral of Flames. Needs a dervish.",
+  "details": {
+    "Credits": [
+      "Developed by jtmele1",
+      "Contributors: Mark, Greg-76"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/CoF Bone Farmer.png",
+  "replaces": [
+    "Automation/Bots/Farmers/Materials/Bones/cof_bone_farmer.py"
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "id": "kilroy_punch_out",
+  "name": "Kilroy Stonekin's Punch-Out Extravaganza",
+  "category": "Automation",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "Play Kilroy Stonekin's Punch-Out Extravaganza over and over with brass knuckles, for experience.",
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Leveler - Killroy Stoneskin.png",
+  "replaces": [
+    "Automation/Bots/Levelers/KillroyStoneskin/Kilroy Stonekins Punch-Out Extravaganza.py"
+  ]
+}

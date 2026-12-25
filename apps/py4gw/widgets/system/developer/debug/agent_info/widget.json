@@ -1,0 +1,25 @@
+{
+  "id": "agent_info",
+  "name": "Agent Info Viewer",
+  "category": "Coding",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "A diagnostic utility providing real-time technical data on all active agents within the current instance, including living entities, dropped items, and world gadgets.",
+  "details": {
+    "Features": [
+      "Technical Data: Real-time positional, rotation, and velocity metrics",
+      "Agent Analysis: Inspection of model scales, attributes, and visual effects",
+      "Specialized Tabs: Dedicated views for Player, Target, and Nearest agents",
+      "State Monitoring: Health/Energy regen and status condition tracking",
+      "Data Tools: Position copying and allegience-filtered agent selection"
+    ],
+    "Credits": [
+      "Developed by Apo"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Agent Info.png",
+  "replaces": [
+    "Coding/Debug/Guild Wars/Agent Info.py"
+  ]
+}

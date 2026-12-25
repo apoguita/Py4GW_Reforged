@@ -23,7 +23,7 @@ import Py4GW
 import PyImGui
 import PyUIManager
 
-from Py4GWCoreLib.GWUI import GWUI
+from py4gw.engine.game.GWUI import GWUI
 
 MODULE_NAME = "Native Layout Test"
 

@@ -1,0 +1,18 @@
+{
+  "id": "zaishen_bounty_bt",
+  "name": "Zaishen Bounty BT",
+  "category": "Automation",
+  "authors": [
+    "Eduard Hernandez"
+  ],
+  "description": "Kill a queue of Zaishen bounty bosses, alone with heroes or with a multibox party.",
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/ZaishenBounty.png",
+  "tags": [
+    "Bot",
+    "Bounty",
+    "BehaviorTree"
+  ],
+  "replaces": [
+    "Automation/Bots/Missions/ZaishenBounty_BT.py"
+  ]
+}

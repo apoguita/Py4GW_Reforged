@@ -1,0 +1,12 @@
+{
+  "id": "party_panel_frame_diagnostics",
+  "name": "Party Panel Frame Diagnostics",
+  "category": "Coding",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "Log the frames behind HeroAI's party panel. Changes nothing in the game.",
+  "replaces": [
+    "Coding/Debug/Guild Wars/Party Panel Frame Diagnostics.py"
+  ]
+}

@@ -2,7 +2,7 @@
 
 Status: current source reference; live injected-client acceptance remains feature-specific
 Scope: `ImGui.FloatingIcon` runtime toggle and window-geometry ownership
-Authority: `Py4GWCoreLib/ImGui_src/ImGuisrc.py`
+Authority: `apps/py4gw/engine/basics/ui/imgui/wrapper.py`
 
 `ImGui.FloatingIcon` is a small draggable icon that toggles a callback. The
 historical `ImGui_Legacy` name sometimes remains in callers and older records;

@@ -1,0 +1,33 @@
+{
+  "id": "oolas_lab_bt",
+  "name": "Oola's Lab BT",
+  "category": "Automation",
+  "authors": [
+    "sky51100"
+  ],
+  "description": "A complete multibox BottingTree automation for Oola's Lab. The run starts from Rata Sum, handles A Little Workshop of Horrors and progresses through all three dungeon levels before opening Oola's Chest and preparing the party for the next run.",
+  "details": {
+    "Features": [
+      "Automates the complete Magus Stones and Level 1, Level 2 and Level 3 dungeon route.",
+      "Handles the dungeon quest, keys, doors, Flux Matrix mechanic, golems and final chest.",
+      "Supports multibox party control, shared dialogs and synchronized dungeon progression.",
+      "Configurable Hard Mode, consets, personal consumables and summoning stones with dungeon-only upkeep.",
+      "Multibox inventory maintenance can trigger MerchantRules when an active account falls below the configured thresholds.",
+      "Tracks run/floor times and Storm Daggers drops across accounts."
+    ],
+    "Credits": [
+      "Oola's Lab BottingTree implementation: Sky.",
+      "Built on Py4GW and the BottingTree framework by Apo and contributors.",
+      "Script by Sky (Oo SKY oO)."
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Oola.png",
+  "tags": [
+    "Oola's Lab",
+    "Dungeon",
+    "EotN"
+  ],
+  "replaces": [
+    "Automation/Bots/Missions/Dungeons/OolasLab BT.py"
+  ]
+}

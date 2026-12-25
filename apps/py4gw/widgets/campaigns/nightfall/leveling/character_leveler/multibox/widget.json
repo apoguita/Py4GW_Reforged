@@ -1,0 +1,36 @@
+{
+  "id": "nightfall_leveler_bt_ma",
+  "name": "Nightfall Leveler BT MA",
+  "category": "Automation",
+  "authors": [
+    "Kendor695"
+  ],
+  "description": "Level new Nightfall characters from 1 to 20. It also unlocks campaign content, EotN pool, Factions routes and Olias. Supports all Nightfall-primary professions with per-profession skillbars. MA ruleset variant: no account-unlocked skills, no crafting, no storage use, no consumables (pcons or resurrection scrolls), no Fire Imp, no bonus weapons, no Keiran's Bow, and no hero skillbars (party sets are built normally).",
+  "details": {
+    "Notes": [
+      "BT-based automation using the BottingTree planner stack",
+      "Full Nightfall storyline up to and including Consulate Docks",
+      "Profession unlock routes: GTOB trainers",
+      "EotN unlocks: Boreal Station, Eye of the North pool, Kilroy Stonekin",
+      "Factions routes: Kaineng Center, Marketplace, Seitung Harbor, Minister Cho",
+      "Prophecies routes: Lion's Arch, Olias unlock, Temple of the Ages (D/R)"
+    ],
+    "Credits": [
+      "Classic script by Wick (Divinus) and Kendor",
+      "BT conversion for Py4GW widget system by Kendor"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Leveler - Nightfall.png",
+  "tags": [
+    "automation",
+    "leveling",
+    "nightfall",
+    "campaign",
+    "botting",
+    "bt",
+    "ma"
+  ],
+  "replaces": [
+    "Automation/Bots/Levelers/Nightfall/Nightfall_leveler_BT_MA.py"
+  ]
+}

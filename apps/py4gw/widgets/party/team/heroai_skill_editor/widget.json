@@ -1,0 +1,20 @@
+{
+  "id": "heroai_skill_editor",
+  "name": "HeroAI Skill Editor",
+  "category": "Automation",
+  "authors": [
+    "sch0l0ka"
+  ],
+  "description": "Displays the current skillbar with all HeroAI conditions. Each skill includes the icon, name, and set checks.",
+  "details": {
+    "Features": [
+      "Live overview of the eight skill slots",
+      "Account selection via Shared Memory dropdown",
+      "All HeroAI conditions per skill"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/HeroAI Skill Editor.png",
+  "replaces": [
+    "Automation/Multiboxing/HeroAi Skill Editor.py"
+  ]
+}

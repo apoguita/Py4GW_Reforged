@@ -20,7 +20,7 @@ Use this file when the task is about packet identification, packet capture fidel
 
 | Layer | Surface | Notes |
 |------|---------|-------|
-| Python facade | `Py4GWCoreLib/PacketSniffer.py` | Single `PacketSniffer` class exposing both directions |
+| Python facade | `apps/py4gw/engine/game/native/PacketSniffer.py` | Single `PacketSniffer` class exposing both directions |
 | Native module | `PyPacketSniffer` | Embedded pybind11 module exposing one `PacketSniffer` singleton |
 | Native implementation | `Py4GW\src\py_packet_sniffer.cpp` | Unified StoC and CToS capture logic |
 | Native header | `Py4GW\include\py_packet_sniffer.h` | Shared native packet log types and sniffer state |
@@ -39,7 +39,7 @@ The hook mechanisms are still direction-specific internally, but they now feed a
 
 ### Python surface
 
-- `Py4GWCoreLib/PacketSniffer.py`
+- `apps/py4gw/engine/game/native/PacketSniffer.py`
 - singleton: `SNIFFER`
 
 Behavior:
@@ -54,7 +54,7 @@ Behavior:
 ### Python surface
 
 - native implementation is part of `PyPacketSniffer`
-- consumed in Python through `Py4GWCoreLib/PacketSniffer.py`
+- consumed in Python through `apps/py4gw/engine/game/native/PacketSniffer.py`
 
 Behavior:
 
@@ -94,7 +94,7 @@ Practical consequence:
 ### Python surface
 
 - native implementation is part of `PyPacketSniffer`
-- consumed in Python through `Py4GWCoreLib/PacketSniffer.py`
+- consumed in Python through `apps/py4gw/engine/game/native/PacketSniffer.py`
 
 Behavior:
 
@@ -133,7 +133,7 @@ Practical consequence:
 
 ### General packet test widget
 
-- `Widgets/Coding/Debug/Guild Wars/PacketSnifferTester.py`
+- `apps/py4gw/widgets/system/developer/debug/packet_sniffer_tester/widget.py`
 
 Purpose:
 
@@ -169,7 +169,7 @@ Practical consequence:
 
 ### Packet decoder
 
-- `Py4GWCoreLib/PacketSniffer.py`
+- `apps/py4gw/engine/game/native/PacketSniffer.py`
 
 Purpose:
 
@@ -215,6 +215,6 @@ This means future work on packet identification should usually start by improvin
 
 - `docs/game-client/research/name-obfuscation-reverse-engineering.md`
 - `docs/game-client/research/map-travel-research.md`
-- `Py4GWCoreLib/PacketSniffer.py`
-- `Py4GWCoreLib/PacketSniffer.py`
+- `apps/py4gw/engine/game/native/PacketSniffer.py`
+- `apps/py4gw/engine/game/native/PacketSniffer.py`
 - `capture_name_surfaces.py`

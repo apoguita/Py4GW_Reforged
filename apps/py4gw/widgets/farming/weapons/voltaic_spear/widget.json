@@ -1,0 +1,28 @@
+{
+  "id": "voltaic_spear_bt",
+  "name": "Voltaic Spear BT",
+  "category": "Automation",
+  "authors": [
+    "sky51100"
+  ],
+  "description": "Farm the Voltaic Spear with a multibox party. The run starts from Umbral Grotto, crosses Verdant Cascades to Slaver's Exile and clears Justiciar Thommis' room before opening the final chest and returning for the next run.",
+  "details": {
+    "Features": [
+      "Automates the complete Umbral Grotto, Verdant Cascades and Thommis route.",
+      "Uses point-based dungeon clearing with priority handling for key enemy roles.",
+      "Consets, personal consumables and summoning stones remain disabled during travel and are enabled only inside the Thommis room.",
+      "Supports multibox party control, synchronized chest handling and configurable Hard Mode.",
+      "Multibox inventory maintenance can trigger MerchantRules when an active account falls below the configured thresholds.",
+      "Tracks total, Verdant and Thommis split times plus Voltaic Spear drops for each account."
+    ],
+    "Credits": [
+      "Original Voltaic Spear AutoIt script and route: BubbleTea.",
+      "BottingTree conversion, multibox integration and adaptations: Sky.",
+      "Built on Py4GW and the BottingTree framework by Apo and contributors."
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Voltaicspear.png",
+  "replaces": [
+    "Automation/Bots/Farmers/Weapons/Voltaic Spear BT.py"
+  ]
+}

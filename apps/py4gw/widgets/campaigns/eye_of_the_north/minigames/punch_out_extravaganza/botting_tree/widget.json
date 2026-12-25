@@ -1,0 +1,33 @@
+{
+  "id": "kilroy_punch_out_bt",
+  "name": "Kilroy Stonekin's Punch-Out Extravaganza BT",
+  "category": "Automation",
+  "authors": [
+    "Kendor695"
+  ],
+  "description": "Play Kilroy Stonekin's Punch-Out Extravaganza over and over, for experience and Stone Summit Emblems. Behavior Tree version.",
+  "details": {
+    "Notes": [
+      "BT-based automation using the BottingTree planner stack",
+      "One planner step per lap; the planner repeats until stopped",
+      "Party-wipe recovery restarts the current lap",
+      "Explicit direct loot pass after each arena clear"
+    ],
+    "Credits": [
+      "Legacy FSM script by the Py4GW Reforged contributors",
+      "BT conversion for the widget system by Kendor"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Leveler - Killroy Stoneskin.png",
+  "tags": [
+    "automation",
+    "leveling",
+    "eyenorth",
+    "kilroy",
+    "botting",
+    "bt"
+  ],
+  "replaces": [
+    "Automation/Bots/Levelers/KillroyStoneskin/Kilroy_punchout_BT.py"
+  ]
+}

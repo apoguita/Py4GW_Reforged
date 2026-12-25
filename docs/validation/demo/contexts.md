@@ -4,7 +4,7 @@ This is a completeness checklist for the **context path** of Py4GW Reforged: the
 ctypes `Structure` mirrors of Guild Wars memory "contexts" that a demo/test widget
 can enumerate and display. Unlike the *bindings path* (`Py*` callable modules),
 these are **raw shared-memory reads** — each Python file in
-`Py4GWCoreLib/native_src/context/` defines one or more `ctypes.Structure` classes
+`apps/py4gw/engine/game/native/context/` defines one or more `ctypes.Structure` classes
 that overlay a game struct in-process, plus a small **facade class** that resolves
 the pointer once per frame and hands back a cached instance.
 
@@ -22,7 +22,7 @@ Every context file follows the same shape:
     `cast(ptr, POINTER(*Struct)).contents`.
   - `enable()/disable()` — register/unregister `_update_ptr` on a `PyCallback`
     `PreUpdate` phase. **Each module calls `ClassName.enable()` at import time**, so
-    simply importing the module (or `Py4GWCoreLib.Context`) keeps the cache warm.
+    simply importing the module (or `py4gw.engine.game.native.context.Context`) keeps the cache warm.
 
 Two contexts do **not** use the shared-memory pointer table and instead pattern-scan:
 - `InstanceInfo` — via `InstanceInfo_GetPtr` `NativeSymbol` (SSM value is a code-ref, not the struct).
@@ -30,7 +30,7 @@ Two contexts do **not** use the shared-memory pointer table and instead pattern-
 
 ### The shared-memory pointer table
 
-`Py4GWCoreLib/native_src/ShMem/structs/PointersSSM.py` → `Pointers_SHMemStruct`
+`apps/py4gw/engine/game/native/ShMem/structs/PointersSSM.py` → `Pointers_SHMemStruct`
 lists every context pointer the DLL publishes (all `c_void_p`):
 
 `MissionMapContext, WorldMapContext, GameplayContext, InstanceInfo, MapContext,
@@ -42,7 +42,7 @@ Accessed as `SystemShaMemMgr.get_pointers_struct().<Field>`.
 
 ### The friendly wrapper — `GWContext`
 
-`Py4GWCoreLib/Context.py` exposes a **unified facade `GWContext`** over almost every
+`apps/py4gw/engine/game/native/context/Context.py` exposes a **unified facade `GWContext`** over almost every
 context. Each nested class derives from `_GWContextBase[TStruct]` and offers:
 - `GWContext.<Name>.GetContext() -> TStruct | None`
 - `GWContext.<Name>.IsValid() -> bool`
@@ -50,7 +50,7 @@ context. Each nested class derives from `_GWContextBase[TStruct]` and offers:
 So a demo can call **either** the raw facade (`MapContext.get_context()`) **or** the
 wrapper (`GWContext.Map.GetContext()`) — they return the same `*Struct`. The wrapper
 is the recommended entry point for a demo because it's a single import
-(`from Py4GWCoreLib.Context import GWContext`) covering all contexts uniformly.
+(`from py4gw.engine.game.native.context.Context import GWContext`) covering all contexts uniformly.
 
 `GWContext` members: `AccAgent, AgentArray, AvailableCharacterArray, Char, Cinematic,
 Gameplay, Guild, InstanceInfo (+ GetMapInfo()), Map, MissionMap, Party, PreGame,
@@ -156,7 +156,7 @@ This is the hub: every field below `+0x08` is a `uint32` pointer to another cont
 - **Wrapper-exposed?** **Yes** — `GWContext.AgentArray.GetContext()` returns
   `AgentArrayStruct`. Agent lookups: `AgentArray.GetAgentByID(id)` →
   `AgentStruct`. (The full `Agent`/`Player`/`AgentArray` wrapper classes in
-  `Py4GWCoreLib` provide the ergonomic API on top.)
+  `apps/py4gw/engine/game` provide the ergonomic API on top.)
 
 Structures defined:
 
@@ -319,7 +319,7 @@ Sub-structs defined in this file (all reusable): `AccountInfoStruct`, `MapAgentS
 - **Reader:** `MapContext` facade, SSM field **`MapContext`**.
 - **Wrapper-exposed?** **Yes** — `GWContext.Map.GetContext()`, plus static helpers on
   the facade: `MapContext.GetPathingMaps()`, `GetPathingMapsRaw()`, `GetSpawns()`,
-  `GetTravelPortals()`, `ClearPathingCache()`. (The `Py4GWCoreLib.Map` module wraps
+  `GetTravelPortals()`, `ClearPathingCache()`. (The `py4gw.engine.game.Map` module wraps
   further.)
 
 | Field | Type | Meaning |
@@ -368,7 +368,7 @@ Large sub-struct tree (pathing): `PathContextStruct` → `MapStaticDataStruct` �
 - **Python:** `native_src/context/WorldMapContext.py` → `WorldMapContextStruct` (0x224).
 - **C++:** `map.h` → `WorldMapContext`.
 - **Reader:** `WorldMapContext` facade, SSM field **`WorldMapContext`**.
-- **Wrapper-exposed?** **Yes** — `GWContext.WorldMap.GetContext()`. (`Py4GWCoreLib.Map`
+- **Wrapper-exposed?** **Yes** — `GWContext.WorldMap.GetContext()`. (`py4gw.engine.game.Map`
   has a WorldMap dump helper.)
 
 Mostly unknown floats. Meaningful fields:
@@ -387,7 +387,7 @@ Mostly unknown floats. Meaningful fields:
 - **Python:** `native_src/context/PartyContext.py` → `PartyContextStruct`.
 - **C++:** `party.h` → `PartyContext` (0x58).
 - **Reader:** `PartyContext` facade, SSM field **`PartyContext`**.
-- **Wrapper-exposed?** **Yes** — `GWContext.Party.GetContext()`. (`Py4GWCoreLib.Party`
+- **Wrapper-exposed?** **Yes** — `GWContext.Party.GetContext()`. (`py4gw.engine.game.Party`
   is the ergonomic wrapper.)
 
 | Field | Type | Meaning |
@@ -456,7 +456,7 @@ Mostly opaque. One meaningful field:
 - **Reader:** `InstanceInfo` facade, **pattern scan** `InstanceInfo_GetPtr` (SSM value is
   a code-ref, not the struct — noted in code).
 - **Wrapper-exposed?** **Yes** — `GWContext.InstanceInfo.GetContext()`, and the wrapper
-  adds `GetMapInfo() -> AreaInfoStruct`. Heavily consumed by `Py4GWCoreLib.Map`/`Context`.
+  adds `GetMapInfo() -> AreaInfoStruct`. Heavily consumed by `py4gw.engine.game.Map`/`Context`.
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -479,7 +479,7 @@ Mostly opaque. One meaningful field:
 - **C++:** no dedicated header.
 - **Reader:** `ServerRegion` facade, SSM field **`ServerRegionContext`**.
 - **Wrapper-exposed?** **Yes** — `GWContext.ServerRegion.GetContext()`; also used in
-  `Py4GWCoreLib.Map` for region name lookup.
+  `py4gw.engine.game.Map` for region name lookup.
 
 Tiny — a single field:
 
@@ -507,7 +507,7 @@ Minimal stub — two unknown u32 (`h0000`, `h0004`). Mainly a presence/validity 
 - **C++:** `pregame.h` → `PreGameContext`.
 - **Reader:** `PreGameContext` facade, SSM field **`PreGameContext`**.
 - **Wrapper-exposed?** **Yes** — `GWContext.PreGame.GetContext()`, **and** the
-  `Py4GWCoreLib.Map.Pregame` nested class exposes `GetContextStruct()`, `GetFrameID()`,
+  `py4gw.engine.game.Map.Pregame` nested class exposes `GetContextStruct()`, `GetFrameID()`,
   `GetFrameInfo()`, char-list helpers.
 
 | Field | Type | Meaning |
@@ -572,7 +572,7 @@ items TArray (`items_data/capacity/count`), `level`, `current_map_id`,
 | `PreGameContext` | `PreGameContextStruct` | SSM | `PreGameContext` | `PreGame` |
 | `TextParser` | `TextParserStruct` | derived (GameContext+0x18) | via `GameContext` | — (raw only) |
 
-**Demo recommendation:** import `from Py4GWCoreLib.Context import GWContext`; iterate the
+**Demo recommendation:** import `from py4gw.engine.game.native.context.Context import GWContext`; iterate the
 15 wrapper members calling `.IsValid()` / `.GetContext()`; for `GameContext` and
 `TextParser` fall back to their module facades. Render encoded-string fields via both
 `*_encoded_str` and `*_str`, and expand `GW_Array`/`GW_TList` members lazily through

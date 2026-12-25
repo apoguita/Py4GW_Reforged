@@ -1,0 +1,12 @@
+{
+  "id": "mod_discovery",
+  "name": "Mod Discovery",
+  "category": "Coding",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "Compare the upgrade table with the upgrades on your own items.",
+  "replaces": [
+    "Coding/Debug/Py4GW/Mod Discovery.py"
+  ]
+}

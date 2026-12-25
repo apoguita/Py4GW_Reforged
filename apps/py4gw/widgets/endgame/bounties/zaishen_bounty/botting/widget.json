@@ -1,0 +1,13 @@
+{
+  "id": "zaishen_bounty",
+  "name": "Zaishen Bounty",
+  "category": "Automation",
+  "authors": [
+    "Eduard Hernandez"
+  ],
+  "description": "Kill a queue of Zaishen bounty bosses with your party. Older version of Zaishen Bounty BT.",
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/ZaishenBounty.png",
+  "replaces": [
+    "Automation/Bots/Missions/Zaishen_Bounty.py"
+  ]
+}

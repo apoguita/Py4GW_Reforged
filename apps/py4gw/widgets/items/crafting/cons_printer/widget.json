@@ -1,0 +1,9 @@
+{
+  "id": "cons_printer",
+  "name": "Cons Printer",
+  "category": "Automation",
+  "authors": [
+    "Mark"
+  ],
+  "description": "Craft consets from the materials in storage, and sell or buy what is left or missing."
+}

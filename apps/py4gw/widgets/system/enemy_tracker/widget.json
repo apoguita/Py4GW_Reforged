@@ -1,0 +1,13 @@
+{
+  "id": "enemy_tracker",
+  "name": "Enemy Tracker",
+  "category": "System",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "System widget that keeps enemy scanning and enemy data persistence active. Use Configure for import/export and data maintenance.",
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Environment Upkeeper.png",
+  "replaces": [
+    "System/Enemy Tracker.py"
+  ]
+}

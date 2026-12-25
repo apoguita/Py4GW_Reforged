@@ -34,8 +34,22 @@ it must preserve the folder jail. Feature-specific code may own in-memory
 schema validation and transformation, but all persistent reads and writes
 must remain on the concrete `Settings` or `JsonFactory` object.
 
-- `ini_manager/` — INI/Settings migration and behavior records.
+- `ini-manager/` — INI/Settings migration and behavior records.
 - `database/` — SQLite database manager and namespace documentation.
 - `audit/` — audit and rationale for the persistence boundary.
 
 The owning implementation and native backend remain authoritative.
+
+## Checkboxes and numbers in a settings tab
+
+`SavedOptions` in `apps/py4gw/engine/bot_building/saved_options.py` draws controls. It does not own storage: the widget
+hands it a `Settings` object, and it reads and writes through that object only.
+
+```python
+settings = Settings("my_widget.ini", "account")
+options = SavedOptions(settings, "Settings", [Option("hard_mode", "Hard mode", False)])
+options.draw()              # in the settings tab
+if options.on("hard_mode"): ...
+```
+
+Name the file after the widget's `id`. Never rename a file, section or key that users already have.

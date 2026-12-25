@@ -11,7 +11,7 @@ This folder contains build authoring workflow, prompt guidance, and the
   thin explicit build controllers with generic behavior owned by `BuildMgr`.
 - `build-prompting-guide.md` records an effective request shape for build work;
   it is workflow guidance, not runtime behavior.
-- Current `Py4GWCoreLib/BuildMgr.py`, `Py4GWCoreLib/Builds/Skills/`, HeroAI
+- Current `apps/py4gw/engine/bot_building/build_base/build_mgr.py`, `apps/py4gw/builds/skills/`, HeroAI
   skill metadata, and active build scripts outrank examples or recommendations
   in these documents.
 

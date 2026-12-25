@@ -1,0 +1,27 @@
+{
+  "id": "frame_tester",
+  "name": "Frame Tester",
+  "category": "Coding",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "An advanced developer utility for inspecting and mapping the game's internal User Interface (UI) hierarchy. It allows for identifying, aliasing, and debugging UI Frame structures.",
+  "details": {
+    "Features": [
+      "Frame Tree: Hierarchical visualization of all UI elements (AdvUI)",
+      "Visual Debugging: Real-time screen highlighting of selected UI Frames",
+      "State Tracking: Color-coded indicators for Visible, Hidden, and Uncreated frames",
+      "Alias Manager: Map frame hashes to human-readable names via JSON",
+      "Detail Inspector: View frame IDs, parentage, child counts, and internal hashes"
+    ],
+    "Credits": [
+      "Developed by Apo"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Frame Tester.png",
+  "replaces": [
+    "Coding/Debug/Guild Wars/Frame_Tester.py",
+    "raw_frame_tester",
+    "Coding/Debug/Guild Wars/RawFrame_Tester.py"
+  ]
+}

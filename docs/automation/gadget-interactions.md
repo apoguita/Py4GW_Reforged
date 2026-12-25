@@ -6,14 +6,14 @@ Authority: owning library implementation and offline tests; no injected-game val
 
 ## Purpose and owner
 
-`BTAgents.MoveAndInteractWithGadget` (`Py4GWCoreLib/routines_src/behaviourtrees_src/agents.py`)
+`BTAgents.MoveAndInteractWithGadget` (`apps/py4gw/engine/bot_building/steps/behaviour_trees/agents.py`)
 finds a gadget such as a lever, lock or chest, walks to it and interacts with it,
 optionally followed by the other accounts in the same map instance. The caller
 supplies the gadget data and checks the resulting world state.
 
 ```python
-from Py4GWCoreLib.routines_src.behaviourtrees_src.agents import BTAgents
-from Py4GWCoreLib.native_src.internals.types import Vec2f
+from py4gw.engine.bot_building.steps.behaviour_trees.agents import BTAgents
+from py4gw.engine.game.native.internals.types import Vec2f
 
 interaction = BTAgents.MoveAndInteractWithGadget(
     gadget_id=known_gadget_id,
@@ -56,7 +56,7 @@ the caller's next step.
 
 ## Evidence and limits
 
-`Examples and tests/tests/test_gadget_interaction.py` runs the
+`dev/library_tests/test_gadget_interaction.py` runs the
 real node and the real Messaging hold functions against faked game and shared
 memory: completion, reset, exception, lease expiry, renewal, release retry and
 sharing with other holds. This is offline evidence only; live behaviour in the

@@ -1,0 +1,28 @@
+{
+  "id": "item_eater",
+  "name": "Item Eater",
+  "category": "Guild Wars",
+  "authors": [
+    "NotNobu"
+  ],
+  "description": "A utility for consuming and managing in-game items.",
+  "details": {
+    "Credits": [
+      "Developed by Apo",
+      "Contributors: LeZgw"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Item Eater.png",
+  "tags": [
+    "Sweets",
+    "Alcohol",
+    "Party",
+    "Spam",
+    "Titles",
+    "Exchange"
+  ],
+  "replaces": [
+    "Guild Wars/item_eater.py",
+    "Automation/Bots/Farmers/Trophies/War Supply/Confessors Orders Exchange.py"
+  ]
+}

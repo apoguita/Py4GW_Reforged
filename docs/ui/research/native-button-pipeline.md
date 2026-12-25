@@ -8,7 +8,7 @@ Last updated: 2026-07-01 | EXE Build: 06-14-2026 | Project: native-ui-controls
 > button pipeline and now covers the full toolkit (button, checkbox, radio, hyperlink/text-button,
 > edit, progress, tabs, slider, group header) plus teardown. Every address/flag/message below is
 > Ghidra-verified against `Gw.exe` build **06-14-2026** (program `/Gw.exe (06-14)`) unless noted.
-> Companion docs: `../../archive/ui/research/ui-controls-catalog.md` (per-type FrameProc catalog), `ui-elements-creation-recipes.md`
+> Companion docs: `docs/archive/ui/research/ui-controls-catalog.md` (per-type FrameProc catalog), `ui-elements-creation-recipes.md`
 > (recipe-per-control), `ui-frame-system-mapping.md` (GWCA↔WASM↔EXE frame API), `reverse-engineering-reference.md`
 > (global address catalog).
 >
@@ -20,7 +20,7 @@ Last updated: 2026-07-01 | EXE Build: 06-14-2026 | Project: native-ui-controls
 ## 📇 MASTER REFERENCE — addresses, flags, status (2026-07-01)
 
 **Code locations:** C++ `../Py4GW/include/py_ui.h` (+ `src/py_ui.cpp` bindings); Python API
-`Py4GWCoreLib/GWUI.py`; test harness `UI_RE/gwui_controls_test.py`. Build: `cmake --build build --config
+`apps/py4gw/engine/game/GWUI.py`; test harness `UI_RE/gwui_controls_test.py`. Build: `cmake --build build --config
 RelWithDebInfo` then copy `bin/RelWithDebInfo/Py4GW.dll` → `Py4GW_python_files/Py4GW.dll`.
 
 ### Shared primitives (EXE 06-14)
@@ -154,7 +154,7 @@ content, and its clicks come from the engine's own button state — no ImGui_Leg
 5. **Read clicks each frame** — `is_button_pushed_by_frame_id(btn)` (msg **`0x59`**), the engine's own
    pushed state; a rising edge = a click.
 
-### Easy Python API — `Py4GWCoreLib/GWUI.py`
+### Easy Python API — `apps/py4gw/engine/game/GWUI.py`
 ```python
 win   = GWUI.CreateWindow(x, y, w, h, "Title")
 blist = GWUI.CreateButtonList(win)            # scrollable list + no-stretch handlers

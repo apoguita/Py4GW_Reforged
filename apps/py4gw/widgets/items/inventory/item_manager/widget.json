@@ -1,0 +1,13 @@
+{
+  "id": "item_manager",
+  "name": "Item Manager",
+  "category": "Guild Wars",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "Browse and manage items and their prices.",
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/item_manager.png",
+  "replaces": [
+    "Guild Wars/Items & Loot/ItemManager.py"
+  ]
+}

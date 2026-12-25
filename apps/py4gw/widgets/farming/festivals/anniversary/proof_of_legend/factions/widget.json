@@ -1,0 +1,13 @@
+{
+  "id": "proof_of_legend_factions",
+  "name": "Proof of Legend (Factions)",
+  "category": "Automation",
+  "authors": [
+    "Wick-Divinus"
+  ],
+  "description": "Take a new Factions character from Shing Jea through the first quests to earn a Proof of Legend.",
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Leveler - Factions.png",
+  "replaces": [
+    "Automation/Bots/Farmers/Trophies/Proof of Legend bot Faction edition.py"
+  ]
+}

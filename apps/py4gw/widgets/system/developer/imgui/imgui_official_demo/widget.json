@@ -1,0 +1,26 @@
+{
+  "id": "imgui_official_demo",
+  "name": "ImGui Demo",
+  "category": "Coding",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "This widget launches the official Dear ImGui demonstration window. It serves as the primary visual documentation for all UI widgets, layouts, and styling options available in the library.",
+  "details": {
+    "Features": [
+      "Widget Gallery: Buttons, sliders, inputs, and selectors",
+      "Layout Examples: Tables, columns, and child windows",
+      "Advanced Tools: Color pickers, graphs, and tree nodes",
+      "Style Editor: Real-time manipulation of UI colors and spacing",
+      "Metric Viewer: Debugging tool for draw calls and vertex counts"
+    ],
+    "Credits": [
+      "Integrated by Apo",
+      "Original Library: ocornut/imgui"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/ImGui.png",
+  "replaces": [
+    "Coding/ImGui/ImGui Official DEMO.py"
+  ]
+}

@@ -39,7 +39,7 @@ native item binding; see `game-mod-table.md` and `native-name-binding.md`.
 ## Tool ownership
 
 The structural extraction fixtures belong to
-`Widgets/Coding/Debug/Py4GW/item_catalog_data/`, beside the `Dump Item
+`apps/py4gw/widgets/system/developer/debug/_item_catalog_data/`, beside the `Dump Item
 Catalogs` and `Resolve Catalog Text` widgets that read them. Those widgets use
 relative paths and may produce local investigation output there. Do not copy
 that data into `docs/`.

@@ -1,0 +1,18 @@
+{
+  "id": "legendary_guardian",
+  "name": "Legendary Guardian",
+  "category": "Automation",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "Play missions with all your accounts, for the Legendary Guardian title.",
+  "details": {
+    "Credits": [
+      "Developed by TH3KUM1KO"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Legendary Guardian.png",
+  "replaces": [
+    "Automation/Bots/Missions/Legendary Guardian.py"
+  ]
+}

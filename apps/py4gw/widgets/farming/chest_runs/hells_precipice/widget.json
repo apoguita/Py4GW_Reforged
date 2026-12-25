@@ -1,0 +1,13 @@
+{
+  "id": "hells_precipice_chestrun",
+  "name": "Hell's Precipice (Chestrun)",
+  "category": "Automation",
+  "authors": [
+    "Reinald Van Praet"
+  ],
+  "description": "Run Hell's Precipice and open its chests.",
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Chestrun - Hell's Precipice.png",
+  "replaces": [
+    "Automation/Bots/Runners/Chest/Hells_Precipice_Chestrun.py"
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "id": "agent_follower",
+  "name": "Agent Follower",
+  "category": "Guild Wars",
+  "authors": [
+    "Alice"
+  ],
+  "description": "Follow a given agent by checking the distance every few seconds and walking to it when too far.",
+  "details": {
+    "Features": [
+      "Set the follow target by agent ID or current target.",
+      "Configurable follow distance and check interval.",
+      "Stops automatically when the target leaves the map."
+    ],
+    "Credits": [
+      "Developed with Py4GW"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Compass+.png",
+  "replaces": [
+    "Guild Wars/Agent Follower.py"
+  ]
+}

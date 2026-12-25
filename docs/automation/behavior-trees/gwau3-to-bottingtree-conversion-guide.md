@@ -7,8 +7,8 @@ Authority: current Reforged source and stubs; live-client observations from the 
 This guide records what went wrong, and why, while porting the GwAu3
 ZaishenRunner Factions missions to Reforged. It is written for a person or an
 LLM agent about to do a similar conversion. The worked example is
-`Sources/FactionsRunner/` (`mission.py` plus `vizunah_square.py`) with the widget
-`Widgets/Automation/Bots/Missions/Factions/Vizunah Square.py`.
+`apps/py4gw/widgets/campaigns/factions/missions/03_vizunah_square/script.py`, on the shared
+`apps/py4gw/engine/bot_building/steps/behaviour_trees/loops.py` and `apps/py4gw/widgets/campaigns/_shared/missions/`.
 
 Labels used per finding:
 
@@ -34,8 +34,7 @@ Labels used per finding:
   Build the mission's transitive call graph (every `Func` it reaches, minus
   the raw API layer) and keep a ledger of each function: ported, replaced by a
   named Reforged owner, or not reached under the mission's settings. Ask the
-  owner before leaving anything out. The Vizunah ledger is in
-  `Sources/FactionsRunner/README.md`.
+  owner before leaving anything out.
 - **Start the call graph at the dispatcher, not the mission.** GwAu3 runs every
   mission through `Msn_RunMission`, which skips the closing cinematic and waits
   for the outpost (`Msn_AwaitMissionEnd`) after a completed mission. Starting
@@ -54,16 +53,14 @@ Labels used per finding:
 
 ## 2. Where files go
 
-- **Shared code goes under `Sources/<package>/`, not `Widgets/`.** The widget
-  manager treats scripts under `Widgets/` as widgets; a folder needs an empty
-  `.widget` marker to be scanned. `Sources/ZaishenBounty` is the precedent for
-  per-mission modules imported by a widget. (source)
+- **A mission goes in its own folder, `apps/py4gw/widgets/campaigns/<campaign>/missions/<number>_<mission>/`,
+  and code several missions need in `apps/py4gw/widgets/campaigns/_shared/missions/`** (see `CONTRIBUTING.md`). (source)
 - **Extra tabs need a label BottingTree doesn't use.** `UI.draw_window(extra_tabs=...)`
   adds tabs after BottingTree's own (Main, Navigation, Settings, Help, Debug,
-  in `botting_tree_src/ui.py`). A tab called "Settings" clashes with the
+  in `apps/py4gw/engine/bot_building/botting_tree/ui.py`). A tab called "Settings" clashes with the
   built-in one, and ImGui reports "2 visible items with conflicting ID". The
   Factions runner's tab is "Mission Options". (observed, then source)
-- **Reload:** a widget imports its `Sources` modules once, so restart Py4GW
+- **Reload:** a widget imports its other modules once, so restart Py4GW
   after editing them; toggling the widget may run stale code. (inferred from
   Python import caching; not separately tested)
 
@@ -72,7 +69,7 @@ Labels used per finding:
 GwAu3 scripts are timed blocking loops (`While TimerDiff(...) < N ... Sleep(500)
 ... WEnd`). BottingTree ticks once per frame. Port each loop as one behavior-tree
 node whose function runs one pass of the loop per tick, with the loop's
-variables kept on a small state object (`loop()` in `Sources/FactionsRunner/mission.py`):
+variables kept on a small state object (`loop()` in `apps/py4gw/engine/bot_building/steps/behaviour_trees/loops.py`):
 
 - The loop's exit conditions return SUCCESS or FAILURE; every other pass returns
   RUNNING. `Sleep(ms)` between passes is not needed: the node is ticked again
@@ -89,7 +86,7 @@ variables kept on a small state object (`loop()` in `Sources/FactionsRunner/miss
 Runtime facts this depends on (source):
 
 - The planner keeps ticking during combat. "Pause on combat" is only the
-  blackboard flag `COMBAT_ACTIVE` (`botting_tree_src/ticks.py`); movement
+  blackboard flag `COMBAT_ACTIVE` (`apps/py4gw/engine/bot_building/botting_tree/ticks.py`); movement
   routines check it themselves. A custom node must do the same.
 - Every child node shares the planner's `blackboard` dict, so a custom node can
   read `COMBAT_ACTIVE`.
@@ -112,7 +109,7 @@ What went wrong when the port only checked `COMBAT_ACTIVE` (observed):
 - Heroes were only flagged after the fight at the first hold had ended.
 
 Why (source): headless HeroAI sets `COMBAT_ACTIVE` from a living enemy within
-its scan range (Earshot ~1000, `HeroAI/cache_data.py`), not GwAu3's 1200, and
+its scan range (Earshot ~1000, `apps/py4gw/engine/systems/hero_ai/cache_data.py`), not GwAu3's 1200, and
 the flag flickers mid-fight (the library's own `movement.py` has a release
 delay for exactly this). Every frame the flag dropped, the port's walk or
 escort loop issued `Player.Move`, cancelling attacks and pulling the party
@@ -195,7 +192,7 @@ reached, and after a fight resumes from a nearer waypoint ahead
   `flag_all(HUGE_VALF, HUGE_VALF)`: the party-wide flag only. Heroes flagged
   individually stayed planted when the bot moved on. (observed) GwAu3's
   `Msn_GcUnflagHeroes` cancels each hero, then the party-wide flag; Reforged's
-  `Widgets/Automation/Multiboxing/CombatPrep.py` does the same.
+  `apps/py4gw/widgets/party/team/combat_prep/widget.py` does the same.
 - **`UnflagHero` takes the party position, not the agent id**, even though the
   stub names its parameter `agent_id`. Native `unflag_hero(hero_index)` is
   `flag_hero(hero_index, HUGE_VALF)`, while `FlagHero` binds to
@@ -208,7 +205,7 @@ reached, and after a fight resumes from a nearer waypoint ahead
 
 `Player.Move`, `GLOBAL_CACHE.Party.Heroes.FlagHero/UnflagHero/UnflagAllHeroes`
 and HeroAI's actions all go through `ActionQueueManager` queue `"ACTION"`, which
-sends one call per 50 ms (`py4gwcorelib_src/ActionQueue.py`). (source) GwAu3's
+sends one call per 50 ms (`apps/py4gw/engine/basics/ActionQueue.py`). (source) GwAu3's
 calls were blocking (`Party_CommandHero` then `Sleep(100)` per hero), which
 throttled them for free. A direct port that re-flags 7 heroes every loop pass
 or issues a move every frame floods the queue: later commands, unflags
@@ -237,10 +234,10 @@ pilot; live-unverified)
 - **Installing them:** `SetServiceTrees` replaces every service tree, including
   the party-wipe recovery service that named planner steps add. Put it back with
   `EnsurePartyWipeRecoveryService`. Rebuild between ticks, from the widget's
-  `main()`, when the options change (`Sources/FactionsRunner/consumables.py`
+  `main()`, when the options change (`apps/py4gw/widgets/campaigns/_shared/missions/consumables.py`
   `configure`).
 - **Res scrolls:** HeroAI's resurrection scroll reads it
-  (`Py4GWCoreLib/HeroAI/resurrection_scroll.py`). A bot that needs GwAu3's gates
+  (`apps/py4gw/engine/systems/hero_ai/resurrection_scroll.py`). A bot that needs GwAu3's gates
   renews `lease_bot_policy(skip_if_res_available=True, enemies_within=...,
   enemy_limit=...)` every frame while it runs (the scroll waits while
   `enemy_limit` or more foes are in range; 1 is GwAu3's "no foes"). Only the
@@ -250,7 +247,7 @@ pilot; live-unverified)
   scroll stay in the port; it notices the read by the scroll count dropping.
 - **Write down what changes.** The library services poll on their own clock and
   have their own rules. List every behaviour that differs from GwAu3 in the
-  mission's port ledger (see `Sources/FactionsRunner/README.md`).
+  mission's port ledger.
 
 ## 7. API equivalents used in the pilot
 
@@ -271,27 +268,27 @@ pilot; live-unverified)
 Team setup (GwAu3 `Teams.ini`, `Team_Apply`) has no Reforged equivalent as a
 preset system. The building blocks exist: `Party.Heroes.KickAllHeroes`,
 `AddHero`, `LoadHeroSkillTemplate`, `SetHeroBehavior`, `Map.GetMaxPartySize`,
-and the hero-name catalogue in `Py4GWCoreLib/modular/hero_setup_model.py`.
+and the hero-name catalogue in `apps/py4gw/engine/bot_building/modular/hero_setup_model.py`.
 
 ## 8. Checklist for the next conversion
 
 1. List every engine call the script makes; read each one to its end.
 2. Port loops as BT nodes (one pass per tick); keep the GwAu3 order inside each loop.
 3. Route every "fight if foes in range" through one fight check that blocks
-   movement and debounces `COMBAT_ACTIVE` (`Fight` in `mission.py`); hero
+   movement and debounces `COMBAT_ACTIVE` (`Fight` in `apps/py4gw/engine/bot_building/steps/behaviour_trees/loops.py`); hero
    formations follow fights as a service (`Formation.update_for_fight`).
 4. Port walk unstick, fight-overshoot and no-progress handling with the walk.
 5. Flag and unflag heroes through `HeroesAndPets.Formation` (it unflags each
    hero, then party-wide); let the unflag settle before moving.
 6. Rate-limit anything queued in a loop; every action shares one 50 ms queue.
 7. Keep GwAu3's log lines; they are the only way to see which branch ran.
-8. Restart Py4GW after editing `Sources/` modules, then test live.
+8. Restart Py4GW after editing a file in `apps/py4gw/`, then test live.
 9. Keep a port ledger per mission (call graph, function by function) and ask
    before leaving anything out.
 10. Use library owners (upkeep services, HeroAI) for consumables and res scrolls;
     extend the owner when GwAu3 needs a rule it lacks, and list the differences.
 11. Give the mission module a `NOTES: MissionNotes` and the widget a `tooltip()`
-    that draws it (`Sources/FactionsRunner/tooltip.py`). Port the mission's
+    that draws it (`apps/py4gw/widgets/campaigns/_shared/missions/tooltip.py`). Port the mission's
     GwAu3 `Missions/Notes.ini` entry into it, and add what a user needs before
     Start: outpost, party and required builds or heroes, quests, Hard Mode, and
     recommended consumables.

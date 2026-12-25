@@ -1,0 +1,23 @@
+{
+  "id": "darkroots_daggers",
+  "name": "Darkroot's Daggers",
+  "category": "Automation",
+  "authors": [
+    "Icefox"
+  ],
+  "description": "Farm Darkroot's Daggers with a multibox party.",
+  "details": {
+    "Requirements": [
+      "Amatz Basin outpost.",
+      "Trading Blows quest disabled."
+    ],
+    "Credits": [
+      "Developed by Aura",
+      "Contributors: Wick-Divinus, XLeek"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Darkroot's Daggers.png",
+  "replaces": [
+    "Automation/Bots/Farmers/Weapons/Green_Unique/Dagger/Darkroot.py"
+  ]
+}

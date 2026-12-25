@@ -1,0 +1,22 @@
+{
+  "id": "hearts_of_the_north",
+  "name": "Hearts of the North - Keiran Missions (War Supplies)",
+  "category": "Automation",
+  "authors": [
+    "NotNobu"
+  ],
+  "description": "Farm War Supplies by playing the Keiran Thackeray missions over and over.",
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Keiran Farm.png",
+  "tags": [
+    "War",
+    "Supply",
+    "Keiran",
+    "AB",
+    "Rise",
+    "EOTN",
+    "HotN"
+  ],
+  "replaces": [
+    "Automation/Bots/Farmers/Trophies/War Supply/HeartsOfTheNorth.py"
+  ]
+}

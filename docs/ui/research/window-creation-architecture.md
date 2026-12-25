@@ -467,7 +467,7 @@ CContainerFrame                    CContainerFrame
 
 ### High-Level Python API
 
-Implemented in `Py4GWCoreLib/GWUI.py` (204 lines):
+Implemented in `apps/py4gw/engine/game/GWUI.py` (204 lines):
 
 ```python
 # One-step: window + scrollable + items

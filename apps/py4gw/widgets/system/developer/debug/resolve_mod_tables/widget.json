@@ -1,0 +1,12 @@
+{
+  "id": "resolve_mod_tables",
+  "name": "Resolve Mod Tables",
+  "category": "Coding",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "Look up the in-game text of the upgrade tables and save it.",
+  "replaces": [
+    "Coding/Debug/Py4GW/Resolve Mod Tables.py"
+  ]
+}

@@ -14,11 +14,19 @@ cornerstone UI — from rendering.
 """
 
 import os
+import sys
 
-from Py4GWCoreLib.py4gwcorelib_src.Settings import Settings
-from Py4GWCoreLib.py4gwcorelib_src.WidgetManager import WidgetHandler
-from Py4GWCoreLib.py4gwcorelib_src.WidgetManager import get_widget_handler
-from Py4GWCoreLib.py4gwcorelib_src.launch_bar.launchpad import register_launchpad_once
+# The DLL only adds this folder to the search path; `py4gw` is in `apps`.
+_APPS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "apps")
+if _APPS not in sys.path:
+    sys.path.insert(0, _APPS)
+
+from py4gw.engine.basics.storage.Settings import Settings
+from py4gw.engine.game.combat_events import combat_events as CombatEvents  # noqa: F401  Importing it starts the combat event listener.
+from py4gw.engine.systems.hero_ai import interrupt  # noqa: F401  Importing it starts watching casts to interrupt.
+from py4gw.engine.systems.launch_bar.launchpad import register_launchpad_once
+from py4gw.engine.systems.widget_loader.widget_manager import WidgetHandler
+from py4gw.engine.systems.widget_loader.widget_manager import get_widget_handler
 
 MODULE_NAME = "Widget Manager"
 

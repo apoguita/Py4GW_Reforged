@@ -1,0 +1,13 @@
+{
+  "id": "xunlai_manager",
+  "name": "Xunlai Manager",
+  "category": "Guild Wars",
+  "authors": [
+    "sch0l0ka"
+  ],
+  "description": "Browse and sort the Xunlai storage.",
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/TeamInventoryViewer.png",
+  "replaces": [
+    "Guild Wars/Items & Loot/Xunlaimanager.py"
+  ]
+}

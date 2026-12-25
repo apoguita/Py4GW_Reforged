@@ -1,0 +1,34 @@
+{
+  "id": "elite_skills_capture",
+  "name": "Elite Skills Capture",
+  "category": "Automation",
+  "authors": [
+    "Kendor695"
+  ],
+  "description": "An advanced automation bot for capturing elite skills from bosses throughout Guild Wars.",
+  "details": {
+    "Features": [
+      "Automated pathing to elite skill bosses across all campaigns",
+      "Automatic Signet of Capture usage for skill learning",
+      "Support for all 10 professions with 151+ elite skills",
+      "Color-coded skill availability system",
+      "Smart map access checking and unlock requirements",
+      "Progress tracking and capture status monitoring"
+    ],
+    "Credits": [
+      "Originally developed by Kendor with help from Wick Divinus and Simfoniya",
+      "Adapted for Py4GW widget system by Kendor"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/elite_skills_capture.png",
+  "tags": [
+    "automation",
+    "skills",
+    "elite",
+    "capture",
+    "botting"
+  ],
+  "replaces": [
+    "Automation/Helpers/Elite Skills/EliteSkillsCapture.py"
+  ]
+}

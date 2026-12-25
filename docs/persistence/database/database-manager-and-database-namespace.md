@@ -1,6 +1,6 @@
 # Database Manager And Database Namespace
 
-This document describes the current database architecture used by `Py4GWCoreLib`:
+This document describes the current database architecture used by the engine:
 
 - `DBMgr`: the low-level SQLite database manager
 - `Database`: the namespace used by project code
@@ -9,7 +9,7 @@ This document describes the current database architecture used by `Py4GWCoreLib`
 It reflects the current direct-database-access implementation.
 
 Current-source note (reviewed 2026-08-04): the live sources are under
-`Py4GWCoreLib/database_src/` and `Py4GWCoreLib/Database.py`. The legacy-path
+`apps/py4gw/engine/basics/storage/database/` and `apps/py4gw/engine/systems/accounts/database.py`. The legacy-path
 links that were present in this document have been replaced with links to the
 current tree; use `DBMGR_HANDOVER.md` only as historical design context.
 
@@ -30,7 +30,7 @@ The database stack is intentionally split into two layers:
 In normal usage, project code should prefer:
 
 ```python
-from Py4GWCoreLib import Database
+from py4gw.engine.systems.accounts.database import Database
 
 accounts = Database.Account()
 ```
@@ -41,7 +41,7 @@ and only drop to `DBMgr` when generic database operations are actually needed.
 
 Source:
 
-- [Py4GWCoreLib/database_src/DBMgr.py](../../../Py4GWCoreLib/database_src/DBMgr.py)
+- [apps/py4gw/engine/basics/storage/database/DBMgr.py](../../../apps/py4gw/engine/basics/storage/database/DBMgr.py)
 
 ### Purpose
 
@@ -52,7 +52,7 @@ It is responsible for:
 - locating the project `data/` directory
 - creating and maintaining the PRIMARY internal database
 - registering named databases in the PRIMARY catalog
-- discovering setup scripts in `data/db_setup/`
+- discovering setup scripts in `apps/py4gw/engine/basics/storage/database/setup/`
 - creating database files from setup SQL
 - providing generic CRUD and maintenance APIs
 
@@ -75,7 +75,7 @@ On first use, `DBMgr` bootstraps:
 - the projects path
 - the `data/` folder
 - the PRIMARY database
-- setup-defined databases discovered from `data/db_setup/*.sql`
+- setup-defined databases discovered from `apps/py4gw/engine/basics/storage/database/setup/*.sql`
 
 This means project databases can be created automatically from SQL setup scripts without manual runtime initialization code.
 
@@ -99,7 +99,7 @@ The intent is:
 
 Source:
 
-- [Py4GWCoreLib/Database.py](../../../Py4GWCoreLib/Database.py)
+- [apps/py4gw/engine/systems/accounts/database.py](../../../apps/py4gw/engine/systems/accounts/database.py)
 
 ### Purpose
 
@@ -135,7 +135,7 @@ The goal is organization:
 
 Source:
 
-- [Py4GWCoreLib/database_src/Account.py](../../../Py4GWCoreLib/database_src/Account.py)
+- [apps/py4gw/engine/systems/accounts/account_database.py](../../../apps/py4gw/engine/systems/accounts/account_database.py)
 
 ### Purpose
 

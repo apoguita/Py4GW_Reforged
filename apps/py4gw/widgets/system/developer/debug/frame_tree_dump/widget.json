@@ -1,0 +1,12 @@
+{
+  "id": "frame_tree_dump",
+  "name": "Frame Tree Dump",
+  "category": "Coding",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "Capture the tree of interface frames in memory, for debugging.",
+  "replaces": [
+    "Coding/Debug/Guild Wars/Frame_Tree_Dump.py"
+  ]
+}

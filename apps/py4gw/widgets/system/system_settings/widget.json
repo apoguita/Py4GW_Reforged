@@ -1,0 +1,13 @@
+{
+  "id": "system_settings",
+  "name": "System Settings",
+  "category": "System",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "Configure & persist library-wide options (native game-event listeners). Applied at startup; toggle the window from the System bar's cog button.",
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Py4GW.png",
+  "replaces": [
+    "System/System Settings.py"
+  ]
+}

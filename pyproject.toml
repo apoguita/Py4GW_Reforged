@@ -11,3 +11,25 @@ use_parentheses = true
 include_trailing_comma = true
 ensure_newline_before_comments = true
 order_by_type = true
+
+# Run with `python -m ruff check .`. It finds names that don't exist and unused, repeated, star and
+# unsorted imports. `--fix` repairs most of them. See CONTRIBUTING.md.
+[tool.ruff]
+line-length = 120
+target-version = "py313"
+src = [".", "apps", "dev"]
+extend-exclude = ["docs"]
+# apps/py4gw/engine/startup.py and the widget loader make these available everywhere.
+builtins = ["Console", "ConsoleLog", "PyAgentEvents", "PyDXOverlay", "PyGameThread", "PyPing", "PySystem"]
+
+[tool.ruff.lint]
+select = ["E9", "F401", "F403", "F811", "F821", "F822", "F823", "I001"]
+
+[tool.ruff.lint.isort]
+force-single-line = true
+order-by-type = true
+
+[tool.ruff.lint.per-file-ignores]
+# These files exist to pass on names from other files.
+"apps/py4gw/engine/bot_building/Routines.py" = ["F401"]
+"apps/py4gw/engine/bot_building/steps/behaviour_trees/constants/__init__.py" = ["F403"]

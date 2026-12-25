@@ -1,0 +1,33 @@
+{
+  "id": "shards_of_orr_bt",
+  "name": "Shards of Orr BT",
+  "category": "Automation",
+  "authors": [
+    "sky51100"
+  ],
+  "description": "A complete multibox BottingTree automation for Shards of Orr. The run starts from Vlox's Falls, handles the Lost Souls quest and progresses through all three dungeon levels before defeating Fendi, opening the final chest and preparing the party for the next run.",
+  "details": {
+    "Features": [
+      "Automates the complete Level 1, Level 2 and Level 3 dungeon route.",
+      "Handles dungeon doors, blessings, torches, braziers and the Fendi encounter.",
+      "Supports multibox party control, shared dialogs and synchronized dungeon progression.",
+      "Configurable Normal/Hard Mode, consets, personal consumables and summoning stones.",
+      "Multibox inventory maintenance can trigger MerchantRules when an active account falls below the configured thresholds.",
+      "Tracks run times, floor times and selected final-chest drops across accounts."
+    ],
+    "Credits": [
+      "Script implementation by Sky (Oo SKY oO).",
+      "Built on Py4GW and the BottingTree framework by Apo and contributors."
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/BDS.png",
+  "tags": [
+    "Shards of Orr",
+    "Dungeon",
+    "BDS"
+  ],
+  "replaces": [
+    "Automation/Bots/Missions/Dungeons/Shards Of Orr BT.py",
+    "Automation/Bots/Missions/Dungeons/Shards Of Orr BT test.py"
+  ]
+}

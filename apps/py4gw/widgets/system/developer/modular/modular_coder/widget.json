@@ -1,0 +1,17 @@
+{
+  "id": "modular_coder",
+  "name": "Modular Coder",
+  "category": "Automation",
+  "authors": [
+    "Robin Verdingh"
+  ],
+  "description": "Recording helper for creating canonical modular JSON bot recipes. Records steps only; replay is intentionally handled by Modular Tester.",
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Route Planner.png",
+  "tags": [
+    "Automation",
+    "modular_bot"
+  ],
+  "replaces": [
+    "Automation/modular/Modular Coder.py"
+  ]
+}

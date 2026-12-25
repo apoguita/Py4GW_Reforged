@@ -1,0 +1,18 @@
+{
+  "id": "farmer_hamnet_bot",
+  "name": "Farmer Hamnet (Presearing Leveler)",
+  "category": "Automation",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "Gain levels before the Searing by leaving Foible's Fair for Wizard's Folly over and over, on one account.",
+  "details": {
+    "Credits": [
+      "Developed by Haro Wana"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Leveler - Presearing.png",
+  "replaces": [
+    "Automation/Bots/Levelers/Farmer Hamnet Bot.py"
+  ]
+}

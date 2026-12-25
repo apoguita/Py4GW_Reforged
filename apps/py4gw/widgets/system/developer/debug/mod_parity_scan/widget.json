@@ -1,0 +1,12 @@
+{
+  "id": "mod_parity_scan",
+  "name": "Mod Parity Scan",
+  "category": "Coding",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "Compare how the game and our own code describe every item you have, and log the differences.",
+  "replaces": [
+    "Coding/Debug/Py4GW/Mod Parity Scan.py"
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "id": "scanner_test",
+  "name": "Scanner Test",
+  "category": "Coding",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "A low-level memory diagnostic tool for engine inspection. It provides advanced patterns for signature scanning, memory probing, and raw UI message verification.",
+  "details": {
+    "Features": [
+      "Signature Scanning: Validates NativeFunction patterns for game logic hooks",
+      "Memory Probing: Real-time discovery of GW_Array structures and offsets",
+      "Context Audit: Inspects raw data for PreGame and WorldMap contexts",
+      "Character Debugging: Probes wchar buffers for login character verification",
+      "Message Testing: Verifies kTravel and raw UIMessage packet delivery",
+      "Data Visualization: Includes a DWORD probe table with float/ASCII reinterpretation"
+    ],
+    "Credits": [
+      "Developed by Apo"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Research Code.png",
+  "replaces": [
+    "Coding/Examples/Low Level/Scanner Test.py"
+  ]
+}

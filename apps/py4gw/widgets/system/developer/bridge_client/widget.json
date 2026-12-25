@@ -1,0 +1,12 @@
+{
+  "id": "bridge_client",
+  "name": "Bridge Client",
+  "category": "Coding",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "Lets programs outside the game talk to this client through the bridge in `apps/bridge/`.",
+  "replaces": [
+    "Coding/Tools/Bridge Client.py"
+  ]
+}

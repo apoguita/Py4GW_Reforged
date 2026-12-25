@@ -1,0 +1,27 @@
+{
+  "id": "shared_mem_isolation_manager",
+  "name": "Shared Memory Isolation Manager",
+  "category": "Coding",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "Put your accounts in groups, so that only accounts of one group see each other.",
+  "details": {
+    "Info": [
+      "Lists all active shared-memory accounts, including isolated ones, and lets you toggle per-account or per-group isolation in place."
+    ],
+    "How to use": [
+      "Keep single account isolation in the Ungrouped category",
+      "Create a group",
+      "Drag & Drop or right-click a character name to assign a group"
+    ],
+    "Credits": [
+      "Developed by: Apo",
+      "Contributors: Sloppynacho"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Isolation.png",
+  "replaces": [
+    "Coding/Debug/Py4GW/SharedMem Isolation Manager.py"
+  ]
+}

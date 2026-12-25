@@ -1,0 +1,26 @@
+{
+  "id": "account_data",
+  "name": "Account Data",
+  "category": "Coding",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "A comprehensive diagnostic dashboard that aggregates deep character information. It provides a real-time overview of stats, progression, and currency across the account.",
+  "details": {
+    "Features": [
+      "Stat Tracking: Detailed view of Morale, Experience, and Attribute points",
+      "Title Progress: Live monitoring of track ranks (Sunspear, Lightbringer, etc.)",
+      "Currency Management: Displays current Faction counts for Kurzick, Luxon, and Imperial",
+      "Quest Log: Inspects active quest data and mission completion states",
+      "Skill Bar Audit: Visualizes equipped skills, attributes, and hero configurations",
+      "Modular Tabs: Organized into Factions, Titles, Quests, and Player Data sections"
+    ],
+    "Credits": [
+      "Developed by Apo"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Account Info.png",
+  "replaces": [
+    "Coding/Debug/Guild Wars/AccountData.py"
+  ]
+}

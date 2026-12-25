@@ -10,10 +10,10 @@ If the answer is no — because the cast is too far along, the target is out of 
 
 The implementation lives in:
 
-- `Py4GWCoreLib/HeroAI/interrupt.py` — sampler, classifier, decision helper, outcome logger, modifier tables
-- `Py4GWCoreLib/HeroAI/combat.py` — the data-driven evaluator gate (one of two call sites)
-- `Py4GWCoreLib/BuildMgr.py` `CastSkillID` — the matched-build evaluator gate (the other call site)
-- `Py4GWCoreLib/HeroAI/custom_skill_src/*.py` — the source-of-truth interrupt classification (`SkillNature.Interrupt` tags)
+- `apps/py4gw/engine/systems/hero_ai/interrupt.py` — sampler, classifier, decision helper, outcome logger, modifier tables
+- `apps/py4gw/engine/systems/hero_ai/combat.py` — the data-driven evaluator gate (one of two call sites)
+- `apps/py4gw/engine/bot_building/build_base/build_mgr.py` `CastSkillID` — the matched-build evaluator gate (the other call site)
+- `apps/py4gw/engine/systems/hero_ai/custom_skills/*.py` — the source-of-truth interrupt classification (`SkillNature.Interrupt` tags)
 
 ## Two Evaluator Paths
 
@@ -21,7 +21,7 @@ HeroAI fires interrupts through two independent evaluators. The gate is wired in
 
 ### Matched-build evaluator
 
-Each matched-build template (`Py4GWCoreLib/Builds/{Profession}/...`) defines a rotation that calls per-skill coroutines in `Py4GWCoreLib/Builds/Skills/{profession}/{attribute}.py`. Those coroutines all funnel through `BuildMgr.CastSkillID`, which is where Gate #2 lives.
+Each matched-build template (`apps/py4gw/builds/{Profession}/...`) defines a rotation that calls per-skill coroutines in `apps/py4gw/builds/skills/{profession}/{attribute}.py`. Those coroutines all funnel through `BuildMgr.CastSkillID`, which is where Gate #2 lives.
 
 Path tag in logs: `EVAL: MATCHED -> 'Skill_Name'`.
 
@@ -35,13 +35,13 @@ Both gates call the same `is_interrupt_feasible` helper. The verdict is identica
 
 ## Classifier
 
-The single source of truth for "is this skill an interrupt?" is the `Nature` field set in `Py4GWCoreLib/HeroAI/custom_skill_src/{profession}.py`. Every interrupt skill is tagged:
+The single source of truth for "is this skill an interrupt?" is the `Nature` field set in `apps/py4gw/engine/systems/hero_ai/custom_skills/{profession}.py`. Every interrupt skill is tagged:
 
 ```python
 skill.Nature = SkillNature.Interrupt.value
 ```
 
-`Py4GWCoreLib/HeroAI/interrupt.py` walks `custom_skill_data_handler.skill_data` once on first use and caches the set of interrupt-classified skill_ids in `_INTERRUPT_SKILL_IDS`. The matched-build gate calls `is_classified_as_interrupt(skill_id)` to decide whether to apply the feasibility check. Non-interrupt skills short-circuit with one set lookup of overhead.
+`apps/py4gw/engine/systems/hero_ai/interrupt.py` walks `custom_skill_data_handler.skill_data` once on first use and caches the set of interrupt-classified skill_ids in `_INTERRUPT_SKILL_IDS`. The matched-build gate calls `is_classified_as_interrupt(skill_id)` to decide whether to apply the feasibility check. Non-interrupt skills short-circuit with one set lookup of overhead.
 
 To add a new interrupt skill: tag it `SkillNature.Interrupt.value` in `custom_skill_src/`. The registry picks it up on next process start. No interrupt-side code changes required.
 
@@ -91,7 +91,7 @@ feasible      = remaining_ms >= budget_ms
 
 ## Modifier Tables (Spell / Signet path only)
 
-`Py4GWCoreLib/HeroAI/interrupt.py` holds four tables that drive the non-FC multiplier. Each entry is `(skill_id_name, multiplier)`. All resolved through `_resolve_skill_id` which caches successful lookups and emits a one-shot warning on unresolved names.
+`apps/py4gw/engine/systems/hero_ai/interrupt.py` holds four tables that drive the non-FC multiplier. Each entry is `(skill_id_name, multiplier)`. All resolved through `_resolve_skill_id` which caches successful lookups and emits a one-shot warning on unresolved names.
 
 | Table | Stack rule | Applies to |
 |---|---|---|
@@ -118,7 +118,7 @@ Resolved by `_max_interrupt_range_gw(our_skill_id)`. Targets past the cap are sk
 
 ## Per-Frame Sampler
 
-`CastObserver` is a singleton sampler in `Py4GWCoreLib/HeroAI/interrupt.py` that runs every frame via a `PyCallback` registration (mirrors the `CombatEvents.Enable()` pattern in `Py4GWCoreLib/CombatEvents.py`).
+`CastObserver` is a singleton sampler in `apps/py4gw/engine/systems/hero_ai/interrupt.py` that runs every frame via a `PyCallback` registration (mirrors the `CombatEvents.Enable()` pattern in `apps/py4gw/engine/game/combat_events/combat_events.py`).
 
 Each frame it scans `AgentArray.GetEnemyArray()` filtered to `Range.SafeCompass.value` and tracks observed casts in:
 
@@ -177,11 +177,11 @@ External callers are limited to two files. Both call only:
 
 ## Wiring
 
-### Gate #1 — `Py4GWCoreLib/HeroAI/combat.py` `AreCastConditionsMet`
+### Gate #1 — `apps/py4gw/engine/systems/hero_ai/combat.py` `AreCastConditionsMet`
 
 Replaces the legacy `>= 0.250s` activation proxy with the feasibility math when `Nature == SkillNature.Interrupt`. Non-interrupt casting features keep the legacy gate. Imports `is_interrupt_feasible`, `_queue_outcome`, `_log_eval_path` at the top of the file.
 
-### Gate #2 — `Py4GWCoreLib/BuildMgr.py` `CastSkillID`
+### Gate #2 — `apps/py4gw/engine/bot_building/build_base/build_mgr.py` `CastSkillID`
 
 Inserted after `_validate_target_for_skill_cast` and before the whiteboard logic. Imports the helpers lazily from `HeroAI.interrupt` to avoid circular imports at module load. Wrapped in `try/except Exception: pass` so any helper failure degrades gracefully to legacy behavior.
 

@@ -287,7 +287,7 @@ today as first-class bot steps and do not carry forward:
 
 | exposed today | where |
 |---|---|
-| `ClearWhitelist` | `Py4GWCoreLib/botting_src/helpers_src/Items.py:73-78` |
+| `ClearWhitelist` | `apps/py4gw/engine/bot_building/botting/helper_modules/Items.py:73-78` |
 | `ClearBlacklist` | `Items.py:81-86` |
 | `ClearDyeWhitelist` | `Items.py:155` |
 | `RemoveFromWhitelist` | `Items.py:70`; also `Sources/ApoSource/InvPlus/LootModule.py:129` |
@@ -368,7 +368,7 @@ are filtered the same way, through the same structure**. There is no separate me
 non-mod ones".
 
 *Evidence this fits:* the mods surface is already value-routed and already carries the AND/OR pair the
-filters need — `HasMod` (`Py4GWCoreLib/Item.py:127`), `HasAllMods` (`:168`), `HasAnyMods` (`:179`), over
+filters need — `HasMod` (`apps/py4gw/engine/game/Item.py:127`), `HasAllMods` (`:168`), `HasAnyMods` (`:179`), over
 `mods_core.py` / `mods_types.py`. The composition rule stated above is the shape that surface already
 has, not a new mechanism.
 
@@ -434,7 +434,7 @@ subject declares its own direction of "better"**:
 | … | whatever that subject declares |
 
 This is not a new mechanism. The mods system already does precisely this: `better_low` is a per-mod
-declaration (`Py4GWCoreLib/mods_core.py:58` — *"requirement etc. -> lower is better"*), Requirement is
+declaration (`apps/py4gw/engine/game/mods_core.py:58` — *"requirement etc. -> lower is better"*), Requirement is
 declared with `better_low=True` (`mods_core.py:85`), and the comparison routes on it
 (`Item.py:152-160`, via `mods_core.is_better`, `:255`). The decision is to **extend that same
 per-subject declaration to every numeric subject**, so `value` is simply a subject whose direction is
@@ -606,9 +606,9 @@ Gold coins are **always unassigned** (`owner_id == 0`), so which account may tak
   ShMem: `is_loot_lock_blocked` (`WhiteboardLocks.py:576`), `post_loot_lock` (`:616`),
   `clear_loot_lock` (`:658`), `filter_unlocked_loot_items` (`:604`).
 - **It targets exactly the unassigned case** (`owner_id == 0`) — the gold-coin case by definition.
-- **Claiming belongs to the pickup path**, not here: `Widgets/System/Messaging.py:1682`,
-  `Py4GWCoreLib/routines_src/yield_src/items.py:265`, `:350`,
-  `Py4GWCoreLib/routines_src/Sequential.py:602`.
+- **Claiming belongs to the pickup path**, not here: `apps/py4gw/widgets/system/messaging/widget.py:1682`,
+  `apps/py4gw/engine/bot_building/steps/coroutines/items.py:265`, `:350`,
+  `apps/py4gw/engine/bot_building/steps/Sequential.py:602`.
 - **The class reads it, read-only**, inside `IsValidItem` (`Lootconfig_src.py:729`), to drop items
   another account has already claimed. That consultation must be preserved — dropping it breaks
   multi-account contention.
@@ -804,7 +804,7 @@ gadgets**:
 `SetGadgetColors` has the same contract (`:157`). **Ground items (`:166-178`) have no bulk form** — only
 per-id `SetItemAgentColor` (`:172`). Confirmed at the binding layer too: `set_agent_colors`
 (`src/GW/agent_recolor/agent_recolor_bindings.cpp:33`) and `set_gadget_colors` (`:65`) exist; for items
-there is only `set_item_agent_color` (`:87`). The stub matches (`stubs/PyAgentRecolor.pyi:59`, `:103`
+there is only `set_item_agent_color` (`:87`). The stub matches (`apps/py4gw/engine/game/native/stubs/PyAgentRecolor.pyi:59`, `:103`
 batch; `:131` singular).
 
 **GAP CLOSED — the batch path now exists at every layer.** *(implemented; awaiting a Native rebuild)*
@@ -814,8 +814,8 @@ batch; `:131` singular).
 | header | `void SetItemAgentColors(const std::vector<std::pair<uint32_t,uint32_t>>& rules);` — `agent_recolor.h`, ground-items section |
 | implementation | `AgentRecolor::SetItemAgentColors` — `agent_recolor.cpp`, mirrors `SetAgentColors` exactly (lock, clear `item_agent_rules_`, refill, `RebuildItemSnapshotLocked`) |
 | binding | `m.def("set_item_agent_colors", ...)` — `agent_recolor_bindings.cpp` |
-| stub | `set_item_agent_colors(rules: list[tuple[int, int]]) -> None` — `stubs/PyAgentRecolor.pyi` |
-| wrapper | `AgentRecolor.SetItemColors(rules)`, plus `EnableItems` / `AreItemsEnabled` / `ClearItemRules` — `Py4GWCoreLib/AgentRecolor.py`, which previously had **no item surface at all** |
+| stub | `set_item_agent_colors(rules: list[tuple[int, int]]) -> None` — `apps/py4gw/engine/game/native/stubs/PyAgentRecolor.pyi` |
+| wrapper | `AgentRecolor.SetItemColors(rules)`, plus `EnableItems` / `AreItemsEnabled` / `ClearItemRules` — `apps/py4gw/engine/game/AgentRecolor.py`, which previously had **no item surface at all** |
 
 Semantics match `SetAgentColors`: ids not present are dropped, and the item_id / model / name / type /
 rarity stores are left untouched.
@@ -897,7 +897,7 @@ has to carry:
 *(confirmed)* **They are trophies on a schedule.** The user may want to farm **this week's, next week's,
 or any** week's item — so the class must resolve the Nicholas item for an arbitrary date, not just today.
 
-**The cycle is already handled by the Calendar widget; port that to Py4GWCoreLib and use it.** No new
+**The cycle is already handled by the Calendar widget; port that to the engine and use it.** No new
 implementation, no duplicated data.
 
 ### Mechanics *(confirmed)*
@@ -939,8 +939,8 @@ cache refill.
 
 ### What is where *(evidence)*
 
-- **The data is already in corelib.** `NICHOLAS_CYCLE` lives in `Py4GWCoreLib.enums`; the widget merely
-  imports it (`Widgets/Guild Wars/Calendar.py:19`).
+- **The data is already in corelib.** `NICHOLAS_CYCLE` lives in `py4gw.engine.game_data.all_enums`; the widget merely
+  imports it (`apps/py4gw/widgets/interface/calendar_and_timers/calendar/widget.py:19`).
 - **The logic is in the widget** — two functions, and these are what gets ported:
   - `expand_cycle_if_needed(day)` (`Calendar.py:66-97`) — extends the cycle backwards or forwards in
     whole cycle lengths so **any** date resolves.
@@ -1033,8 +1033,8 @@ It exists in **three places**, and the class is only one of them:
 
 **1. In the class.** `item_id_blacklist` (holding **agent** ids) is consulted at
 `Lootconfig_src.py:804`. But it is populated **from outside** — the pickup path reaches in:
-`Widgets/System/Messaging.py:1692` (loot exit reason), `:1713` (path-follow failed), `:1742` (timeout),
-`:1756` (exit reason again). Cleared by `Widgets/System/Environment Upkeeper.py:97`,
+`apps/py4gw/widgets/system/messaging/widget.py:1692` (loot exit reason), `:1713` (path-follow failed), `:1742` (timeout),
+`:1756` (exit reason again). Cleared by `apps/py4gw/widgets/system/environment_upkeeper/widget.py:97`,
 `Bots/marks_coding_corner/VoltaicSpearTeamFarm.py:197`, and bot step
 `botting_src/helpers_src/Items.py:130`.
 
@@ -1043,7 +1043,7 @@ It exists in **three places**, and the class is only one of them:
 unreachable (`:381`) and after `max_attempts` (`:404`) — then **returns** it (`:419`). **The class is
 never told.** Failure knowledge flows *out* of the system instead of *in*.
 
-**3. In individual bots, privately again.** `Bots/marks_coding_corner/DervFeatherFarm.py:61` keeps a
+**3. In individual bots, privately again.** `apps/py4gw/widgets/farming/materials/feathers/widget.py:61` keeps a
 module-global `item_id_blacklist = []` and grows it from the returned failures (`:167-169`).
 
 **This confirms the rule already recorded** under *What scripts may access* (3): a script **reports** a
@@ -1108,7 +1108,7 @@ filtering system** across the library, not a loot-specific invention.
 
 ### The pattern to mirror *(evidence)*
 
-`Py4GWCoreLib/py4gwcorelib_src/system_settings/agent_recolor/model.py:64-90`:
+`apps/py4gw/engine/systems/system_settings/agent_recolor/model.py:64-90`:
 
 ```python
 @dataclass
@@ -1225,7 +1225,7 @@ changed (live only), and any **item-id or agent-id** entry (those numbers do not
 | **beacon presets** | the full beacon anatomy, including the variable-length emitter list; ships with the tuned reference config as the default |
 
 These are collections with nested, variable-length structure — genuinely documents, not settings
-values. `set_json` also dedups unchanged subtrees (`Widgets/System/Enemy Tracker.py:162`), which matters
+values. `set_json` also dedups unchanged subtrees (`apps/py4gw/widgets/system/enemy_tracker/widget.py:162`), which matters
 while a preset is being edited live.
 
 ### Account — selections and toggles
@@ -1327,7 +1327,7 @@ The callback owns the pass: evaluate, then push the resolved `(agent_id, colour)
 
 **Queries are cached per frame — there is no recomputation within a frame.** This uses the existing
 decorator, `@frame_cache(category=…, source_lib=…)`
-(`py4gwcorelib_src/FrameCache.py:131`, exported as `frame_cache` from `Py4GWCoreLib`). Two consumers
+(`apps/py4gw/engine/basics/FrameCache.py:131`). Two consumers
 asking in the same frame walk the agent array once.
 
 ### Surfaces

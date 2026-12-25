@@ -36,7 +36,7 @@ artifacts in this folder:
 
 ## 1. Architecture
 
-### 1.1 Package: `Sources/ApoSource/py4gw_demo_src/`
+### 1.1 Package: `apps/py4gw/widgets/system/developer/_examples/api_demo/`
 
 **Kept as-is (already correct, per R1/R4):**
 - `map_demo.py`, `agent_demo.py`, `pathing_map_demo.py`, `helpers.py`
@@ -108,7 +108,7 @@ never diverge** — the log is exactly what's on screen, fully cast.
 ### 1.5 Data-source rule (R3 §15)
 
 All enrichment (enum→name, `(id,name)`, context deref, string-table lookup) lives **once in the base
-`Py4GWCoreLib` wrappers**. GlobalCache does NOT cast richer. So `build_*` calls the **base wrappers**
+`apps/py4gw/engine/game` wrappers**. GlobalCache does NOT cast richer. So `build_*` calls the **base wrappers**
 (`Agent.*`, `Player.*`, `Map.*`, …), not raw `Py*` bindings and not GlobalCache — except where a
 section's explicit purpose is to exercise the raw binding surface (Context path, Scanner, Callbacks,
 etc.), which read the native structs directly per R3 §1.
@@ -136,7 +136,7 @@ names it wires, so a diff against R2 shows any gap.
 
 ## 3. Section groups (sidebar) — every module except PyImGui
 
-Modules and counts from R2. "Wrapper" = base `Py4GWCoreLib` module used; "raw" = native `Py*` read
+Modules and counts from R2. "Wrapper" = base `apps/py4gw/engine/game` module used; "raw" = native `Py*` read
 directly (Context/infra surface). Verdict from R4.
 
 ### Core / System
@@ -293,7 +293,7 @@ section, exercise it, use the Dump button, send me the log).
 - No reflection/auto-discovery anywhere.
 - No auto-firing of actions or crash-prone bindings on render.
 - No writing logs into the source tree.
-- No touching anything outside `Sources/ApoSource/py4gw_demo_src/`, the root `Py4GW DEMO 2.0.py`,
+- No touching anything outside `apps/py4gw/widgets/system/developer/_examples/api_demo/`, the root `apps/py4gw/widgets/system/developer/_examples/api_demo/Py4GW DEMO 2.0.py`,
   and the new root `./demo_diagnostics/` output folder.
 - No builds (native DLL is yours to build).
 

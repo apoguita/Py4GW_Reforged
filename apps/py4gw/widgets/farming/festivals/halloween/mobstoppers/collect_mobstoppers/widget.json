@@ -1,0 +1,9 @@
+{
+  "id": "mobstopper_collector",
+  "name": "Mobstopper Collector",
+  "category": "Automation",
+  "authors": [
+    "BeardedStone"
+  ],
+  "description": "Collect Mobstoppers by taking and abandoning the Halloween quest in Lion's Arch."
+}

@@ -1,0 +1,24 @@
+{
+  "id": "layout_manager",
+  "name": "Layout Manager",
+  "category": "Guild Wars",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "Manage window layouts and apply them to several Guild Wars clients.",
+  "details": {
+    "Features": [
+      "Create, edit, and delete window layouts.",
+      "Assign clients to layouts with specific window positions and sizes.",
+      "Apply layouts to clients instantly via Shared Memory messaging."
+    ],
+    "Credits": [
+      "Developed by Apo",
+      "Contributors: fruitchewy"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/layout manager.png",
+  "replaces": [
+    "Guild Wars/Layout Manager.py"
+  ]
+}

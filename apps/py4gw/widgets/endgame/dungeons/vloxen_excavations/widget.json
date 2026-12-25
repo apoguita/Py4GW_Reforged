@@ -1,0 +1,28 @@
+{
+  "id": "vloxen_bt",
+  "name": "Vloxen Excavations BT",
+  "category": "Automation",
+  "authors": [
+    "sky51100"
+  ],
+  "description": "A complete multibox BottingTree dungeon run for Vloxen Excavations. Prepares the party, enters the excavation and progresses through three levels to Zoldark, then opens the final chest and returns to collect the Dredging reward.",
+  "details": {
+    "Features": [
+      "Automates the full Level 1, Level 2 and Level 3 excavation route.",
+      "Handles dungeon progression, boss keys and the Master Gear mechanics.",
+      "Clears the final Zoldark encounter, opens its chest and collects the quest reward.",
+      "Supports configurable multibox parties, Normal/Hard Mode and synchronized dungeon progression.",
+      "Offers independent PCon and morale usage, consets, summoning stones and per-item restock targets.",
+      "Uses MerchantRules inventory maintenance with configurable free-slot and kit thresholds.",
+      "Tracks run and floor times plus Glacial Blade drops across accounts."
+    ],
+    "Credits": [
+      "Vloxen Excavations BottingTree implementation and multibox automation: Sky.",
+      "Built on Py4GW and the BottingTree framework by Apo and contributors."
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/vloxen.png",
+  "replaces": [
+    "Automation/Bots/Missions/Dungeons/Vloxen BT.py"
+  ]
+}

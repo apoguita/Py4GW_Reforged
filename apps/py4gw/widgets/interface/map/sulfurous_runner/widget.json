@@ -1,0 +1,26 @@
+{
+  "id": "sulfurous_runner",
+  "name": "Sulfurous Runner",
+  "category": "Automation",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "An advanced navigational overlay designed for exploring the Desolation and hazardous sulfurous regions. It visualizes safe pathing nodes and tactical waypoints in real-time.",
+  "details": {
+    "Features": [
+      "Visual Pathing: Renders 3D lines and nodes to guide movement through hazards",
+      "Waypoint Tracking: Dynamic flagging of objectives and safe-zones in the sulfur",
+      "Collision Detection: Optional logic to adjust flags based on terrain height",
+      "Customizable UI: Configurable colors for flags and paths to match your preference",
+      "Performance Optimized: Uses throttled timers to ensure smooth rendering/logic",
+      "Map Aware: Automatically updates waypoints based on the current Map ID"
+    ],
+    "Credits": [
+      "Developed by frenkey"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Sulfurous_Haze.jpg",
+  "replaces": [
+    "Automation/Bots/Runners/Sulfurous Runner.py"
+  ]
+}

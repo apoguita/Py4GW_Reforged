@@ -1,12 +1,12 @@
 # LaunchSurface Documentation Map
 
 Status: historical topic. The LaunchSurface framework was replaced by the
-current `launch_bar` package (`Py4GWCoreLib/py4gwcorelib_src/launch_bar/`),
+current `launch_bar` package (`apps/py4gw/engine/systems/launch_bar/`),
 hosted from `Py4GW_widget_manager.py`.
 
 The framework design, authoring guides, user manual, and runtime/UI audits are
-preserved for provenance under `../../archive/ui/launch-surface/`; see
-`../../archive/README.md` for the full retired-material index.
+preserved for provenance under `docs/archive/ui/launch-surface/`; see
+`docs/archive/README.md` for the full retired-material index.
 
 ## Contradiction rule
 

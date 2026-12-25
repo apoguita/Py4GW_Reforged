@@ -1,0 +1,23 @@
+{
+  "id": "multi_boxing",
+  "name": "Multi Boxing Manager",
+  "category": "Guild Wars",
+  "authors": [
+    "frenkey-derp"
+  ],
+  "description": "This widget manages multiple Guild Wars clients by allowing you to assign each client to a specific region on your screen, automatically move clients to their assigned regions when they gain focus, and rename client windows based on customizable settings.",
+  "details": {
+    "Features": [
+      "Assign clients to specific regions on your screen.",
+      "Automatically move clients to their assigned regions when they gain focus.",
+      "Rename client windows based on customizable settings (character name, account email, or custom names)."
+    ],
+    "Credits": [
+      "Developed by frenkey"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/layout manager.png",
+  "replaces": [
+    "Guild Wars/MultiBoxing.py"
+  ]
+}

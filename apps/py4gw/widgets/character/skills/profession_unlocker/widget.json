@@ -1,0 +1,26 @@
+{
+  "id": "profession_unlocker",
+  "name": "Profession Unlocker",
+  "category": "Automation",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "Unlock secondary professions through their quests. It manages NPC interactions and dialogue sequences to quickly unlock new class sets.",
+  "details": {
+    "Features": [
+      "Preset Selection: One-click setup for all 10 core and expansion professions",
+      "Automated Dialogue: Handles the 0x884/0x584 style message sequences",
+      "Dynamic UI: Window background color changes to match the selected profession",
+      "Visual Icons: High-fidelity profession icon mapping for clear identification",
+      "Safety Logic: Includes throttled execution to prevent dialogue desync"
+    ],
+    "Credits": [
+      "Developed by Kendor",
+      "Contributors: Wick-Divinus"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Profession Unlocker.png",
+  "replaces": [
+    "Automation/Helpers/Dialogs/Profession Unlocker.py"
+  ]
+}

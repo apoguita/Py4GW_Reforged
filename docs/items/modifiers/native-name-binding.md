@@ -27,7 +27,7 @@ account's *unlocked* array, so it can't cover all 390 — hence the two new func
 - `item_bindings.cpp` — Python surface:
   - `PyItem.get_pvp_unlock_count() -> int`
   - `PyItem.get_pvp_unlock_name_enc(idx) -> (List[int] name_enc, List[int] desc_enc)`
-- `stubs/PyItem.pyi` — stub decls (Python repo).
+- `apps/py4gw/engine/game/native/stubs/PyItem.pyi` — stub decls (Python repo).
 
 Fn signatures used (assumed **`__cdecl`** — verify at runtime; wrong convention would fault the call):
 ```cpp
@@ -41,7 +41,7 @@ using ItemCliPvpUnlockGetNameFn  = void(__cdecl*)(uint32_t unlock_index, uint32_
 
 1. Build `Py4GW.dll` (`cmake --build --preset vs2022-win32-relwithdebinfo`).
 2. In-client, run the **Dump Named Mod Table** widget
-   (`Widgets/Coding/Debug/Py4GW/Dump Named Mod Table.py`) — it loops 0..389, calls the binding,
+   (`apps/py4gw/widgets/system/developer/debug/dump_named_mod_table/widget.py`) — it loops 0..389, calls the binding,
    decodes the encoded name/desc, and writes `tools/game-mod-table-named.txt` with each mod's
    game-composed name + description alongside its upgrade_id and codes.
 

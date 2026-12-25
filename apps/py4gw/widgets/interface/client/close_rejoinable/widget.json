@@ -1,0 +1,13 @@
+{
+  "id": "close_rejoinable",
+  "name": "Close Rejoinable",
+  "category": "Coding",
+  "authors": [
+    "frenkey-derp"
+  ],
+  "description": "Close this Guild Wars client so that you can rejoin the same instance within a few minutes, with the same character.",
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Research Code.png",
+  "replaces": [
+    "Coding/Tools/Close Rejoinable.py"
+  ]
+}

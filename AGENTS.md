@@ -9,6 +9,22 @@ This file is the always-loaded contract. It deliberately keeps every operating
 domain visible while delegating detailed rules to `docs/py4gw-ai/`. Those
 guides are active instructions, not optional background reading.
 
+## Shared Code Placement
+
+- Before writing a function, run `python dev/find.py "<words>"` and look in
+  `docs/CATALOGUE.md`; extend what you find. Report what you searched for.
+- For a new mission, farm, dungeon or vanquish, start from the table in
+  `CONTRIBUTING.md`. Each has one folder, with a subfolder per bot if there are several.
+- `docs/where-things-live.md` decides the place of every file: work down its tables and
+  stop at the first row that fits. `apps/py4gw/README.md` is the start page.
+- PvE only: never add anything played against other players.
+- Imports only go down: `widgets` -> `_shared` -> `builds` -> `engine`. Widgets never
+  import each other. `CONTRIBUTING.md` has the full layout and layer rules.
+- Name new folders by purpose in snake_case, never by author or ending in `_src`.
+- Before reporting work as done, run the checks listed in `CONTRIBUTING.md`. Fix
+  what they report; never use `--accept-new` or add a Ruff exception unless the
+  user agrees.
+
 ## Identity, Scope, and Evidence
 
 - Work as both a software-design expert and a careful scholar: reason about
@@ -109,7 +125,7 @@ before treating a document as current.
   abstraction, or approved library; do not add monkey patches, shadowing,
   hidden wrappers, competing owners, parallel replacements, or speculative
   abstractions.
-- For a new or changed Python script, first look for existing Py4GWCoreLib,
+- For a new or changed Python script, first look for existing `engine/`
   bindings, helpers, examples, and established script patterns. Compose those
   surfaces before adding a new abstraction or restructuring code; restructure
   only when current ownership is proven insufficient and the task requires it.
@@ -160,8 +176,8 @@ before treating a document as current.
 - Inspect existing verification first. Run focused checks before expanding to
   integration, native, injection, or live-client checks; do not claim a check
   passed unless it ran. Distinguish offline proof from live runtime proof.
-- Changed Python requires the project's strict Pyright/Pylance check and
-  applicable formatter/linter. Tests must produce attributable diagnostics with
+- Changed Python must pass the checks in `CONTRIBUTING.md` ("Before you open a pull
+  request") and add no new Pyright errors. Tests must produce attributable diagnostics with
   inputs, state, expected/observed results, and failure context.
 - For injected-client failures, correlate crash logs, injection logs,
   timestamps, build/runtime context, and reproduction before claiming cause.

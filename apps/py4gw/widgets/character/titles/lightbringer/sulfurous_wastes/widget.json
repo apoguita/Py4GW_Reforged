@@ -1,0 +1,19 @@
+{
+  "id": "lightbringer_sunspear_sulfurous_wastes",
+  "name": "Lightbringer-Sunspear Sulfurous Wastes",
+  "category": "Automation",
+  "authors": [
+    "Ian-Coghlan"
+  ],
+  "description": "Farms Lightbringer + Sunspear via Junundu in the Sulfurous Wastes.",
+  "details": {
+    "Requirements": [
+      "Remains of Sahlahja outpost",
+      "Credits: caustic-kronos (original Au3), george-ctrl, Northbound (Py4GW port)"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Skill_Icons/[1813] - Lightbringer.jpg",
+  "replaces": [
+    "Automation/Bots/Farmers/Titles/Lightbringer-Sunspear Sulfurous Wastes.py"
+  ]
+}

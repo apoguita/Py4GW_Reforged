@@ -1,0 +1,315 @@
+{
+ "duplicates": {
+  "86e65838f30b771ce279": [
+   "apps/launcher/launcher_core/gw1_launch.py::_set_gw_window_title._find_first_visible_hwnd.enum_windows_callback",
+   "apps/launcher/launcher_core/window_control.py::find_all_visible_windows_for_pid.enum_windows_callback"
+  ],
+  "2e5336b867b8cfed0cc9": [
+   "apps/py4gw/engine/basics/ui/imgui/wrapper.py::ImGui.icon_button.group_text_with_icons",
+   "apps/py4gw/engine/basics/ui/imgui/wrapper.py::ImGui.toggle_icon_button.group_text_with_icons"
+  ],
+  "12b013e7dc6066a887f5": [
+   "apps/py4gw/engine/bot_building/botting/actions/DIALOGS.py::_DIALOGS._coro_pause_hero_ai",
+   "apps/py4gw/engine/bot_building/botting/actions/INTERACT.py::_INTERACT._coro_pause_hero_ai"
+  ],
+  "e02c2495250909a333f9": [
+   "apps/py4gw/engine/bot_building/botting/actions/MOVE.py::_MOVE._coro_follow_path_to.map_transition_detected",
+   "apps/py4gw/engine/bot_building/botting/actions/MOVE.py::_MOVE._coro_follow_path_to_aggro._map_changed"
+  ],
+  "85fcf3a5ac293ad5f45c": [
+   "apps/py4gw/engine/bot_building/botting/helper_modules/Events.py::_Events.default_on_unmanaged_fail._stop_with_reason",
+   "apps/py4gw/engine/bot_building/botting/helper_modules/Events.py::_Events.on_unmanaged_fail._stop_with_reason"
+  ],
+  "699ee4f0bd30893db388": [
+   "apps/py4gw/engine/bot_building/botting_tree/config.py::_BottingTreeConfig.AggressiveForceHeroAITree",
+   "apps/py4gw/engine/bot_building/botting_tree/config.py::_BottingTreeConfig.PacifistForceHeroAITree"
+  ],
+  "6b1141d7b6c241597a2b": [
+   "apps/py4gw/engine/bot_building/modular/json_bt_compiler.py::_bool",
+   "apps/py4gw/widgets/items/trading/merchant_rules/widget.py::_parse_agent_selector_bool",
+   "dev/modular/audit_json_bt_vocabulary.py::_bool"
+  ],
+  "f027173137e4ace32856": [
+   "apps/py4gw/engine/bot_building/steps/behaviour_trees/agents.py::BTAgents.MoveAndInteractWithGadget._stop_local_player",
+   "apps/py4gw/widgets/endgame/dungeons/shards_of_orr/botting_tree/widget.py::MoveBetweenBraziersWithFlameRecovery._cancel_current_movement"
+  ],
+  "75ba0677b84a3865c8c6": [
+   "apps/py4gw/engine/bot_building/steps/behaviour_trees/consumables.py::BTConsumables._min_party_morale",
+   "apps/py4gw/engine/bot_building/steps/coroutines/Yield.py::Yield.Upkeepers.Upkeep_Morale._min_party_morale"
+  ],
+  "b07d88b2a01c5f0654c4": [
+   "apps/py4gw/engine/bot_building/steps/behaviour_trees/items.py::BTItems.SalvageItem._get_lesser_salvage_kit",
+   "apps/py4gw/engine/systems/inventory/item_handling/BTNodes.py::BTNodes.Items.SalvageItem._get_lesser_salvage_kit"
+  ],
+  "41bf42f2344f1aa151d3": [
+   "apps/py4gw/engine/bot_building/steps/behaviour_trees/items.py::BTItems.SalvageItem._is_mod_salvaged",
+   "apps/py4gw/engine/systems/inventory/item_handling/BTNodes.py::BTNodes.Items.SalvageItem._is_mod_salvaged"
+  ],
+  "194f60788e8ec0b7557e": [
+   "apps/py4gw/engine/game/Map.py::Map.MiniMap.MapProjection.GamePosToWorldMap",
+   "apps/py4gw/engine/game/Map.py::Map.MissionMap.MapProjection.GamePosToWorldMap"
+  ],
+  "29b8dbb9c54a0c53ec41": [
+   "apps/py4gw/engine/game/Map.py::Map.MiniMap.MapProjection.WorldMapToGamePos",
+   "apps/py4gw/engine/game/Map.py::Map.MissionMap.MapProjection.WorldMapToGamePos"
+  ],
+  "5ce2961f2750f36953b6": [
+   "apps/py4gw/engine/systems/game_checks/Agents.py::Agents.GetCorpses._AllowedAlliegance",
+   "apps/py4gw/engine/systems/game_checks/Agents.py::Agents.GetExploitableCorpses._AllowedAlliegance",
+   "apps/py4gw/engine/systems/game_checks/Agents.py::Agents.GetNearestCorpse._AllowedAlliegance"
+  ],
+  "a9f6388ae4de039a66a1": [
+   "apps/py4gw/engine/systems/hero_ai/follow/leader_publish.py::_get_navmesh",
+   "apps/py4gw/engine/systems/hero_ai/follow/smart_unstuck.py::_get_navmesh"
+  ],
+  "867bbdcf667d33175ae2": [
+   "apps/py4gw/engine/systems/inventory/item_data/ItemData.py::ItemData.from_dict",
+   "apps/py4gw/engine/systems/inventory/item_handling/Items/ItemData.py::ItemData.from_json"
+  ],
+  "e74dcb5d16675d4ed8c6": [
+   "apps/py4gw/engine/systems/inventory/item_data/ItemData.py::ItemData.to_dict",
+   "apps/py4gw/engine/systems/inventory/item_handling/Items/ItemData.py::ItemData.to_json"
+  ],
+  "92f517c597dbaa4c3e0e": [
+   "apps/py4gw/engine/systems/inventory/item_data/ItemData.py::SalvageInfo.from_dict",
+   "apps/py4gw/engine/systems/inventory/item_handling/Items/ItemData.py::SalvageInfo.from_dict"
+  ],
+  "11d222e5f9df73301e8a": [
+   "apps/py4gw/engine/systems/inventory/item_handling/BTNodes.py::BTNodes.Items.DepositItems._deposit",
+   "apps/py4gw/engine/systems/inventory/item_handling/BTNodes.py::BTNodes.Items.WithdrawItems._withdraw"
+  ],
+  "cb0f78ce75ef197a4e2c": [
+   "apps/py4gw/engine/systems/inventory/item_mods/properties.py::ArmorPenetration.create_encoded_description",
+   "apps/py4gw/engine/systems/inventory/item_mods/upgrades.py::SunderingUpgrade.create_encoded_description"
+  ],
+  "98df6419cf02e8b9b92a": [
+   "apps/py4gw/engine/systems/system_settings/inventory/config_ui.py::_bag_size",
+   "apps/py4gw/engine/systems/system_settings/inventory/controller.py::InventorySettingsController._bag_size"
+  ],
+  "8b7cf420092b6f6991f2": [
+   "apps/py4gw/widgets/campaigns/eye_of_the_north/minigames/polymock/_shared/combat.py::Combat.GetAgentAtPosition",
+   "apps/py4gw/widgets/campaigns/eye_of_the_north/minigames/polymock/_shared/state.py::WidgetState.GetAgentAtPosition"
+  ],
+  "2cf83c2a7c4d58b1ff07": [
+   "apps/py4gw/widgets/campaigns/eye_of_the_north/minigames/punch_out_extravaganza/botting_tree/widget.py::ConfigureAggressiveEnv",
+   "apps/py4gw/widgets/campaigns/nightfall/leveling/character_leveler/multibox/widget.py::ConfigureAggressiveEnv"
+  ],
+  "01eae319e9111c85fd95": [
+   "apps/py4gw/widgets/campaigns/eye_of_the_north/minigames/punch_out_extravaganza/botting_tree/widget.py::ConfigurePacifistEnv",
+   "apps/py4gw/widgets/campaigns/nightfall/leveling/character_leveler/multibox/widget.py::ConfigurePacifistEnv"
+  ],
+  "81fd96ea692459c2bf76": [
+   "apps/py4gw/widgets/campaigns/eye_of_the_north/minigames/punch_out_extravaganza/botting_tree/widget.py::main",
+   "apps/py4gw/widgets/campaigns/nightfall/leveling/character_leveler/botting_tree/widget.py::main",
+   "apps/py4gw/widgets/campaigns/nightfall/leveling/character_leveler/multibox/widget.py::main"
+  ],
+  "337656e898fd81a973e4": [
+   "apps/py4gw/widgets/campaigns/nightfall/leveling/character_leveler/botting_tree/widget.py::PrepareForBattle",
+   "apps/py4gw/widgets/campaigns/nightfall/leveling/character_leveler/multibox/widget.py::PrepareForBattle"
+  ],
+  "4fc8c95202ba3ffd919a": [
+   "apps/py4gw/widgets/campaigns/nightfall/leveling/character_leveler/botting_tree/widget.py::PrimaryTraining",
+   "apps/py4gw/widgets/campaigns/nightfall/leveling/character_leveler/multibox/widget.py::PrimaryTraining"
+  ],
+  "905394308bb3251c57ba": [
+   "apps/py4gw/widgets/campaigns/nightfall/leveling/character_leveler/botting_tree/widget.py::RepeatWhileBelowLevel10XP._tick_impl",
+   "apps/py4gw/widgets/campaigns/nightfall/leveling/character_leveler/multibox/widget.py::RepeatWhileBelowLevel10XP._tick_impl"
+  ],
+  "3829b977b421e055b9dd": [
+   "apps/py4gw/widgets/campaigns/nightfall/leveling/character_leveler/botting_tree/widget.py::_get_skills",
+   "apps/py4gw/widgets/campaigns/nightfall/leveling/character_leveler/multibox/widget.py::_get_skills"
+  ],
+  "f6f0d48748c9d828e512": [
+   "apps/py4gw/widgets/campaigns/nightfall/leveling/character_leveler/botting_tree/widget.py::_remember_equipped_weapons",
+   "apps/py4gw/widgets/campaigns/nightfall/leveling/character_leveler/multibox/widget.py::_remember_equipped_weapons"
+  ],
+  "880d61c8298d565e3ee1": [
+   "apps/py4gw/widgets/campaigns/nightfall/leveling/character_leveler/botting_tree/widget.py::_remember_equipped_weapons._apply",
+   "apps/py4gw/widgets/campaigns/nightfall/leveling/character_leveler/multibox/widget.py::_remember_equipped_weapons._apply"
+  ],
+  "23536144193dee523fff": [
+   "apps/py4gw/widgets/campaigns/nightfall/leveling/character_leveler/botting_tree/widget.py::_restore_equipped_weapons",
+   "apps/py4gw/widgets/campaigns/nightfall/leveling/character_leveler/multibox/widget.py::_restore_equipped_weapons"
+  ],
+  "3c46c06b499d0cb31188": [
+   "apps/py4gw/widgets/campaigns/nightfall/leveling/character_leveler/botting_tree/widget.py::_restore_equipped_weapons._apply",
+   "apps/py4gw/widgets/campaigns/nightfall/leveling/character_leveler/multibox/widget.py::_restore_equipped_weapons._apply"
+  ],
+  "85f08d8f09a49d9eb853": [
+   "apps/py4gw/widgets/campaigns/nightfall/leveling/character_leveler/botting_tree/widget.py::ensure_botting_tree",
+   "apps/py4gw/widgets/campaigns/nightfall/leveling/character_leveler/multibox/widget.py::ensure_botting_tree"
+  ],
+  "bca3e5a055db10b29610": [
+   "apps/py4gw/widgets/campaigns/nightfall/missions/10_tihark_orchard/widget.py::main",
+   "apps/py4gw/widgets/farming/festivals/anniversary/proof_of_legend/nightfall/widget.py::main",
+   "apps/py4gw/widgets/system/developer/_examples/botting_tree_multi_account.py::main",
+   "apps/py4gw/widgets/system/developer/_examples/botting_tree_single_account.py::main"
+  ],
+  "e9f5d3b8566840ff74af": [
+   "apps/py4gw/widgets/character/skills/eye_of_the_north/botting_tree/widget.py::_steps_unlock_by_urals_hammer",
+   "apps/py4gw/widgets/character/skills/eye_of_the_north/botting_tree/widget.py::_steps_unlock_great_dwarf_weapon"
+  ],
+  "9be5b8db6ebb19acb572": [
+   "apps/py4gw/widgets/character/skills/eye_of_the_north/botting_tree/widget.py::_steps_unlock_light_of_deldrimor",
+   "apps/py4gw/widgets/character/skills/eye_of_the_north/botting_tree/widget.py::steps_unlock_breath_of_the_great_dwarf"
+  ],
+  "28437418c848f569cd39": [
+   "apps/py4gw/widgets/character/titles/any_title/reputation/heroes/widget.py::DonateFaction",
+   "apps/py4gw/widgets/character/titles/any_title/reputation/multibox/widget.py::DonateFaction"
+  ],
+  "ae9c0c7748b7a706bb3f": [
+   "apps/py4gw/widgets/character/titles/any_title/reputation/heroes/widget.py::FarmAll",
+   "apps/py4gw/widgets/character/titles/any_title/reputation/multibox/widget.py::FarmAll"
+  ],
+  "2b8ea6f099280808d8d4": [
+   "apps/py4gw/widgets/character/titles/any_title/reputation/heroes/widget.py::_active_route",
+   "apps/py4gw/widgets/character/titles/any_title/reputation/multibox/widget.py::_active_route"
+  ],
+  "25f02a34186b9a3eef0a": [
+   "apps/py4gw/widgets/character/titles/any_title/reputation/heroes/widget.py::_build_farm_sequence._one_run",
+   "apps/py4gw/widgets/character/titles/any_title/reputation/multibox/widget.py::_build_farm_sequence._one_run"
+  ],
+  "67706db6fbbb8bdc25ed": [
+   "apps/py4gw/widgets/character/titles/any_title/reputation/heroes/widget.py::_draw_consumables_settings",
+   "apps/py4gw/widgets/character/titles/any_title/reputation/multibox/widget.py::_draw_consumables_settings"
+  ],
+  "619c0e77797620a3c6de": [
+   "apps/py4gw/widgets/character/titles/any_title/reputation/heroes/widget.py::_draw_faction_settings_tab",
+   "apps/py4gw/widgets/character/titles/any_title/reputation/multibox/widget.py::_draw_faction_settings_tab"
+  ],
+  "7246252d402968507a55": [
+   "apps/py4gw/widgets/character/titles/any_title/reputation/heroes/widget.py::_draw_main_child_custom",
+   "apps/py4gw/widgets/character/titles/any_title/reputation/multibox/widget.py::_draw_main_child_custom"
+  ],
+  "d93af015ef4d394338cd": [
+   "apps/py4gw/widgets/character/titles/any_title/reputation/heroes/widget.py::_draw_route_readout",
+   "apps/py4gw/widgets/character/titles/any_title/reputation/multibox/widget.py::_draw_route_readout"
+  ],
+  "a5bfce60978dd1830703": [
+   "apps/py4gw/widgets/character/titles/any_title/reputation/heroes/widget.py::_draw_title_track",
+   "apps/py4gw/widgets/character/titles/any_title/reputation/multibox/widget.py::_draw_title_track"
+  ],
+  "5f6918074840053cad98": [
+   "apps/py4gw/widgets/character/titles/any_title/reputation/heroes/widget.py::_goal_threshold",
+   "apps/py4gw/widgets/character/titles/any_title/reputation/multibox/widget.py::_goal_threshold"
+  ],
+  "a10797b4bd5f2d84cf94": [
+   "apps/py4gw/widgets/character/titles/any_title/reputation/heroes/widget.py::_near_exit_gate",
+   "apps/py4gw/widgets/character/titles/any_title/reputation/multibox/widget.py::_near_exit_gate"
+  ],
+  "e6aa993b1eda365e1b90": [
+   "apps/py4gw/widgets/character/titles/any_title/reputation/heroes/widget.py::_near_exit_gate._near_exit",
+   "apps/py4gw/widgets/character/titles/any_title/reputation/multibox/widget.py::_near_exit_gate._near_exit"
+  ],
+  "491871bcee0d3f6ecf8e": [
+   "apps/py4gw/widgets/character/titles/any_title/reputation/heroes/widget.py::_stats_accounts",
+   "apps/py4gw/widgets/character/titles/any_title/reputation/multibox/widget.py::_stats_accounts"
+  ],
+  "1b1866eef420d12e1781": [
+   "apps/py4gw/widgets/character/titles/any_title/reputation/heroes/widget.py::draw_settings_tab",
+   "apps/py4gw/widgets/character/titles/any_title/reputation/multibox/widget.py::draw_settings_tab"
+  ],
+  "96f6e2350a5252adb945": [
+   "apps/py4gw/widgets/character/titles/legendary_defender_of_ascalon/widget.py::Survivor",
+   "apps/py4gw/widgets/character/titles/legendary_defender_of_ascalon/widget.py::Survivor_Hamnet"
+  ],
+  "f27d5937ac0455d4bf73": [
+   "apps/py4gw/widgets/endgame/dungeons/bogroot_growths/botting/widget.py::_accumulate_gb",
+   "apps/py4gw/widgets/endgame/dungeons/shards_of_orr/botting/widget.py::_accumulate_gb"
+  ],
+  "2ed462781b82a6576d68": [
+   "apps/py4gw/widgets/endgame/dungeons/bogroot_growths/botting/widget.py::_coro_deposit_crafting_materials_to_storage",
+   "apps/py4gw/widgets/endgame/dungeons/shards_of_orr/botting/widget.py::_coro_deposit_crafting_materials_to_storage"
+  ],
+  "50283ea3c5685f5bef89": [
+   "apps/py4gw/widgets/endgame/dungeons/bogroot_growths/botting/widget.py::_coro_sell_nonsalvageable_golds",
+   "apps/py4gw/widgets/endgame/dungeons/shards_of_orr/botting/widget.py::_coro_sell_nonsalvageable_golds"
+  ],
+  "57ee43a569cc42fa4303": [
+   "apps/py4gw/widgets/endgame/dungeons/bogroot_growths/botting/widget.py::_coro_sell_rare_mats_at_trader",
+   "apps/py4gw/widgets/endgame/dungeons/shards_of_orr/botting/widget.py::_coro_sell_rare_mats_at_trader"
+  ],
+  "e0ce2023c969c4837304": [
+   "apps/py4gw/widgets/endgame/dungeons/bogroot_growths/botting/widget.py::_coro_sell_scrolls",
+   "apps/py4gw/widgets/endgame/dungeons/shards_of_orr/botting/widget.py::_coro_sell_scrolls"
+  ],
+  "6ee4291fa7730d1f49b0": [
+   "apps/py4gw/widgets/endgame/dungeons/bogroot_growths/botting/widget.py::_gh_merchant_setup._dispatch_to_alts",
+   "apps/py4gw/widgets/endgame/dungeons/shards_of_orr/botting/widget.py::_gh_merchant_setup._dispatch_to_alts"
+  ],
+  "b4bfb89a36b6a867ac3b": [
+   "apps/py4gw/widgets/endgame/dungeons/bogroot_growths/botting/widget.py::_gh_merchant_setup._wait_for_alt_dispatch_completion",
+   "apps/py4gw/widgets/endgame/dungeons/shards_of_orr/botting/widget.py::_gh_merchant_setup._wait_for_alt_dispatch_completion"
+  ],
+  "d624a48c0e062073c759": [
+   "apps/py4gw/widgets/endgame/dungeons/bogroot_growths/botting/widget.py::_on_party_wipe.pick_nearest_anchor",
+   "apps/py4gw/widgets/endgame/dungeons/shards_of_orr/botting/widget.py::_on_party_wipe.pick_nearest_anchor"
+  ],
+  "e84e2fd7ec0b9ad70037": [
+   "apps/py4gw/widgets/endgame/dungeons/bogroot_growths/botting/widget.py::_request_alt_salvage_kit_counts",
+   "apps/py4gw/widgets/endgame/dungeons/shards_of_orr/botting/widget.py::_request_alt_salvage_kit_counts"
+  ],
+  "3508215687d6fc275507": [
+   "apps/py4gw/widgets/endgame/dungeons/bogroot_growths/botting/widget.py::_resign_all_to_outpost_before_merchant",
+   "apps/py4gw/widgets/endgame/dungeons/shards_of_orr/botting/widget.py::_resign_all_to_outpost_before_merchant"
+  ],
+  "42fed874ae0b520dfb63": [
+   "apps/py4gw/widgets/endgame/dungeons/bogroot_growths/botting/widget.py::debug_item_signature",
+   "apps/py4gw/widgets/endgame/dungeons/shards_of_orr/botting/widget.py::debug_item_signature"
+  ],
+  "32978d564c0684c36a7f": [
+   "apps/py4gw/widgets/endgame/dungeons/bogroot_growths/botting/widget.py::wait_for_map_change",
+   "apps/py4gw/widgets/endgame/dungeons/shards_of_orr/botting/widget.py::wait_for_map_change"
+  ],
+  "dcecfc744f10c5be4d5c": [
+   "apps/py4gw/widgets/items/trading/merchant_rules/widget.py::MerchantRulesWidget._disable_multibox_hero_ai_options",
+   "apps/py4gw/widgets/system/messaging/widget.py::DisableHeroAIOptions"
+  ],
+  "ddb34733cde9a73ca8d6": [
+   "apps/py4gw/widgets/items/trading/merchant_rules/widget.py::MerchantRulesWidget._enable_multibox_hero_ai_options",
+   "apps/py4gw/widgets/system/messaging/widget.py::EnableHeroAIOptions"
+  ],
+  "06ae32aff4c3eec0569a": [
+   "apps/py4gw/widgets/system/developer/_examples/api_demo/map_demo.py::draw_mini_map_tab.DrawFlagAll",
+   "apps/py4gw/widgets/system/developer/_examples/api_demo/map_demo.py::draw_mini_map_tab.DrawFlagAll",
+   "apps/py4gw/widgets/system/developer/_examples/api_demo/map_demo.py::draw_mission_map_tab.DrawFlagAll",
+   "apps/py4gw/widgets/system/developer/_examples/api_demo/map_demo.py::draw_mission_map_tab.DrawFlagAll"
+  ],
+  "117db2320a54a95bfdfb": [
+   "apps/py4gw/widgets/system/messaging/widget.py::MerchantItems._extra_data",
+   "apps/py4gw/widgets/system/messaging/widget.py::MerchantMaterials._extra_data"
+  ]
+ },
+ "imports": [
+  "apps/py4gw/engine/basics/BehaviorTree.py -> apps/py4gw/engine/basics/ui/imgui/IconsFontAwesome5.py",
+  "apps/py4gw/engine/basics/BehaviorTree.py -> apps/py4gw/engine/game/Agent.py",
+  "apps/py4gw/engine/basics/BehaviorTree.py -> apps/py4gw/engine/game/Player.py",
+  "apps/py4gw/engine/basics/FSM.py -> apps/py4gw/engine/systems/global_cache/__init__.py",
+  "apps/py4gw/engine/basics/MultiThreading.py -> apps/py4gw/engine/game/Map.py",
+  "apps/py4gw/engine/basics/Utils.py -> apps/py4gw/engine/game/Agent.py",
+  "apps/py4gw/engine/basics/Utils.py -> apps/py4gw/engine/game/Map.py",
+  "apps/py4gw/engine/basics/Utils.py -> apps/py4gw/engine/game/Player.py",
+  "apps/py4gw/engine/basics/Utils.py -> apps/py4gw/engine/game/Skill.py",
+  "apps/py4gw/engine/basics/Utils.py -> apps/py4gw/engine/game/native/context/WorldContext.py",
+  "apps/py4gw/engine/basics/Utils.py -> apps/py4gw/engine/systems/global_cache/__init__.py",
+  "apps/py4gw/engine/basics/VectorFields.py -> apps/py4gw/engine/game/Agent.py",
+  "apps/py4gw/engine/game/Map.py -> apps/py4gw/engine/basics/ui/Overlay.py",
+  "apps/py4gw/engine/game/Map.py -> apps/py4gw/engine/systems/game_checks/Checks.py",
+  "apps/py4gw/engine/game/Map.py -> apps/py4gw/engine/systems/global_cache/__init__.py",
+  "apps/py4gw/engine/game/Party.py -> apps/py4gw/engine/systems/system_settings/name_obfuscation/resolve.py",
+  "apps/py4gw/engine/game/native/methods/MapMethods.py -> apps/py4gw/engine/game/UIManager.py",
+  "apps/py4gw/engine/game/native/methods/PlayerMethods.py -> apps/py4gw/engine/game/Agent.py",
+  "apps/py4gw/engine/game/native/methods/PlayerMethods.py -> apps/py4gw/engine/game/UIManager.py",
+  "apps/py4gw/engine/systems/game_checks/Agents.py -> apps/py4gw/engine/bot_building/steps/Party.py",
+  "apps/py4gw/engine/systems/hero_ai/follow/smart_unstuck.py -> apps/py4gw/engine/bot_building/steps/behaviour_trees/BehaviourTrees.py",
+  "apps/py4gw/engine/systems/hero_ai/ui.py -> apps/py4gw/engine/bot_building/botting_tree/services.py",
+  "apps/py4gw/engine/systems/hero_ai/ui.py -> apps/py4gw/engine/bot_building/steps/behaviour_trees/consumables.py",
+  "apps/py4gw/engine/systems/hero_ai/ui.py -> apps/py4gw/engine/bot_building/steps/behaviour_trees/shared.py",
+  "apps/py4gw/engine/systems/map_overlay/interaction.py -> apps/py4gw/engine/bot_building/botting_tree/BottingTree.py",
+  "apps/py4gw/engine/systems/map_overlay/interaction.py -> apps/py4gw/engine/bot_building/steps/behaviour_trees/BehaviourTrees.py",
+  "apps/py4gw/engine/systems/system_settings/inventory/controller.py -> apps/py4gw/engine/bot_building/steps/behaviour_trees/items.py",
+  "apps/py4gw/engine/systems/system_settings/salvage/controller.py -> apps/py4gw/engine/bot_building/steps/behaviour_trees/BehaviourTrees.py",
+  "apps/py4gw/engine/systems/system_settings/salvage/controller.py -> apps/py4gw/engine/bot_building/steps/behaviour_trees/items.py"
+ ],
+ "names": []
+}

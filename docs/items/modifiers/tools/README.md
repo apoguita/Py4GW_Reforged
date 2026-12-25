@@ -8,9 +8,9 @@ Read `../README.md` and the relevant research record before running a tool.
   widgets.
 - `game-mod-table-named.txt` and `game-mod-tables-resolved.txt` are live
   outputs of the `Dump Named Mod Table` and `Resolve Mod Tables` debug
-  widgets (`Widgets/Coding/Debug/Py4GW/`); they regenerate on every run and
+  widgets (`apps/py4gw/widgets/system/developer/debug/`); they regenerate on every run and
   are read by `format_catalogs.py` and the naming records.
-- `../../archive/items/modifiers/tools/` preserves the superseded generated
+- `docs/archive/items/modifiers/tools/` preserves the superseded generated
   tables and the broken `build_master_mod_list.py` (its input module was
   removed).
 

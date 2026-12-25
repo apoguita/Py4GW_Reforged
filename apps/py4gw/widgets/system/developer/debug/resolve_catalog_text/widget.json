@@ -1,0 +1,12 @@
+{
+  "id": "resolve_catalog_text",
+  "name": "Resolve Catalog Text",
+  "category": "Coding",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "Look up the in-game text of the item catalog and save it.",
+  "replaces": [
+    "Coding/Debug/Py4GW/Resolve Catalog Text.py"
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "id": "briahns_guidance",
+  "name": "Briahn's Guidance",
+  "category": "Automation",
+  "authors": [
+    "Icefox"
+  ],
+  "description": "Multi-account bot to farm Briahn's Guidance.",
+  "details": {
+    "Requirements": [
+      "6-8 well-geared accounts",
+      "Hero AI widget enabled on all accounts",
+      "Launch the script on the party leader only"
+    ],
+    "Notes": [
+      "Designed for Normal Mode (NM) for faster and easy run, but can be change editing True or False in the code."
+    ],
+    "Credits": [
+      "Developed by Mark"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Briahn's Guidance.png",
+  "replaces": [
+    "Automation/Bots/Farmers/Weapons/Green_Unique/Shield/Briahns Guidance.py"
+  ]
+}

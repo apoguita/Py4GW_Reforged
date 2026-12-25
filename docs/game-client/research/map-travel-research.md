@@ -612,5 +612,5 @@ The client sends the **same CToS packets** for both owned and unowned travel. Th
 | `Py4GW_Reforged_Native\src\GW\stoc\` (legacy cross-ref: `Py4GW\vendor\gwca\Source\StoCMgr.cpp`) | Packet dispatch, callback registration |
 | `Py4GW\src\Py4GW_UI.cpp` | Python bindings for travel debug, redirect logs |
 | `Py4GW_python_files\GodTools.py` | Test harness, packet capture, probe launcher |
-| `Py4GW_python_files\Py4GWCoreLib\native_src\methods\MapTravelBypassMethods.py` | G8 prototype (send_ready_to_play, force_spawn) |
+| `Py4GW_python_files\Py4GWCoreLib\native\methods\MapTravelBypassMethods.py` | G8 prototype (send_ready_to_play, force_spawn) |
 | `Py4GW_python_files\docs\game-client\research\map-travel-research.md` | This document |

@@ -1,0 +1,17 @@
+{
+  "id": "modular_tester",
+  "name": "Modular Tester",
+  "category": "Automation",
+  "authors": [
+    "Robin Verdingh"
+  ],
+  "description": "Run one canonical modular JSON recipe through the BT compiler. Use this for checking a newly recorded bot before adding it to a campaign.",
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Route Planner.png",
+  "tags": [
+    "Automation",
+    "modular_bot"
+  ],
+  "replaces": [
+    "Automation/modular/Modular Tester.py"
+  ]
+}

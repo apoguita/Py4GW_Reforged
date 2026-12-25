@@ -15,7 +15,7 @@ transient live evidence, not a committed authority; they regenerate on every
 run and should not be treated as durable records.
 
 The superseded exploratory probe scripts and earlier captured logs are
-preserved under `../../archive/ui/research/probes/`.
+preserved under `docs/archive/ui/research/probes/`.
 
 These artifacts are not a test suite. Validate any conclusion against the
 current Reforged Native implementation and a live injected client.

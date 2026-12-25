@@ -1,0 +1,13 @@
+{
+  "id": "mount_qinkai",
+  "name": "Mount Qinkai (Vanquish)",
+  "category": "Automation",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "Vanquish Mount Qinkai over and over with heroes or a multibox party, and donate the Luxon faction.",
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Vanquish - Mount Qinkai.png",
+  "replaces": [
+    "Automation/Bots/Vanquish/Factions/The Jade Sea/Mount Qinkai.py"
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "id": "eye_of_argon",
+  "name": "Eye of Argon",
+  "category": "Automation",
+  "authors": [
+    "Eduard Hernandez"
+  ],
+  "description": "Farm the Eye of Argon shield with a multibox party.",
+  "details": {
+    "Requirements": [
+      "Sunspear Sanctuary outpost"
+    ],
+    "Credits": [
+      "Developed by Aura"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Eye_of_Argon.png",
+  "replaces": [
+    "Automation/Bots/Farmers/Weapons/Green_Unique/Shield/Eye of Argon.py"
+  ]
+}

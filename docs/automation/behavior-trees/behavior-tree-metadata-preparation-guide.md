@@ -1,7 +1,7 @@
 # BehaviorTree Metadata Preparation Guide
 
 This document records the conventions and decisions used to prepare
-`Py4GWCoreLib/py4gwcorelib_src/BehaviorTree.py` as a discovery source for the
+`apps/py4gw/engine/basics/BehaviorTree.py` as a discovery source for the
 future wizard/configurator system.
 
 The goal of this preparation work was not to redesign the runtime. The goal was

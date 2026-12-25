@@ -1,0 +1,13 @@
+{
+  "id": "outpost_runner_v1",
+  "name": "Outpost Runner v1",
+  "category": "Automation",
+  "authors": [
+    "aC"
+  ],
+  "description": "Run a character to new outposts. Older version of Outpost Runner v2.",
+  "icon": "apps/py4gw/engine/basics/assets/textures/Skill_Icons/[1543] - Pious Haste.jpg",
+  "replaces": [
+    "Automation/Bots/Runners/Outpostrunner v1.0.py"
+  ]
+}

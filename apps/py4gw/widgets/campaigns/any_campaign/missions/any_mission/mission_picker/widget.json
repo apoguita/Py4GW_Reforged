@@ -1,0 +1,14 @@
+{
+  "id": "missions",
+  "name": "Missions",
+  "category": "Automation",
+  "authors": [
+    "Robin Verdingh",
+    "ig354sell"
+  ],
+  "description": "Pick a mission and the bot plays it.",
+  "icon": "icon.png",
+  "replaces": [
+    "Automation/Bots/Missions/Factions/Vizunah Square.py"
+  ]
+}

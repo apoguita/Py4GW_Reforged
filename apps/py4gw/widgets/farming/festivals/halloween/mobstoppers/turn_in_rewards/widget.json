@@ -1,0 +1,9 @@
+{
+  "id": "halloween_reward_turn_in",
+  "name": "Halloween Reward Turn In",
+  "category": "Automation",
+  "authors": [
+    "BeardedStone"
+  ],
+  "description": "Take the Mobstopper quest from the Steward in Lion's Arch and turn Mobstoppers in for rewards."
+}

@@ -1,0 +1,9 @@
+{
+  "id": "location_recorder",
+  "name": "Location Recorder",
+  "category": "Coding",
+  "authors": [
+    "Mark"
+  ],
+  "description": "Record your position with a note."
+}

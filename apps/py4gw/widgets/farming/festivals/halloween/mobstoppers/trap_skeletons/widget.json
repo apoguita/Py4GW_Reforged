@@ -1,0 +1,9 @@
+{
+  "id": "skeleton_collector",
+  "name": "Skeleton Collector",
+  "category": "Automation",
+  "authors": [
+    "BeardedStone"
+  ],
+  "description": "Trap Underworld skeletons in Mobstoppers with a multibox party, for the Halloween quest \"Every Bit Helps\"."
+}

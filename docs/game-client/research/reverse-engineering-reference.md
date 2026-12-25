@@ -32,7 +32,7 @@ Do the *understanding* on `/Gw.wasm`; enter the stripped `/Gw.exe` only to pin t
 |-------|----------|---------|-----------|
 | **C++ (Reforged Native)** — *current backend* | `Py4GW_Reforged_Native\src\GW\`, `include\GW\`, `offsets\*.json` | Migrated managers + JSON-resolved runtime addresses. Replaces GWCA. | pattern `Resolve*`, hooks, `GW::<module>` structs |
 | **C++ (legacy GWCA)** — *cross-reference only* | `Py4GW\vendor\gwca\` | Original GWCA source: historical technique + canonical function nomenclature | `Scanner::Find*`, hooks, structs |
-| **Python/Native** | `Py4GWCoreLib\native_src\` | Python port of native primitives | `NativeFunction`, `PlayerMethods`, `Scanner` |
+| **Python/Native** | `apps\py4gw\engine\game\native\` | Python port of native primitives | `NativeFunction`, `PlayerMethods`, `Scanner` |
 | **Ghidra** | MCP bridge (2 programs loaded) | Static analysis of Gw.exe + Gw.wasm | `mcp__ghidra__*` tools over MCP |
 
 ### C++ Source Layout (current: Reforged Native)
@@ -362,7 +362,7 @@ kSendDialog       = 0x30000016  # dialog_id (internal)
 
 ### Complete GWCA UIMessage Catalog
 
-The authoritative enum is at `Py4GW\vendor\gwca\Include\GWCA\Managers\UIMgr.h:294` (~120 entries). The Python port is at `Py4GWCoreLib\enums_src\UI_enums.py`.
+The authoritative enum is at `Py4GW\vendor\gwca\Include\GWCA\Managers\UIMgr.h:294` (~120 entries). The Python port is at `apps\py4gw\engine\game_data\ui_enums.py`.
 
 ### UI Message Infrastructure Functions
 
@@ -438,10 +438,10 @@ Use that file for:
 - packet dump tooling and its current limitations
 
 Keep this file as the high-level entry point; put future sniffer-specific detail in the dedicated sniffer reference instead.
-- `Py4GWCoreLib/PacketSniffer.py`
-- `Py4GWCoreLib/PacketSniffer.py`
+- `apps/py4gw/engine/game/native/PacketSniffer.py`
+- `apps/py4gw/engine/game/native/PacketSniffer.py`
 - `capture_name_surfaces.py`
-- `Widgets/Coding/Debug/Guild Wars/PacketSnifferTester.py`
+- `apps/py4gw/widgets/system/developer/debug/packet_sniffer_tester/widget.py`
 
 ### FrApi Function Mapping (Updated 2026-06-03)
 
@@ -510,7 +510,7 @@ program `/Gw.exe (06-14)`. Consumers live in `include/py_ui.h`; the authoritativ
 
 ### What happens when you call `PlayerMethods.InteractAgent(agent_id, call_target=True)`
 
-1. **Python** ([PlayerMethods.py:87](Py4GW_python_files/Py4GWCoreLib/native_src/methods/PlayerMethods.py:87)):
+1. **Python** ([PlayerMethods.py:87](Py4GW_python_files/Py4GWCoreLib/native/methods/PlayerMethods.py:87)):
    - Gets agent by ID, determines `WorldActionId` from type + allegiance
    - Sends `kSendWorldAction` UI message with `[action_id, agent_id, call_target]`
 
@@ -573,7 +573,7 @@ Use string anchoring (see cpp-wasm-mapping.md) or byte patterns.
 
 ### Step 4: Add to Python
 
-In the appropriate file under `Py4GWCoreLib/native_src/methods/`:
+In the appropriate file under `apps/py4gw/engine/game/native/methods/`:
 
 ```python
 MyFunc = NativeFunction(
@@ -597,13 +597,13 @@ MyFunc = NativeFunction.from_address(
 
 ### Step 5: Create high-level wrapper
 
-In the corresponding `Py4GWCoreLib/*.py` file, wrap the native call through `Game.enqueue()`.
+In the corresponding `apps/py4gw/engine/game/*.py` file, wrap the native call through `Game.enqueue()`.
 
 ---
 
 ## 7. Scanner API Reference
 
-### Python Scanner (`Py4GWCoreLib/Scanner.py`)
+### Python Scanner (`apps/py4gw/engine/game/native/Scanner.py`)
 
 ```python
 Scanner.FindAssertion(file, expression, line, offset) → address or None
@@ -790,7 +790,7 @@ The resolution logic was consolidated into shared helpers in `py_ui.h`:
 - **`ResolveCreateEncodedText()`** — single shared resolver for `Ui_CreateEncodedText` with prologue validation.
 - **`ResolveSetFrameText()`** — shared helper for DevText call-site derived `Ui_SetFrameText`.
 
-All hardcoded address comments in `py_ui.h` were removed. All missing bindings added to `stubs/PyUIManager.pyi`.
+All hardcoded address comments in `py_ui.h` were removed. All missing bindings added to `apps/py4gw/engine/game/native/stubs/PyUIManager.pyi`.
 
 ### Complete investigation in:
 - `docs/archive/ui/research/title-rendering-research.md` — all 11 failed approaches + working solution
@@ -941,10 +941,10 @@ All additional operations missing from DevText's minimal setup.
 ### Implementation Reference
 
 Python repo (`Py4GW_python_files\`):
-- `Py4GWCoreLib/native_src/internals/prototypes.py` — added `U32_U32_U32_U32_U32_U32` and `U32_U32_U32_U32` prototypes
-- `Py4GWCoreLib/native_src/methods/PlayerMethods.py` — added `CtlFrameListCreateItem_Func` and `FrameNewSubclass_Func` NativeFunctions
-- `Py4GWCoreLib/GWUI.py` — complete rewrite (204 lines): `CreateScrollableContent`, `AddTextItem`, `CreateScrollableWindow`, `_encode_text_literal`, `_resolve_text_label_callback`
-- `stubs/PyUIManager.pyi` — type stubs for 5 new C++ bindings
+- `apps/py4gw/engine/game/native/internals/prototypes.py` — added `U32_U32_U32_U32_U32_U32` and `U32_U32_U32_U32` prototypes
+- `apps/py4gw/engine/game/native/methods/PlayerMethods.py` — added `CtlFrameListCreateItem_Func` and `FrameNewSubclass_Func` NativeFunctions
+- `apps/py4gw/engine/game/GWUI.py` — complete rewrite (204 lines): `CreateScrollableContent`, `AddTextItem`, `CreateScrollableWindow`, `_encode_text_literal`, `_resolve_text_label_callback`
+- `apps/py4gw/engine/game/native/stubs/PyUIManager.pyi` — type stubs for 5 new C++ bindings
 - `UI_RE/window_contents_test.py` — 249-line test widget
 
 C++ repo (`Py4GW\`):
@@ -1190,10 +1190,10 @@ GameContext (root pointer table, 0x5C)
 
 ### Python Facade Layer
 
-The `GWContext` class in `Py4GWCoreLib/Context.py` provides typed accessors:
+The `GWContext` class in `apps/py4gw/engine/game/native/context/Context.py` provides typed accessors:
 
 ```python
-from Py4GWCoreLib.Context import GWContext
+from py4gw.engine.game.native.context.Context import GWContext
 
 char_ctx = GWContext.Char.GetContext()       # → CharContextStruct | None
 world_ctx = GWContext.World.GetContext()     # → WorldContextStruct | None
@@ -1258,9 +1258,9 @@ authoritative.
 
 | Layer | Path |
 |-------|------|
-| Python contexts | `Py4GWCoreLib/native_src/context/*.py` |
-| Python context type stubs | `Py4GWCoreLib/native_src/context/*.pyi` |
-| Python facade | `Py4GWCoreLib/Context.py` |
+| Python contexts | `apps/py4gw/engine/game/native/context/*.py` |
+| Python context type stubs | `apps/py4gw/engine/game/native/context/*.pyi` |
+| Python facade | `apps/py4gw/engine/game/native/context/Context.py` |
 | C++ context headers | `Py4GW\vendor\gwca\Include\GWCA\Context\*.h` |
 | C++ map manager contexts | `Py4GW\vendor\gwca\Include\GWCA\Managers\MapMgr.h` |
 
@@ -1664,7 +1664,7 @@ MissionCliGameRedirectMission(gameType, EMission, ETerritory, district, ELanguag
 ### Simplest Call — Sentinel Territory Path
 
 ```python
-from Py4GWCoreLib.native_src.internals.native_function import NativeFunction
+from py4gw.engine.game.native.internals.native_function import NativeFunction
 
 Travel = NativeFunction.from_address(
     name="MissionCliGameRedirectMission",
@@ -1837,7 +1837,7 @@ This does not yet name the exact caller that emits `0x0088`, but it does elimina
 - `Py4GW\vendor\gwca\Include\GWCA\Managers\MapMgr.h` — ObserverJoinResult/LogEntry structs (lines 383-404)
 - `Py4GW\src\Py4GW_UI.cpp` — Python bindings (observer_join, get_observer_join_status, etc.)
 - `Py4GW_python_files\GodTools.py` — UI section and log display
-- `Py4GWCoreLib/native_src/methods/MapTravelBypassMethods.py` — Python-side G8 prototype; keep for reference only, not as the primary implementation home
+- `apps/py4gw/engine/game/native/methods/MapTravelBypassMethods.py` — Python-side G8 prototype; keep for reference only, not as the primary implementation home
 
 ### Key Globals
 
@@ -1864,7 +1864,7 @@ For this project, the intended ownership is:
   - start tests
   - display counters, logs, packet summaries
   - no primary bypass logic
-- **`Py4GWCoreLib/native_src` is not the right primary home for this handover work**
+- **`apps/py4gw/engine/game/native` is not the right primary home for this handover work**
   - direct memory writes and packet-driving helpers there are difficult to audit
   - they duplicate logic that should remain centralized in `MapMgr.cpp`
 
@@ -1874,7 +1874,7 @@ Concrete implication:
   - `Py4GW\vendor\gwca\Source\MapMgr.cpp`
   - `Py4GW\vendor\gwca\Include\GWCA\Managers\MapMgr.h`
   - then exported upward through `Py4GW\src\Py4GW_UI.cpp`
-- avoid expanding `Py4GWCoreLib/native_src/methods/MapTravelBypassMethods.py` beyond archival/prototype reference value
+- avoid expanding `apps/py4gw/engine/game/native/methods/MapTravelBypassMethods.py` beyond archival/prototype reference value
 
 Working rule:
 

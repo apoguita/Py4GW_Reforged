@@ -9,10 +9,9 @@ game client.
 DLL that publishes the `Py*` modules).
 
 > Status: **replacement built.** The build plan completed with 44 sections
-> registered (see `archive/build-plan.md`); the current build's surface and
+> registered (see `docs/archive/validation/demo/build-plan.md`); the current build's surface and
 > the pending re-engineer proposal live in `research/`. The pre-build
-> analysis and inventory records are historical evidence preserved under
-> `archive/`.
+> analysis and inventory records are historical evidence preserved in git history under `docs/archive/`.
 
 ## Live references
 
@@ -28,7 +27,7 @@ DLL that publishes the `Py*` modules).
 ## Archived analysis (historical evidence)
 
 The pre-build analysis and plan are preserved under
-[`../../archive/validation/demo/`](../../archive/validation/demo/):
+`docs/archive/validation/demo/`:
 v1/v2 inventories, the coverage matrix, backend and C++-binding inventories,
 reusable-script harvest list, the completed build plan, gaps analysis, and
 transitional debug notes. Read them for the history of how the replacement

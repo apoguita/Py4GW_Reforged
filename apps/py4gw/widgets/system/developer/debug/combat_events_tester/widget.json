@@ -1,0 +1,25 @@
+{
+  "id": "combat_events_tester",
+  "name": "Combat Events Tester",
+  "category": "Coding",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "An advanced visualization and debugging tool for the Combat Events system. It monitors real-time combat data, including skill casting, damage tracking, and agent state transitions for players and NPCs.",
+  "details": {
+    "Features": [
+      "Event Log: Live feed of combat actions (Damage, Heals, Skill start/end)",
+      "Damage Tracker: Detailed breakdown of DPS/HPS by skill and target",
+      "State Queries: Real-time inspection of Casting, Attacking, and Aftercast states",
+      "Skill Recharges: Global tracking of skill cooldowns for any agent in range",
+      "API Reference: Demonstrates standard patterns for implementing combat logic"
+    ],
+    "Credits": [
+      "Developed by HamsterSerious"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Combat.png",
+  "replaces": [
+    "Coding/Debug/Guild Wars/CombatEventsTester.py"
+  ]
+}

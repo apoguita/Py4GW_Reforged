@@ -1,0 +1,26 @@
+{
+  "id": "exuros_will",
+  "name": "Exuro's Will",
+  "category": "Automation",
+  "authors": [
+    "Icefox"
+  ],
+  "description": "Multi-account bot to farm Exuro's Will weapon.",
+  "details": {
+    "Requirements": [
+      "6-8 well-geared accounts",
+      "Hero AI widget enabled on all accounts",
+      "Launch the script on the party leader only"
+    ],
+    "Notes": [
+      "Designed for Normal Mode (NM) for faster and easy run, but can be change editing True or False in the code."
+    ],
+    "Credits": [
+      "Developed by LeZgw"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Exuro's Will.png",
+  "replaces": [
+    "Automation/Bots/Farmers/Weapons/Green_Unique/Staff/Exuro's Will.py"
+  ]
+}

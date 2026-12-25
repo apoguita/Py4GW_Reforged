@@ -1,0 +1,13 @@
+{
+  "id": "tonic_helper",
+  "name": "Eat Tonic on Map Load",
+  "category": "Guild Wars",
+  "authors": [
+    "Alice"
+  ],
+  "description": "Automatically eats an everlasting tonic as you load the map you enter.",
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Pycons.png",
+  "replaces": [
+    "Guild Wars/TonicHelper.py"
+  ]
+}

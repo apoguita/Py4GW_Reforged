@@ -9,8 +9,9 @@ runtime observation remain authoritative.
 
 ## Topics
 
-- [Archive](archive/README.md): the single home for retired documents,
-  indexed by topic and reason.
+- [Where things live](where-things-live.md): the place of every widget, build and
+  shared file.
+- [Catalogue](CATALOGUE.md): every widget and shared module, generated from the code.
 - [Py4GW AI guidance](py4gw-ai/README.md): ApoBot instructions, skills, and
   agent-workflow context.
 - [Architecture](architecture/README.md): project model, decisions, and

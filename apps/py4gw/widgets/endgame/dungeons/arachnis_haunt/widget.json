@@ -1,0 +1,33 @@
+{
+  "id": "arachnis_haunt_bt",
+  "name": "Arachni's Haunt BT",
+  "category": "Automation",
+  "authors": [
+    "sky51100"
+  ],
+  "description": "A multibox BottingTree dungeon run for Arachni's Haunt. Travels from Rata Sum through Magus Stones, takes Scrambled Reinforcements and clears both dungeon levels, handling the environmental puzzles before the final chest and quest reward.",
+  "details": {
+    "Features": [
+      "Automates the Magus Stones approach and the complete two-level Arachni route.",
+      "Handles the Asura Flame Staff, web crossings, Spider Eggs, dungeon locks and the final encounter.",
+      "Supports multibox party setup, quest dialogs and step-based dungeon progression.",
+      "Offers Normal/Hard Mode, consets, PCons, independent morale items and summoning stones.",
+      "Integrates configurable per-item restock and multibox MerchantRules inventory maintenance.",
+      "Tracks run and floor timings and Insectoid Scythe drops across accounts.",
+      "Completes Hixx's reward flow and prepares for another run."
+    ],
+    "Credits": [
+      "Arachni's Haunt BottingTree implementation and multibox automation: Sky.",
+      "Built on Py4GW and the BottingTree framework by Apo and contributors."
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/arachni2.png",
+  "tags": [
+    "Arachni's Haunt",
+    "Dungeon",
+    "Asura Flame Staff"
+  ],
+  "replaces": [
+    "Automation/Bots/Missions/Dungeons/Arachnis Haunt BT.py"
+  ]
+}

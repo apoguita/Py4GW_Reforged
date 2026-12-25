@@ -46,7 +46,7 @@ Before starting, ensure you have:
 | Resource | Path | Role |
 |----------|------|------|
 | **C++ context headers** | `Py4GW_Reforged_Native\include\GW\context\` (legacy cross-ref: `Py4GW\vendor\gwca\Include\GWCA\Context\`) | Current (possibly wrong) struct definitions |
-| **Python ctypes structs** | `Py4GWCoreLib\native_src\context\` | Python-facing struct definitions (may differ from C++) |
+| **Python ctypes structs** | `apps\py4gw\engine\game\native\context\` | Python-facing struct definitions (may differ from C++) |
 | **C++ context source** | `Py4GW_Reforged_Native\src\GW\context\` (legacy cross-ref: `Py4GW\vendor\gwca\Source\GWCA.cpp`) | Shows how the context pointer is discovered (assertion strings, pattern scans) |
 | **Ghidra WASM** | `/Gw.wasm` (via MCP) | Primary RE target — full debug symbols, all function names |
 | **Ghidra EXE** | `/Gw.exe(Symbols)` (via MCP) | x86 cross-reference — stripped names but cleaner decompiler output |
@@ -571,7 +571,7 @@ Some init values carry semantic meaning:
 
 | Artifact | Path |
 |----------|------|
-| Python struct (final) | `Py4GWCoreLib\native_src\context\PreGameContext.py` |
+| Python struct (final) | `apps\py4gw\engine\game\native\context\PreGameContext.py` |
 | C++ header (final) | `Py4GW_Reforged_Native\include\GW\context\pregame.h` (legacy cross-ref: `Py4GW\vendor\gwca\Include\GWCA\Context\PreGameContext.h`) |
 | C++ access pattern | `Py4GW_Reforged_Native\src\GW\context\` (legacy cross-ref: `Py4GW\vendor\gwca\Source\GWCA.cpp:131-133`) |
 | WASM constructor | `CScene::CScene` @ `ram:80f59983` |

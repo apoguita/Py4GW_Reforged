@@ -88,7 +88,7 @@ exception.
 All paths written in review documents, findings, comments, and examples must
 be repository-relative. Never include a developer’s username, home directory,
 machine-specific drive letter, or absolute local filesystem path. Use paths such
-as `Py4GWCoreLib/BuildMgr.py` or `docs/review.md`.
+as `apps/py4gw/engine/bot_building/build_base/build_mgr.py` or `docs/review.md`.
 
 This guide is especially important for migrations from legacy code, architecture changes, framework replacements, and large refactors presented as “no-op” changes.
 
@@ -204,7 +204,7 @@ Classify the file before naming a destination:
    hand-write a feature-local path. `JsonFactory(name)` owns account-scoped
    storage under `json/<account>/<name>`; `JsonFactory(name, "global")` owns
    shared storage under `json/Global/<name>`.
-2. **Modular behavior-tree recipe:** use `json/modular/<topic>/` only when the
+2. **Modular behavior-tree recipe:** use `apps/py4gw/engine/bot_building/modular/recipes/<topic>/` only when the
    file satisfies the current modular recipe contract and is consumed by the
    modular JSON compiler. A file that merely contains route notes, captures, or
    metadata is not a modular recipe.
@@ -289,8 +289,8 @@ They must not quietly become a second enum by storing an equivalent set of raw
 integer keys or private name-to-value mappings.
 
 For Py4GW game-domain and CoreLib concepts, add or extend the canonical enum
-under `Py4GWCoreLib/enums_src/` and export it through
-`Py4GWCoreLib/enums.py` when it is part of the supported Python surface. Do
+under `apps/py4gw/engine/game_data/` and export it through
+`apps/py4gw/engine/game_data/all_enums.py` when it is part of the supported Python surface. Do
 not define or recreate these identities in a widget, `Sources/` feature
 package, generated catalog, or private loader. A feature-local enum is allowed
 only for implementation state that has no game-domain, persistence, shared
@@ -313,7 +313,7 @@ When a pull request appears to add a catalog, data table, or loader for named
 IDs, review it in this order:
 
 1. Identify the domain identity and locate its canonical enum in
-   `Py4GWCoreLib/enums_src/`. Check `Py4GWCoreLib/enums.py`, stubs, and direct
+   `apps/py4gw/engine/game_data/`. Check `apps/py4gw/engine/game_data/all_enums.py`, stubs, and direct
    callers to establish whether it is public.
 2. Compare the old and new member sets and values. Search the diff for removed
    enum members, new raw integer keys, duplicate `IntEnum` definitions, and

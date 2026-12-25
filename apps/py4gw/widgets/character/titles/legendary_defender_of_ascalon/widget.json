@@ -1,0 +1,13 @@
+{
+  "id": "ldoa",
+  "name": "LDoA (Presearing Leveler)",
+  "category": "Automation",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "Earn the Legendary Defender of Ascalon title by leveling a character to 20 before the Searing.",
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Leveler - Presearing.png",
+  "replaces": [
+    "Automation/Bots/Levelers/Prophecies/Py4GW - LDoA.py"
+  ]
+}

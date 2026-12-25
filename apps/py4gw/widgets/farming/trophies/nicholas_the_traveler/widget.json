@@ -1,0 +1,41 @@
+{
+  "id": "nicholas_manager",
+  "name": "Nicholas Farm Manager",
+  "category": "Automation",
+  "authors": [
+    "sky51100"
+  ],
+  "description": "Farm the trophies that Nicholas the Traveler wants, with a multibox party. Select a trophy farm and the manager handles party setup, farming, combined item counting and supported Nicholas exchange routes.",
+  "details": {
+    "Features": [
+      "118 Nicholas trophy farms in one manager.",
+      "Combined trophy count across the active multibox party.",
+      "One setting defines how many accounts should receive all 5 weekly Gifts.",
+      "Direct, multi-map, complex portal-loop, challenge, dialog and FoW farm flows.",
+      "Shows the required starting outpost for the selected farm.",
+      "Initial farm travel uses a random district, matching the Shards-style setup.",
+      "Each route waypoint is its own recovery step, with map-aware zone transitions.",
+      "Farm resets resign only when needed; portal loops keep a resign fallback.",
+      "Calculates the farming target automatically from the number of gift accounts.",
+      "Automatic multibox conversion for supported collector-backed trophies.",
+      "71 Nicholas exchange routes available."
+    ],
+    "Credits": [
+      "Farm and Nicholas exchange paths: BubbleTea - migrated/adapted from his original Nicholas the Traveler scripts.",
+      "BottingTree manager and multibox integration: Sky."
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Nicholas.png",
+  "tags": [
+    "Nicholas",
+    "Nicholas the Traveler",
+    "Farm"
+  ],
+  "aliases": [
+    "Nicholas Manager",
+    "Nicholas Traveler"
+  ],
+  "replaces": [
+    "Automation/Bots/Farmers/Trophies/Nicholas the Traveler BT/Nicholas Manager.py"
+  ]
+}

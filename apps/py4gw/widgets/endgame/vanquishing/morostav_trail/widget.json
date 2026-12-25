@@ -1,0 +1,13 @@
+{
+  "id": "morostav_trail",
+  "name": "Morostav Trail (Vanquish)",
+  "category": "Automation",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "Vanquish Morostav Trail over and over with a multibox party.",
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Vanquish - Morostav Trail.png",
+  "replaces": [
+    "Automation/Bots/Vanquish/Factions/Echovald Forest/Morostav Trail.py"
+  ]
+}

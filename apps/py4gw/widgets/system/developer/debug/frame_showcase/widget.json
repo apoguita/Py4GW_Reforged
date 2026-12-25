@@ -1,0 +1,25 @@
+{
+  "id": "frame_showcase",
+  "name": "Frame Showcase",
+  "category": "Coding",
+  "authors": [
+    "apoguita"
+  ],
+  "description": "Comprehensive UIManager Feature Explorer & Tester.",
+  "details": {
+    "Features": [
+      "Frame Tree: Hierarchical visualization with search, tooltips, context menus",
+      "UIManager API: Exercise ~110 methods across 12 collapsible sections",
+      "Log Monitor: Diff-based frame/UI message/IO event logs",
+      "Visual Tools: Frame drawing, overlay/popup browsers",
+      "Frame Inspector: Per-frame detail with 105 raw fields, 6 sub-tabs"
+    ],
+    "Credits": [
+      "Developed by Apo"
+    ]
+  },
+  "icon": "apps/py4gw/engine/basics/assets/textures/Module_Icons/Frame Tester.png",
+  "replaces": [
+    "Coding/Debug/Guild Wars/Frame_Showcase.py"
+  ]
+}

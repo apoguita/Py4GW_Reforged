@@ -1,0 +1,19 @@
+{
+  "id": "team_inventory_viewer",
+  "name": "Team Inventory Viewer",
+  "category": "Guild Wars",
+  "authors": [
+    "Mark"
+  ],
+  "description": "This widget allows you to view and search the inventories and storages of all your characters across different accounts. It records item data when you are in outposts and provides a convenient interface to browse through collected items.",
+  "details": {
+    "Features": [
+      "Records inventories and storages of all characters across accounts.",
+      "Provides a searchable interface to quickly find items.",
+      "Displays item icons using model IDs and LootEx textures."
+    ]
+  },
+  "replaces": [
+    "Guild Wars/Items & Loot/TeamInventoryViewer.py"
+  ]
+}
