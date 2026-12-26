@@ -64,13 +64,16 @@ from ...Inventory import Inventory
 from ...Player import Player
 from ...Py4GWcorelib import ConsoleLog, Console
 from ...UIManager import (
+    AnySalvageWindow,
     ExpertSalvageUnidentifiedWindow,
+    LesserSalvageWindow,
+    SalvageConfirmationPopup,
+    SalvageMaterialsDialog,
+    SalvageOptionsWindow,
     UIManager,
 )
-from ...enums_src.Item_enums import Bags, Rarity, SalvageMode
-from ...Item import Bag, Item
-from Sources.frenkeyLib.ItemHandling.Items.item_snapshot import ItemSnapshot
-from Sources.frenkeyLib.ItemHandling.UIManagerExtensions import UIManagerExtensions
+from ...enums_src.Item_enums import INVENTORY_BAGS, Bags, Rarity, SalvageMode
+from ...Item import Item
 from ...enums_src.Model_enums import ModelID
 from ...enums_src.UI_enums import ControlAction
 from ...py4gwcorelib_src.system_settings.loot_filters import LootFilters
@@ -147,6 +150,62 @@ class SalvageKitInfo:
 @dataclass
 class _GeneratorState:
     gen: Generator[None, None, None] | None = None
+
+
+@dataclass(frozen=True)
+class _SalvageTarget:
+    """Live facts BT.Items.SalvageItem reads from one item each tick."""
+
+    item_id: int
+    quantity: int
+    rarity: Rarity
+    is_identified: bool
+    is_salvageable: bool
+    is_inventory_item: bool
+    is_stackable: bool
+    upgrade_slots: frozenset[int]
+
+
+def _read_salvage_target(item_id: int) -> _SalvageTarget | None:
+    """Read the item through PyItem and Item.Mods; None when it no longer exists."""
+    if item_id <= 0:
+        return None
+    instance = Item.item_instance(item_id)
+    if instance is None or int(instance.item_id) <= 0:
+        return None
+    raw_rarity = int(instance.rarity.value) if instance.rarity is not None else 0
+    rarity = Rarity(raw_rarity) if raw_rarity in Rarity._value2member_map_ else Rarity.White
+    return _SalvageTarget(
+        item_id=int(instance.item_id),
+        quantity=int(instance.quantity),
+        rarity=rarity,
+        is_identified=bool(instance.is_identified),
+        is_salvageable=bool(instance.is_salvageable),
+        is_inventory_item=bool(instance.is_inventory_item),
+        is_stackable=bool(Item.Properties.IsStackable(item_id)),
+        upgrade_slots=frozenset(int(slot) for _name, slot in Item.Mods.GetUpgrades(item_id)),
+    )
+
+
+def _salvage_confirm_popup_open() -> bool:
+    return (
+        LesserSalvageWindow.IsOpen()
+        or SalvageMaterialsDialog.IsOpen()
+        or SalvageConfirmationPopup.IsOpen()
+    )
+
+
+def _confirm_salvage_popup() -> bool:
+    """Accept the native salvage window, then answer the open confirm popup."""
+    try:
+        Inventory.inventory_instance().AcceptSalvageWindow()
+    except Exception:
+        pass
+    return (
+        LesserSalvageWindow.Confirm()
+        or SalvageMaterialsDialog.Confirm()
+        or SalvageConfirmationPopup.Confirm()
+    )
 
 
 def _salvage_bag(value: int) -> Bags | None:
@@ -2120,28 +2179,80 @@ class BTItems:
         )
 
     @staticmethod
+    def IdentifyItem(
+        item_id: int,
+        id_kit_id: int | None = None,
+        timeout_ms: int = 2000,
+        aftercast_ms: int = 0,
+    ) -> BehaviorTree.ActionNode:
+        """
+        Build an action node that identifies one inventory item and waits until the game reports it identified.
+
+        Meta:
+          Expose: true
+          Audience: intermediate
+          Display: Identify Item
+          Purpose: Identify one inventory item with an identification kit and confirm the result.
+          UserDescription: Use this when you want a BT step that identifies one known item.
+          Notes: Succeeds at once when the item is already identified or no longer in inventory. Uses id_kit_id when it is a usable kit, otherwise the first ID kit. Fails when no kit is available or the game does not confirm within timeout_ms.
+        """
+        state = {"fired_at": 0.0}
+
+        def _identified_or_gone() -> bool:
+            instance = Item.item_instance(item_id) if item_id > 0 else None
+            if instance is None or int(instance.item_id) <= 0 or not instance.is_inventory_item:
+                return True
+            return bool(instance.is_identified)
+
+        def _kit() -> int:
+            kit_id = int(id_kit_id or 0)
+            if kit_id > 0 and Item.Usage.IsIDKit(kit_id) and int(Item.Usage.GetUses(kit_id)) > 0:
+                return kit_id
+            return int(Inventory.GetFirstIDKit() or 0)
+
+        def _identify(node: BehaviorTree.Node) -> BehaviorTree.NodeState:
+            if _identified_or_gone():
+                state["fired_at"] = 0.0
+                return BehaviorTree.NodeState.SUCCESS
+            now = time.monotonic()
+            if not state["fired_at"]:
+                kit_id = _kit()
+                if kit_id <= 0:
+                    return BehaviorTree.NodeState.FAILURE
+                Inventory.IdentifyItem(item_id, kit_id)
+                state["fired_at"] = now
+                return BehaviorTree.NodeState.RUNNING
+            if (now - state["fired_at"]) * 1000 >= timeout_ms:
+                state["fired_at"] = 0.0
+                return BehaviorTree.NodeState.FAILURE
+            return BehaviorTree.NodeState.RUNNING
+
+        return BehaviorTree.ActionNode(name="Items.IdentifyItem", action_fn=_identify, aftercast_ms=aftercast_ms)
+
+    @staticmethod
     def IdentifyInventoryItems(
         rarities: list[str] | None = None,
         slot_blacklist: list[tuple[int, int]] | None = None,
         per_item_delay_ms: int = 50,
         log: bool = False,
+        item_ids: list[int] | None = None,
+        per_item_timeout_ms: int = 2000,
     ) -> BehaviorTree:
         """
-        Build a tree that identifies every unidentified inventory item matching the rarity filter.
+        Build a tree that identifies the given items, or every unidentified inventory item matching the rarity filter.
 
         Meta:
           Expose: true
           Audience: beginner
           Display: Identify Inventory Items
-          Purpose: Identify every unidentified item currently in inventory bags.
+          Purpose: Identify a list of items, or every unidentified item currently in inventory bags.
           UserDescription: Use this when you want a BT step that runs a full identify pass with no manual item list.
-          Notes: Auto-collects on first tick from Backpack + Belt Pouch + Bag 1 + Bag 2. Defaults to White/Blue/Purple/Gold when rarities is omitted. per_item_delay_ms throttles the packet rate to avoid anti-abuse disconnects.
+          Notes: With item_ids it identifies exactly those items. Without it, auto-collects on first tick from Backpack + Belt Pouch + Bag 1 + Bag 2, defaulting to Blue/Purple/Gold when rarities is omitted. Runs Items.IdentifyItem per item; stops early when no ID kit is left. per_item_delay_ms throttles the packet rate to avoid anti-abuse disconnects.
         """
         active_rarities = set(rarities if rarities is not None else ["Blue", "Purple", "Gold"])
-        state = _GeneratorState()
+        run: dict[str, Any] = {"pending": None, "current": None, "next_at": 0.0, "identified": 0}
 
         def collect_unidentified_ids() -> list[int]:
-            from ...Item import Item
             picked: list[int] = []
             seen: set[int] = set()
             for item_id in GLOBAL_CACHE.Inventory.GetAllInventoryItemIds():
@@ -2161,24 +2272,104 @@ class BTItems:
                 picked.append(item_id)
             return picked
 
+        def _finish() -> BehaviorTree.NodeState:
+            if log and run["identified"] > 0:
+                _log("IdentifyInventoryItems", f"Identified {run['identified']} items.", log=True)
+            run.update(pending=None, current=None, next_at=0.0, identified=0)
+            return BehaviorTree.NodeState.SUCCESS
+
         def tick(node: BehaviorTree.Node) -> BehaviorTree.NodeState:
-            from ..yield_src.items import Items as YieldItems
-            if state.gen is None:
-                item_ids = collect_unidentified_ids()
-                if log:
-                    _log("IdentifyInventoryItems", f"Auto-collected {len(item_ids)} unidentified items.", log=True)
-                if not item_ids:
-                    return BehaviorTree.NodeState.SUCCESS
-                state.gen = YieldItems.IdentifyItemsAndVerify(item_ids, log=log, per_item_delay_ms=per_item_delay_ms)
-            try:
-                next(state.gen)
+            if run["pending"] is None:
+                pending = list(dict.fromkeys(int(i) for i in item_ids)) if item_ids is not None else collect_unidentified_ids()
+                if log and item_ids is None:
+                    _log("IdentifyInventoryItems", f"Auto-collected {len(pending)} unidentified items.", log=True)
+                run["pending"] = pending
+            now = time.monotonic()
+            current = cast(Optional[BehaviorTree.ActionNode], run["current"])
+            if current is None:
+                if now < run["next_at"]:
+                    return BehaviorTree.NodeState.RUNNING
+                pending = cast(list[int], run["pending"])
+                if not pending:
+                    return _finish()
+                current = BTItems.IdentifyItem(pending.pop(0), timeout_ms=per_item_timeout_ms)
+                run["current"] = current
+            result = current.tick()
+            if result == BehaviorTree.NodeState.RUNNING:
                 return BehaviorTree.NodeState.RUNNING
-            except StopIteration:
-                state.gen = None
-                return BehaviorTree.NodeState.SUCCESS
+            run["current"] = None
+            run["next_at"] = now + max(0, per_item_delay_ms) / 1000.0
+            if result == BehaviorTree.NodeState.SUCCESS:
+                run["identified"] += 1
+            elif int(Inventory.GetFirstIDKit() or 0) <= 0:
+                _fail_log("IdentifyInventoryItems", "Out of ID kits.")
+                return _finish()
+            return BehaviorTree.NodeState.RUNNING
 
         return BehaviorTree(
             BehaviorTree.ActionNode(name="IdentifyInventoryItems", action_fn=tick, aftercast_ms=0)
+        )
+
+    @staticmethod
+    def IdentifyAndSalvageBySettings(
+        identify: bool = True,
+        salvage: bool = True,
+        timeout_ms: int = 180000,
+        log: bool = False,
+    ) -> BehaviorTree:
+        """
+        Build a tree that has System Settings identify and then salvage the inventory now, and waits until both finish.
+
+        Meta:
+          Expose: true
+          Audience: beginner
+          Display: Identify And Salvage By Settings
+          Purpose: Run the player's System Settings Identification and Salvage passes at this point of a routine.
+          UserDescription: Use this when your bot should process its loot now; the player's settings decide what is identified, kept and salvaged.
+          Notes: Identification runs first so Salvage sees the newly identified items. Applies the player's rarity toggles, filters, keep list, Bags scope, kit choice and item lease, and runs even when the automatic switches are off. Fails when a pass cannot start or both have not finished within timeout_ms.
+        """
+        steps = [name for name, wanted in (("Identification", identify), ("Salvage", salvage)) if wanted]
+        run: dict[str, Any] = {"index": 0, "requested": False, "deadline": 0.0}
+
+        def _controller(name: str) -> Any:
+            if name == "Identification":
+                from ...py4gwcorelib_src.system_settings.identification import get_controller as identification_controller
+
+                return identification_controller()
+            from ...py4gwcorelib_src.system_settings.salvage import get_controller as salvage_controller
+
+            return salvage_controller()
+
+        def _done(result: BehaviorTree.NodeState) -> BehaviorTree.NodeState:
+            run.update(index=0, requested=False, deadline=0.0)
+            return result
+
+        def tick(node: BehaviorTree.Node) -> BehaviorTree.NodeState:
+            now = time.monotonic()
+            if not run["deadline"]:
+                run["deadline"] = now + max(0, timeout_ms) / 1000.0
+            while run["index"] < len(steps):
+                name = steps[run["index"]]
+                controller = _controller(name)
+                if not run["requested"]:
+                    if not controller.request_pass():
+                        _fail_log("IdentifyAndSalvageBySettings", f"{name} pass could not start: {controller.status()}")
+                        return _done(BehaviorTree.NodeState.FAILURE)
+                    run["requested"] = True
+                    _log("IdentifyAndSalvageBySettings", f"{name} pass requested.", log=log)
+                    return BehaviorTree.NodeState.RUNNING
+                if controller.is_pass_pending():
+                    if now >= run["deadline"]:
+                        _fail_log("IdentifyAndSalvageBySettings", f"{name} pass did not finish within {timeout_ms} ms.")
+                        return _done(BehaviorTree.NodeState.FAILURE)
+                    return BehaviorTree.NodeState.RUNNING
+                _log("IdentifyAndSalvageBySettings", f"{name} pass finished.", log=log)
+                run["index"] += 1
+                run["requested"] = False
+            return _done(BehaviorTree.NodeState.SUCCESS)
+
+        return BehaviorTree(
+            BehaviorTree.ActionNode(name="IdentifyAndSalvageBySettings", action_fn=tick, aftercast_ms=0)
         )
 
     class SavalvageProgress:
@@ -2227,89 +2418,47 @@ class BTItems:
                 return
             PySystem.Console.Log("BTNodes.Items.SalvageItem", message, msg_type)
 
-        def _resolve_preferred_kit(valid_model_ids: tuple[ModelID, ...], tier_checks: tuple[Callable[[int], bool], ...] = ()) -> int:
-            if preferred_kit_id is None or preferred_kit_id <= 0:
-                return 0
+        expert_model_ids = (ModelID.Expert_Salvage_Kit, ModelID.Superior_Salvage_Kit)
+        expert_checks = (Item.Usage.IsExpertSalvageKit,)
+        upgrade_model_ids = (
+            ModelID.Perfect_Salvage_Kit,
+            ModelID.Expert_Salvage_Kit,
+            ModelID.Superior_Salvage_Kit,
+        )
+        upgrade_checks = (Item.Usage.IsPerfectSalvageKit, Item.Usage.IsExpertSalvageKit)
 
-            preferred = ItemSnapshot.from_item_id(preferred_kit_id)
-            if preferred is None or not preferred.is_valid or not preferred.is_salvage_kit or preferred.uses <= 0:
-                return 0
+        def _preferred_kit_fits(valid_model_ids: tuple[ModelID, ...], tier_checks: tuple[Callable[[int], bool], ...] = ()) -> bool:
+            kit_id = int(preferred_kit_id or 0)
+            if kit_id <= 0 or not Item.Usage.IsSalvageKit(kit_id) or int(Item.Usage.GetUses(kit_id)) <= 0:
+                return False
+            return kit_matches_tier(kit_id, int(Item.GetModelID(kit_id)), valid_model_ids, tier_checks)
 
-            return preferred.id if kit_matches_tier(preferred.id, preferred.model_id, valid_model_ids, tier_checks) else 0
-
-        def _get_expert_salvage_kit() -> int:
-            expert_model_ids = (ModelID.Expert_Salvage_Kit, ModelID.Superior_Salvage_Kit)
-            expert_checks = (Item.Usage.IsExpertSalvageKit,)
-            preferred = _resolve_preferred_kit(expert_model_ids, expert_checks)
-            if preferred > 0:
-                return preferred
-
-            inventory_snapshot = ItemSnapshot.get_inventory_snapshot(Bag.Backpack, Bag.Bag_2)
-            expert_kits = [
-                item
-                for bag in inventory_snapshot.values()
-                for item in bag.values()
-                if item is not None
-                and item.is_valid
-                and item.is_salvage_kit
-                and kit_matches_tier(item.id, item.model_id, expert_model_ids, expert_checks)
-            ]
-            if not expert_kits:
-                return 0
-            return min(expert_kits, key=lambda kit: kit.uses).id
-
-        def _get_lesser_salvage_kit() -> int:
-            preferred = _resolve_preferred_kit(lesser_kit_model_ids)
-            if preferred > 0:
-                return preferred
-
-            inventory_snapshot = ItemSnapshot.get_inventory_snapshot(Bag.Backpack, Bag.Bag_2)
-            lesser_kits = [
-                item
-                for bag in inventory_snapshot.values()
-                for item in bag.values()
-                if item is not None
-                and item.is_valid
-                and item.is_salvage_kit
-                and item.model_id in lesser_kit_model_ids
-            ]
-            if not lesser_kits:
-                return 0
-            return min(lesser_kits, key=lambda kit: kit.uses).id
-
-        def _get_upgrade_salvage_kit() -> int:
-            valid_model_ids = (
-                ModelID.Perfect_Salvage_Kit,
-                ModelID.Expert_Salvage_Kit,
-                ModelID.Superior_Salvage_Kit,
+        def _resolve_kit(mode: SalvageMode) -> int:
+            if mode == SalvageMode.LesserCraftingMaterials:
+                fits = _preferred_kit_fits(lesser_kit_model_ids) or (
+                    allow_expert_for_common_materials and _preferred_kit_fits(expert_model_ids, expert_checks)
+                )
+            elif mode == SalvageMode.RareCraftingMaterials:
+                fits = _preferred_kit_fits(expert_model_ids, expert_checks)
+            else:
+                fits = _preferred_kit_fits(upgrade_model_ids, upgrade_checks)
+            if fits:
+                return int(preferred_kit_id or 0)
+            kit = select_salvage_kit(
+                mode,
+                [int(bag.value) for bag in INVENTORY_BAGS],
+                allow_expert_for_common_materials=allow_expert_for_common_materials,
             )
-            upgrade_checks = (Item.Usage.IsPerfectSalvageKit, Item.Usage.IsExpertSalvageKit)
-            preferred = _resolve_preferred_kit(valid_model_ids, upgrade_checks)
-            if preferred > 0:
-                return preferred
+            return kit.item_id if kit is not None else 0
 
-            inventory_snapshot = ItemSnapshot.get_inventory_snapshot(Bag.Backpack, Bag.Bag_2)
-            upgrade_kits = [
-                item
-                for bag in inventory_snapshot.values()
-                for item in bag.values()
-                if item is not None
-                and item.is_valid
-                and item.is_salvage_kit
-                and kit_matches_tier(item.id, item.model_id, valid_model_ids, upgrade_checks)
-            ]
-            if not upgrade_kits:
-                return 0
-            return min(upgrade_kits, key=lambda kit: kit.uses).id
-
-        def _is_mod_salvaged(item: ItemSnapshot, mode: SalvageMode) -> bool:
+        def _is_mod_salvaged(item: _SalvageTarget, mode: SalvageMode) -> bool:
             match mode:
                 case SalvageMode.Prefix:
-                    return item.prefix is None
+                    return int(Item.Mods.Slot.Prefix) not in item.upgrade_slots
                 case SalvageMode.Suffix:
-                    return item.suffix is None
+                    return int(Item.Mods.Slot.Suffix) not in item.upgrade_slots
                 case SalvageMode.Inscription:
-                    return item.inscription is None
+                    return int(Item.Mods.Slot.Inscription) not in item.upgrade_slots
             return False
 
         def _salvage(node: BehaviorTree.Node):
@@ -2328,7 +2477,7 @@ class BTItems:
 
             state = node.blackboard.get(state_key)
             state = cast(BTItems.SavalvageProgress, state) if state else None
-            item = ItemSnapshot.from_item_id(item_id)
+            item = _read_salvage_target(item_id)
 
             if state and item_id != state.item_id:
                 _debug(f"State item mismatch: requested={item_id}, state_item={state.item_id}.")
@@ -2336,107 +2485,81 @@ class BTItems:
             if item is None:
                 _debug(f"Item {item_id} no longer exists.")
                 return BehaviorTree.NodeState.SUCCESS
-            if not item.is_valid:
-                _debug(f"Item {item_id} is not valid.")
-                return BehaviorTree.NodeState.SUCCESS
             if not item.is_salvageable:
-                _debug(f"Item {item.id} is no longer salvageable.")
+                _debug(f"Item {item.item_id} is no longer salvageable.")
                 return BehaviorTree.NodeState.SUCCESS
             if not item.is_inventory_item:
-                _debug(f"Item {item.id} is no longer in inventory.")
+                _debug(f"Item {item.item_id} is no longer in inventory.")
                 return BehaviorTree.NodeState.SUCCESS
             if _is_mod_salvaged(item, mode):
-                _debug(f"Requested salvage mode {mode.name} already resolved for item {item.id}.")
+                _debug(f"Requested salvage mode {mode.name} already resolved for item {item.item_id}.")
                 return BehaviorTree.NodeState.SUCCESS
 
             if state is None:
                 state = BTItems.SavalvageProgress(
-                    item_id=item.id,
+                    item_id=item.item_id,
                     salvage_started_at=0.0,
                     initial_qty=item.quantity,
                     salvage_amount=min(item.quantity, salvage_amount if salvage_amount else item.quantity),
                 )
                 node.blackboard[state_key] = state
                 _debug(
-                    f"Initialized salvage state for item={item.id} mode={mode.name} "
+                    f"Initialized salvage state for item={item.item_id} mode={mode.name} "
                     f"qty={item.quantity} desired_qty={state.desired_qty} timeout_ms={timeout_ms_per_item}."
                 )
 
             now = time.monotonic()
             if Inventory.GetFreeSlotCount() <= 0:
-                _debug(f"Cannot salvage item {item.id}: no free inventory slots.", PySystem.Console.MessageType.Warning)
+                _debug(f"Cannot salvage item {item.item_id}: no free inventory slots.", PySystem.Console.MessageType.Warning)
                 return BehaviorTree.NodeState.FAILURE
 
             if not state.salvage_started_at:
-                if mode == SalvageMode.LesserCraftingMaterials:
-                    kit_id = _get_lesser_salvage_kit()
-                    if allow_expert_for_common_materials and kit_id == 0:
-                        kit_id = _get_expert_salvage_kit()
-                elif mode == SalvageMode.RareCraftingMaterials:
-                    kit_id = _get_expert_salvage_kit()
-                else:
-                    kit_id = _get_upgrade_salvage_kit()
-
-                kit = ItemSnapshot.from_item_id(kit_id)
+                kit_id = _resolve_kit(mode)
+                kit_model = int(Item.GetModelID(kit_id)) if kit_id > 0 else 0
                 if kit_id <= 0 or (
-                    kit is None
-                    or kit.model_id in lesser_kit_model_ids
+                    kit_model in lesser_kit_model_ids
                     and (item.rarity > Rarity.White and not item.is_identified)
                 ):
                     _debug(
-                        f"Failed to resolve valid salvage kit for item={item.id} mode={mode.name}. "
-                        f"kit_id={kit_id} kit_model={(kit.model_id if kit else 'None')} "
+                        f"Failed to resolve valid salvage kit for item={item.item_id} mode={mode.name}. "
+                        f"kit_id={kit_id} kit_model={kit_model or 'None'} "
                         f"item_rarity={item.rarity.name} item_identified={item.is_identified}.",
                         PySystem.Console.MessageType.Warning,
                     )
                     return BehaviorTree.NodeState.FAILURE
 
                 _debug(
-                    f"Starting salvage item={item.id} mode={mode.name} kit_id={kit_id} "
-                    f"kit_model={kit.model_id if kit else 'None'} item_qty={item.quantity} "
+                    f"Starting salvage item={item.item_id} mode={mode.name} kit_id={kit_id} "
+                    f"kit_model={kit_model} item_qty={item.quantity} "
                     f"preferred_kit_id={preferred_kit_id or 0}."
                 )
                 if not enqueue_salvage_request(kit_id, item_id):
                     _debug(
-                        f"Failed to dispatch native salvage binding for item={item.id} kit={kit_id}.",
+                        f"Failed to dispatch native salvage binding for item={item.item_id} kit={kit_id}.",
                         PySystem.Console.MessageType.Warning,
                     )
                     return BehaviorTree.NodeState.FAILURE
                 state.salvage_started_at = now
                 return BehaviorTree.NodeState.RUNNING
 
-            if UIManagerExtensions.IsConfirmLesserMaterialsWindowOpen():
-                _debug(f"Confirm lesser materials window open for item={item.id}.")
-                if UIManagerExtensions.ConfirmLesserSalvage():
+            if _salvage_confirm_popup_open():
+                _debug(f"Salvage confirm popup open for item={item.item_id}.")
+                if _confirm_salvage_popup():
                     state.confirm_clicked_at = now
-                    _debug(f"Confirmed lesser materials salvage for item={item.id}.")
+                    _debug(f"Confirmed salvage popup for item={item.item_id}.")
                     return BehaviorTree.NodeState.RUNNING
 
-            if UIManagerExtensions.ConfirmModMaterialSalvageVisible():
-                _debug(f"Confirm mod/material warning visible for item={item.id}.")
-                if UIManagerExtensions.ConfirmModMaterialSalvage():
+            if SalvageOptionsWindow.IsOpen():
+                _debug(f"Salvage choice window open for item={item.item_id}, selecting mode={mode.name}.")
+                if SalvageOptionsWindow.SelectAndConfirmOption(mode):
                     state.confirm_clicked_at = now
-                    _debug(f"Confirmed mod/material warning for item={item.id}.")
-                    return BehaviorTree.NodeState.RUNNING
-
-            if UIManagerExtensions.IsSalvageWindowNoIdentifiedOpen():
-                _debug(f"Unidentified salvage warning open for item={item.id}.")
-                if UIManagerExtensions.ConfirmSalvageWindowNoIdentified():
-                    state.confirm_clicked_at = now
-                    _debug(f"Confirmed unidentified salvage warning for item={item.id}.")
-                    return BehaviorTree.NodeState.RUNNING
-
-            if UIManagerExtensions.IsSalvageWindowOpen():
-                _debug(f"Salvage choice window open for item={item.id}, selecting mode={mode.name}.")
-                if UIManagerExtensions.SelectSalvageOptionAndSalvage(cast(Any, mode)):
-                    state.confirm_clicked_at = now
-                    _debug(f"Selected salvage option {mode.name} for item={item.id}.")
+                    _debug(f"Selected salvage option {mode.name} for item={item.item_id}.")
                     return BehaviorTree.NodeState.RUNNING
                 _debug(
-                    f"Failed to select salvage option {mode.name} for item={item.id}; cancelling.",
+                    f"Failed to select salvage option {mode.name} for item={item.item_id}; cancelling.",
                     PySystem.Console.MessageType.Warning,
                 )
-                UIManagerExtensions.CancelSalvageOption()
+                SalvageOptionsWindow.Cancel()
                 return BehaviorTree.NodeState.FAILURE
 
             inventory_instance: Any = Inventory.inventory_instance()
@@ -2450,11 +2573,11 @@ class BTItems:
                 transaction_done = False
 
             if transaction_done:
-                _debug(f"Salvage transaction done for item={item.id}; calling FinishSalvage().")
+                _debug(f"Salvage transaction done for item={item.item_id}; calling FinishSalvage().")
                 try:
                     inventory_instance.FinishSalvage()
                 except Exception as exc:
-                    _debug(f"FinishSalvage failed for item={item.id}: {exc!r}.", PySystem.Console.MessageType.Warning)
+                    _debug(f"FinishSalvage failed for item={item.item_id}: {exc!r}.", PySystem.Console.MessageType.Warning)
                     return BehaviorTree.NodeState.FAILURE
                 state.confirm_clicked_at = now
                 return BehaviorTree.NodeState.RUNNING
@@ -2468,14 +2591,14 @@ class BTItems:
             mod_salvaged = _is_mod_salvaged(item, mode)
             windows_closed_after_confirm = (
                 confirm_clicked_at > 0.0
-                and not UIManagerExtensions.AnySalvageRelatedWindowOpen()
+                and not AnySalvageWindow.IsOpen()
                 and not is_salvaging
                 and (now - confirm_clicked_at) >= 0.20
             )
 
             if not item_gone and item.is_stackable and qty_changed and current_qty > desired_qty:
                 _debug(
-                    f"Partial salvage item={item.id}: initial_qty={initial_qty}, current_qty={current_qty}, "
+                    f"Partial salvage item={item.item_id}: initial_qty={initial_qty}, current_qty={current_qty}, "
                     f"desired_qty={desired_qty}. Restarting for remaining quantity."
                 )
                 state.salvage_started_at = 0.0
@@ -2484,7 +2607,7 @@ class BTItems:
 
             if qty_changed or item_gone or windows_closed_after_confirm or mod_salvaged:
                 _debug(
-                    f"Salvage complete item={item.id} mode={mode.name} "
+                    f"Salvage complete item={item.item_id} mode={mode.name} "
                     f"qty_changed={qty_changed} item_gone={item_gone} "
                     f"windows_closed_after_confirm={windows_closed_after_confirm} mod_salvaged={mod_salvaged} "
                     f"initial_qty={initial_qty} current_qty={current_qty} desired_qty={desired_qty}."
@@ -2493,14 +2616,15 @@ class BTItems:
 
             if (now - float(state.salvage_started_at)) * 1000 >= timeout_ms_per_item:
                 _debug(
-                    f"Timeout item={item.id} mode={mode.name} after {timeout_ms_per_item} ms. "
+                    f"Timeout item={item.item_id} mode={mode.name} after {timeout_ms_per_item} ms. "
                     f"initial_qty={initial_qty} current_qty={current_qty} desired_qty={desired_qty} "
                     f"confirm_clicked_at={confirm_clicked_at:.3f} "
                     f"inventory_state={{is_salvaging:{is_salvaging}, transaction_done:{transaction_done}}} "
-                    f"windows={{salvage:{UIManagerExtensions.IsSalvageWindowOpen()}, "
-                    f"lesser_confirm:{UIManagerExtensions.IsConfirmLesserMaterialsWindowOpen()}, "
-                    f"mod_confirm:{UIManagerExtensions.ConfirmModMaterialSalvageVisible()}, "
-                    f"unidentified:{UIManagerExtensions.IsSalvageWindowNoIdentifiedOpen()}}} "
+                    f"windows={{options:{SalvageOptionsWindow.IsOpen()}, "
+                    f"lesser_confirm:{LesserSalvageWindow.IsOpen()}, "
+                    f"materials_dialog:{SalvageMaterialsDialog.IsOpen()}, "
+                    f"materials_confirm:{SalvageConfirmationPopup.IsOpen()}, "
+                    f"expert_unidentified:{ExpertSalvageUnidentifiedWindow.IsOpen()}}} "
                     f"free_slots={Inventory.GetFreeSlotCount()}.",
                     PySystem.Console.MessageType.Warning,
                 )
@@ -2508,7 +2632,7 @@ class BTItems:
                 return BehaviorTree.NodeState.FAILURE
 
             _debug(
-                f"Waiting item={item.id} mode={mode.name} "
+                f"Waiting item={item.item_id} mode={mode.name} "
                 f"elapsed_ms={int((now - float(state.salvage_started_at)) * 1000)} "
                 f"initial_qty={initial_qty} current_qty={current_qty} desired_qty={desired_qty} "
                 f"confirm_clicked_at={confirm_clicked_at:.3f} "

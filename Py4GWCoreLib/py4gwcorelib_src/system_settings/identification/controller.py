@@ -46,6 +46,8 @@ class IdentificationController:
         self._active_started_at = 0.0
         self._registered = False
         self._status = ""
+        self._pass_requested = False
+        self._pass_tried: set[int] = set()
 
     def settings(self) -> IdentificationSettings:
         return self._settings
@@ -159,6 +161,32 @@ class IdentificationController:
         self._start_identify(item_id)
         return self._active_item_id == item_id
 
+    def request_pass(self) -> bool:
+        """Run one automatic Identification pass now, by the player's Identification settings.
+
+        This is the entry for scripts that want their inventory identified at a set
+        point. It applies the same rarity toggles, exclusion filters, Bags scope and
+        item lease as the automatic pass, identifies item after item without the pass
+        interval, and runs even when the automatic switch is off. Each item is tried
+        once; the pass ends when no candidate is left and is dropped on a map change.
+        """
+        self.boot()
+        if not self._registered:
+            self._status = "Identification callbacks are unavailable."
+            return False
+        self._pass_requested = True
+        self._pass_tried.clear()
+        self._status = "Identification pass requested."
+        return True
+
+    def is_pass_pending(self) -> bool:
+        """Whether a requested Identification pass is still running."""
+        return self._pass_requested
+
+    def _end_requested_pass(self) -> None:
+        self._pass_requested = False
+        self._pass_tried.clear()
+
     def update(self) -> None:
         self._pass()
 
@@ -169,6 +197,7 @@ class IdentificationController:
             self._last_map_id = 0
             self._outpost_pass_pending = False
             self._clear_active()
+            self._end_requested_pass()
             return
         if self._id_timer.IsStopped():
             self._id_timer.Start()
@@ -178,16 +207,29 @@ class IdentificationController:
             self._outpost_pass_pending = is_outpost
             self._id_timer.Reset()
             self._clear_active()
+            self._end_requested_pass()
         if self._active_item_id > 0:
             if not get_item_operation_lease().acquire(_OPERATION_OWNER):
                 self._status = "Identification is paused while another item operation owns the pipeline."
                 return
             self._process_active()
             return
-        if not self._settings.enabled:
+        if not self._settings.enabled and not self._pass_requested:
             return
         if not get_item_operation_lease().is_available(_OPERATION_OWNER):
             self._status = "Identification is waiting for Salvage or another item operation to finish."
+            return
+        if self._pass_requested:
+            item_id = self._next_candidate(exclude=self._pass_tried)
+            if item_id <= 0:
+                self._end_requested_pass()
+                self._status = "Requested Identification pass finished."
+                return
+            self._pass_tried.add(item_id)
+            self._start_identify(item_id)
+            if self._active_item_id != item_id:
+                # No kit or the request could not start: nothing else in this pass can run.
+                self._end_requested_pass()
             return
         if is_outpost:
             if not self._outpost_pass_pending:
@@ -217,7 +259,7 @@ class IdentificationController:
             return
         self._start_identify(item_id)
 
-    def _next_candidate(self) -> int:
+    def _next_candidate(self, exclude: set[int] | None = None) -> int:
         if self._map_context() is None:
             return 0
         from Py4GWCoreLib.Item import Item
@@ -227,6 +269,8 @@ class IdentificationController:
             if entry.is_id_kit or entry.is_salvage_kit or not policy.allows(entry.bag, entry.slot):
                 continue
             if not self._settings.rarity_enabled(entry.rarity):
+                continue
+            if exclude and int(entry.item_id) in exclude:
                 continue
             try:
                 if Item.Usage.IsIdentified(entry.item_id):
@@ -262,10 +306,10 @@ class IdentificationController:
                 self._status = "No usable identification kit is in the configured Bags slots."
                 return
             from ...BehaviorTree import BehaviorTree
-            from Sources.frenkeyLib.ItemHandling.BTNodes import BTNodes
+            from Py4GWCoreLib.routines_src.behaviourtrees_src.items import BTItems
 
-            node = BTNodes.Items.IdentifyItems(
-                [item_id], fail_if_no_kit=True, succeed_if_already_identified=True, aftercast_ms=150
+            node = BTItems.IdentifyItem(
+                item_id, timeout_ms=int(_IDENTIFY_TIMEOUT_SECONDS * 1000), aftercast_ms=150
             )
             state = node.tick()
             if state == BehaviorTree.NodeState.FAILURE:

@@ -58,6 +58,9 @@ def _diagnostic_log(message: str, error: bool = False) -> None:
 
 
 class SalvageController:
+    _pass_requested: bool = False
+    _pass_scanned: bool = False
+
     def __init__(self) -> None:
         self._settings = store.load()
         self._monitor = InventoryMonitor()
@@ -73,20 +76,52 @@ class SalvageController:
         self._registered = False
         self._status = ""
         self._last_execution_phase = ""
+        self._pass_requested = False
+        self._pass_scanned = False
 
     def settings(self) -> SalvageSettings:
         return self._settings
 
     def save_settings(self) -> None:
         store.save(self._settings)
-        if not self._settings.enabled:
+        if not self._work_allowed():
             self._stop_automatic_work()
 
     def reload_account_settings(self) -> bool:
         self._settings = store.load()
-        if not self._settings.enabled:
+        if not self._work_allowed():
             self._stop_automatic_work()
         return True
+
+    def request_pass(self) -> bool:
+        """Run one automatic Salvage pass now, by the player's Salvage settings.
+
+        This is the entry for scripts that want their inventory salvaged at a set
+        point. It applies the same rarity toggles, keep filters, Bags scope, kit
+        choice and item lease as the automatic pass, skips the pass interval, and
+        runs even when the automatic switch is off. The pass ends when the current
+        map's candidates are processed; it is dropped on a map change.
+        """
+        self.boot()
+        if not self._registered:
+            self._status = "Salvage callbacks are unavailable."
+            return False
+        self._pass_requested = True
+        self._pass_scanned = False
+        self._status = "Salvage pass requested."
+        return True
+
+    def is_pass_pending(self) -> bool:
+        """Whether a requested Salvage pass is still running."""
+        return self._pass_requested
+
+    def _end_requested_pass(self) -> None:
+        self._pass_requested = False
+        self._pass_scanned = False
+
+    def _work_allowed(self) -> bool:
+        """Automatic work runs when its switch is on or a script requested a pass."""
+        return self._pass_requested or self._automatic_enabled()
 
     def _automatic_enabled(self) -> bool:
         """Read the persisted master switch as the final authority for automatic work.
@@ -147,13 +182,12 @@ class SalvageController:
             _diagnostic_log("Salvage diagnostics skipped: map is not stably valid.")
             return
         try:
-            from Py4GWCoreLib.Item import Bag, Item
+            from Py4GWCoreLib.Item import Item
             from Py4GWCoreLib.Inventory import Inventory
             from Py4GWCoreLib.enums_src.Item_enums import Bags, INVENTORY_BAGS, SalvageMode
             from Py4GWCoreLib.enums_src.Model_enums import ModelID
             from Py4GWCoreLib.Map import Map
             from Py4GWCoreLib.py4gwcorelib_src.Settings import Settings
-            from Sources.frenkeyLib.ItemHandling.Items.item_snapshot import ItemSnapshot
 
             entries = self._monitor.scan(BAGS)
             active_filters = self.active_filters()
@@ -309,41 +343,27 @@ class SalvageController:
                     else:
                         _diagnostic_log("TEST_SLOT %s bt_scope=%s" % (entry_facts(entry), int(bag.value) in inventory_bag_ids))
 
-            node_snapshot = ItemSnapshot.get_inventory_snapshot(Bag.Backpack, Bag.Bag_2)
-            node_snapshot_kits = [
-                item
-                for bag_entries in node_snapshot.values()
-                for item in bag_entries.values()
-                if item is not None and item.is_valid and item.is_salvage_kit
-            ]
+            node_kits = scan_salvage_kits(sorted(inventory_bag_ids))
             _diagnostic_log(
-                "NODE_SNAPSHOT kit_count=%d kit_ids=%s"
-                % (len(node_snapshot_kits), [item.id for item in node_snapshot_kits])
+                "NODE_KITS kit_count=%d kit_ids=%s"
+                % (len(node_kits), [kit.item_id for kit in node_kits])
             )
-            for bag in (Bag.Backpack,):
-                bag_entries = node_snapshot.get(bag, {})
-                for slot in requested_slots:
-                    item = bag_entries.get(slot)
-                    if item is None:
-                        _diagnostic_log("NODE_SNAPSHOT bag=%s slot=%d EMPTY" % (bag.name, slot))
-                    else:
-                        _diagnostic_log(
-                            "NODE_SNAPSHOT bag=%s slot=%d item_id=%d model_id=%d valid=%s "
-                            "salvage_kit=%s lesser_model=%s expert_model=%s superior_model=%s perfect_model=%s uses=%d"
-                            % (
-                                bag.name,
-                                slot,
-                                item.id,
-                                item.model_id,
-                                item.is_valid,
-                                item.is_salvage_kit,
-                                item.model_id == int(ModelID.Salvage_Kit),
-                                item.model_id == int(ModelID.Expert_Salvage_Kit),
-                                item.model_id == int(ModelID.Superior_Salvage_Kit),
-                                item.model_id == int(ModelID.Perfect_Salvage_Kit),
-                                item.uses,
-                            )
-                        )
+            for kit in node_kits:
+                if kit.bag != Bags.Backpack or kit.slot not in requested_slots:
+                    continue
+                _diagnostic_log(
+                    "NODE_KITS bag=%s slot=%d item_id=%d model_id=%d lesser=%s expert=%s perfect=%s uses=%d"
+                    % (
+                        kit.bag.name,
+                        kit.slot,
+                        kit.item_id,
+                        kit.model_id,
+                        kit.is_lesser,
+                        kit.is_expert,
+                        kit.is_perfect,
+                        kit.uses,
+                    )
+                )
 
             if automatic_candidate is None:
                 _diagnostic_log("CANDIDATE none selected by _next_candidate()")
@@ -725,6 +745,7 @@ class SalvageController:
             self._pending_candidates.clear()
             self._diagnostic_targets.clear()
             self._clear_active()
+            self._end_requested_pass()
             self._trace_execution("map_blocked", "map_ready=False")
             return
         if self._timer.IsStopped():
@@ -737,7 +758,8 @@ class SalvageController:
             self._diagnostic_targets.clear()
             self._timer.Reset()
             self._clear_active()
-        if not self._automatic_enabled():
+            self._end_requested_pass()
+        if not self._work_allowed():
             self._stop_automatic_work()
             self._trace_execution("disabled", "enabled=False")
             return
@@ -750,6 +772,7 @@ class SalvageController:
             return
         if not is_explorable and not is_outpost:
             self._pending_candidates.clear()
+            self._end_requested_pass()
             self._trace_execution("map_blocked", "map_type=unsupported")
             return
         if not get_item_operation_lease().is_available(_OPERATION_OWNER):
@@ -780,6 +803,14 @@ class SalvageController:
             )
             self._start_salvage(item_id, mode)
             return
+        if self._pass_requested:
+            if self._pass_scanned:
+                self._end_requested_pass()
+                self._status = "Requested Salvage pass finished."
+                return
+            self._pass_scanned = True
+            self._run_cycle()
+            return
         if is_outpost:
             if not self._outpost_pass_pending:
                 self._trace_execution("outpost_wait", "already_processed=True")
@@ -800,7 +831,7 @@ class SalvageController:
         return float(inventory_store.load_bags().arrival_delay_seconds(map_context[2]))
 
     def _run_cycle(self) -> None:
-        if self._map_context() is None or not self._automatic_enabled():
+        if self._map_context() is None or not self._work_allowed():
             return
         self._trace_execution("candidate_scan", "cycle_started=True")
         self._timer.Reset()
@@ -879,7 +910,7 @@ class SalvageController:
             if self._map_context() is None:
                 self._status = "Salvage is unavailable until the map is fully ready."
                 return False
-            if require_automatic_candidate and not self._automatic_enabled():
+            if require_automatic_candidate and not self._work_allowed():
                 self._status = "Automatic Salvage is disabled. No salvage action was issued."
                 return False
             if not lease.acquire(_OPERATION_OWNER):
