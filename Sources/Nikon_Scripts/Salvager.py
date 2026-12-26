@@ -368,7 +368,7 @@ class SalvageFsm(FSM):
                         transition_delay_ms=150)
         self.AddState(self.salvager_ping_check_1,
                         execute_fn=lambda: self.ExecuteStep(self.salvager_ping_check_1, None),
-                        exit_condition=lambda: self.CheckPingContinue(),
+                        exit_condition=lambda: self.CheckPingContinue() and not self.IsSalvageActive(),
                         run_once=False)
         self.AddState(self.salvager_finish,
                         execute_fn=lambda: self.EndSalvageLoop(),
@@ -434,11 +434,23 @@ class SalvageFsm(FSM):
         if self.current_salvage == 0:
             return False        
 
-        Inventory.SalvageItem(self.current_salvage, kitId)
+        # The player picked this item: System Settings explicit salvage runs it
+        # (kit choice, dialogs, item lease and the customized/unidentified guards).
+        from Py4GWCoreLib.py4gwcorelib_src.system_settings.salvage import get_controller
+
+        controller = get_controller()
+        if not controller.request_salvage(self.current_salvage, "materials"):
+            self.Log(controller.status(), PySystem.Console.MessageType.Warning)
+            self.current_salvage = 0
+            self.current_quantity = 0
+            self.salvage_Items = []
+
+    def IsSalvageActive(self) -> bool:
+        from Py4GWCoreLib.py4gwcorelib_src.system_settings.salvage import get_controller
+
+        return get_controller().is_active()
         
     def EndSalvageLoop(self):
-        Inventory.AcceptSalvageMaterialsWindow()
-
         if not self.salvage_kit or self.pending_stop:
             try:
                 if self.window:
@@ -539,16 +551,27 @@ class IdentifyFsm(FSM):
             self.has_id_kit = False
             return
 
-        idItem = self.identifyItems.pop(0)
-        
-        if idItem > 0:
-            Inventory.IdentifyItem(idItem, id_kit)
+        # The player picked these items: the System Settings inventory identify
+        # batch runs them (one at a time, Bags scope, kit choice, item lease).
+        from Py4GWCoreLib.py4gwcorelib_src.system_settings.inventory import get_controller
+
+        controller = get_controller()
+        items = [int(item_id) for item_id in self.identifyItems if int(item_id) > 0]
+        self.identifyItems = []
+        if not controller.request_identify(items):
+            self.window.Log(controller.action_status(), PySystem.Console.MessageType.Warning)
 
     def EndIdentifyLoop(self):
         if not self.has_id_kit:
             if self.window:
                 self.window.DoneIdentifying(False)
             
+            return
+
+        from Py4GWCoreLib.py4gwcorelib_src.system_settings.inventory import get_controller
+
+        if get_controller().is_identify_active():
+            self.jump_to_state_by_name(self.inventory_id_check)
             return
         
         if len(self.identifyItems) == 0:

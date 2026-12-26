@@ -331,31 +331,36 @@ class ProcessInventory:
         if ActionIsPending():
             return
 
-        kit_id = Inventory.GetFirstIDKit()
-        if not kit_id:
-            self.BuyItem(2989)
-            SetPendingAction(150)
+        if not self._id_pass_started:
+            if not Inventory.GetFirstIDKit():
+                self.BuyItem(2989)
+                SetPendingAction(150)
+                return False
+            if not Inventory.GetFirstUnidentifiedItem():
+                return True
+
+        from Py4GWCoreLib.py4gwcorelib_src.system_settings.identification import get_controller
+
+        done = self._run_settings_pass(get_controller(), '_id_pass_started')
+        if done and bot_vars.opts.debug:
+            Debug('Identify pass complete.')
+        return done
+
+    _id_pass_started = False
+    _salvage_pass_started = False
+
+    def _run_settings_pass(self, controller, flag: str) -> bool:
+        """Run one System Settings pass; the player's rules decide every item."""
+        if not getattr(self, flag):
+            setattr(self, flag, True)
+            if not controller.request_pass():
+                setattr(self, flag, False)
+                return True
             return False
-
-        item_id = Inventory.GetFirstUnidentifiedItem()
-        if not item_id:
-            if bot_vars.opts.debug:
-                Debug('Idenfity loop complete.')
-            bot_vars.inv.item_id = 0
-            return True
-
-        if item_id == bot_vars.inv.item_id:
+        if controller.is_pass_pending():
             return False
-
-        bot_vars.inv.item_id = item_id
-        if bot_vars.opts.debug:
-            bag, slot = Inventory.FindItemBagAndSlot(bot_vars.inv.item_id)
-            Debug(
-                f'Idenfiying "{Item.GetName(bot_vars.inv.item_id)}" - ItemID [{bot_vars.inv.item_id}] in slot [{bag},{slot}].'
-            )
-        PyInventory.PyInventory().IdentifyItem(kit_id, bot_vars.inv.item_id)
-
-        return False
+        setattr(self, flag, False)
+        return True
 
     def SalvageInventory(self):
         global bot_vars
@@ -363,33 +368,20 @@ class ProcessInventory:
         if ActionIsPending():
             return
 
-        kit_id = Inventory.GetFirstSalvageKit()
-        if kit_id == 0:
-            self.BuyItem(2992)
-            SetPendingAction(150)
-            return
+        if not self._salvage_pass_started:
+            if Inventory.GetFirstSalvageKit() == 0:
+                self.BuyItem(2992)
+                SetPendingAction(150)
+                return
+            if Inventory.GetFirstSalvageableItem() == 0:
+                return True
 
-        item_id = Inventory.GetFirstSalvageableItem()
-        if item_id == 0:
-            if bot_vars.opts.debug:
-                Debug('Salvage loop complete.')
-            bot_vars.inv.item_id = 0
-            return True
+        from Py4GWCoreLib.py4gwcorelib_src.system_settings.salvage import get_controller
 
-        if item_id == bot_vars.inv.item_id:
-            if Item.Rarity.IsPurple(bot_vars.inv.item_id) or Item.Rarity.IsGold(bot_vars.inv.item_id):
-                Inventory.AcceptSalvageMaterialsWindow()
-            return False
-
-        bot_vars.inv.item_id = item_id
-        if bot_vars.opts.debug:
-            bag, slot = Inventory.FindItemBagAndSlot(bot_vars.inv.item_id)
-            Debug(
-                f'Salvaging "{Item.GetName(bot_vars.inv.item_id)}" - ItemID [{bot_vars.inv.item_id}] in slot [{bag},{slot}].'
-            )
-        PyInventory.PyInventory().Salvage(kit_id, bot_vars.inv.item_id)
-
-        return False
+        done = self._run_settings_pass(get_controller(), '_salvage_pass_started')
+        if done and bot_vars.opts.debug:
+            Debug('Salvage pass complete.')
+        return done
 
     def GetSellList(self):
         banned_ids = [921, 929, 933, 948, 2989, 2992, 22751]

@@ -656,11 +656,13 @@ class SalvageFsm(FSM):
                         transition_delay_ms=150)
         self.AddState(self.salvager_ping_check_1,
                         execute_fn=lambda: self.ExecuteStep(self.salvager_ping_check_1, None),
-                        exit_condition=lambda: self.CheckPingContinue(),
+                        exit_condition=lambda: self.CheckPingContinue() and not self.IsSalvagePassPending(),
                         run_once=False)
         self.AddState(self.salvager_finish,
                         execute_fn=lambda: self.EndSalvageLoop(),
                         transition_delay_ms=150)
+        self.last_pass_item_ids: set[int] = set()
+        self.pass_requested = False
     
     def Log(self, text, msgType=PySystem.Console.MessageType.Info):
         if isinstance(self.window, BasicWindow):            
@@ -715,18 +717,29 @@ class SalvageFsm(FSM):
         
         self.salvage_kit = True
 
-        if self.current_salvage == 0 and self.salvage_Items and isinstance(self.salvage_Items, list) and len(self.salvage_Items) > 0:            
-            self.current_salvage = self.salvage_Items.pop(0)
-            self.current_quantity = Item.Properties.GetQuantity(self.current_salvage)
+        if not self.salvage_Items:
+            return False
 
-        if self.current_salvage == 0:
-            return False        
+        # System Settings Salvage decides every item by the player's rules;
+        # this bot's list only narrows the pass.
+        from Py4GWCoreLib.py4gwcorelib_src.system_settings.salvage import get_controller
 
-        Inventory.SalvageItem(self.current_salvage, kitId)
+        items = [int(item_id) for item_id in self.salvage_Items]
+        self.salvage_Items = []
+        self.last_pass_item_ids = set(items)
+        self.pass_requested = get_controller().request_pass(item_ids=items)
+
+    def IsSalvagePassPending(self) -> bool:
+        if not self.pass_requested:
+            return False
+        from Py4GWCoreLib.py4gwcorelib_src.system_settings.salvage import get_controller
+
+        if get_controller().is_pass_pending():
+            return True
+        self.pass_requested = False
+        return False
         
     def EndSalvageLoop(self):
-        Inventory.AcceptSalvageMaterialsWindow()
-
         if not self.salvage_kit or self.pending_stop:
             try:
                 if self.window:
@@ -749,12 +762,6 @@ class SalvageFsm(FSM):
         return
     
     def IsFinishedSalvage(self):
-        if self.current_salvage != 0:
-            self.current_quantity -= 1
-
-            if self.current_quantity <= 0:
-                self.current_salvage = 0
-        
         kitId = Inventory.GetFirstSalvageKit()
         
         if kitId == 0:
@@ -829,16 +836,24 @@ class IdentifyFsm(FSM):
             self.has_id_kit = False
             return
 
-        idItem = self.identifyItems.pop(0)
-        
-        if idItem > 0:
-            Inventory.IdentifyItem(idItem, id_kit)
+        # System Settings Identification decides every item by the player's rules.
+        from Py4GWCoreLib.py4gwcorelib_src.system_settings.identification import get_controller
+
+        items = [int(item_id) for item_id in self.identifyItems if int(item_id) > 0]
+        self.identifyItems = []
+        get_controller().request_pass(item_ids=items)
 
     def EndIdentifyLoop(self):
         if not self.has_id_kit:
             if self.window:
                 self.window.DoneIdentifying(False)
             
+            return
+
+        from Py4GWCoreLib.py4gwcorelib_src.system_settings.identification import get_controller
+
+        if get_controller().is_pass_pending():
+            self.jump_to_state_by_name(self.inventory_id_check)
             return
         
         if len(self.identifyItems) == 0:
@@ -1043,6 +1058,7 @@ class InventoryFsm(FSM):
 
     def SetupSalvageRoutine(self):
         if self.salvager and isinstance(self.salvager, SalvageFsm):
+            self.salvager.last_pass_item_ids = set()
             self.salvager.SetSalvageItems(self.GetInventorySalvageItems())
 
     def GetInventorySalvageItems(self):    
@@ -1080,9 +1096,14 @@ class InventoryFsm(FSM):
         return items_to_salvage
     
     def CheckMoreSalvageItems(self):
-        items = self.GetInventorySalvageItems()
+        # Items the last System Settings pass left in place were refused by the
+        # player's rules; only newly listed items start another pass.
+        handled = self.salvager.last_pass_item_ids if self.salvager else set()
+        items = [item_id for item_id in self.GetInventorySalvageItems() if item_id not in handled]
 
         if len(items) > 0:
+            if self.salvager:
+                self.salvager.SetSalvageItems(items)
             # Either out of space or out of salvage kits
             if Inventory.GetFreeSlotCount() == 0:
                 return
@@ -1355,35 +1376,38 @@ class InventoryFsm(FSM):
                 
         self.action_timer.Reset()
 
+        if self.id_pass_requested:
+            return
+
         id_kit = Inventory.GetFirstIDKit()
 
         if id_kit == 0:
             self.jump_to_state_by_name(self.inventory_buy_id_kits)
             return
 
-        unidentified_items = self.FilterItemsToId()
-        
-        if len(unidentified_items) > 0:
-            Inventory.IdentifyItem(unidentified_items[0], id_kit)
+        # System Settings Identification decides every item by the player's rules.
+        from Py4GWCoreLib.py4gwcorelib_src.system_settings.identification import get_controller
+
+        get_controller().request_pass(item_ids=self.FilterItemsToId())
+        self.id_pass_requested = True
+
+    id_pass_requested = False
 
     def IdentifyItemsComplete(self):
         if not self.idItems:
             return True
-        
-        if not self.stop_action_timer.IsRunning():
-            self.stop_action_timer.Start()
 
-        if self.stop_action_timer.HasElapsed(self.GetCurrentPing()):
-            self.stop_action_timer.Reset()
+        if not self.id_pass_requested:
+            return False
 
-            unidentified_items = self.FilterItemsToId()
+        from Py4GWCoreLib.py4gwcorelib_src.system_settings.identification import get_controller
 
-            if len(unidentified_items) == 0:
-                self.stop_action_timer.Stop()
-                self.current_ping = 0
-                return True
-            
-        return False
+        if get_controller().is_pass_pending():
+            return False
+
+        self.id_pass_requested = False
+        self.current_ping = 0
+        return True
     
     def FilterItemsToId(self):
         bags_to_check = ItemArray.CreateBagList(1,2,3,4)

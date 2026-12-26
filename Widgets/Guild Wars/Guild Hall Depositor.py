@@ -3,8 +3,9 @@ Guild Hall Depositor widget.
 
 Detects when a guild hall (or a configured outpost map such as the Great
 Temple of Balthazar, map 248, or Embark Beach, map 857) finishes loading,
-then runs a one-shot sequence: wait a configurable delay (3-10 s), click
-Identify All in the inventory, wait a short gap, then deposit all materials
+then runs a one-shot sequence: wait a configurable delay (3-10 s), identify
+inventory items by the System Settings Identification rules, wait a short gap,
+then deposit all materials
 at the Xunlai chest.
 
 Runs once per load; re-arms whenever the character leaves the target map
@@ -21,7 +22,6 @@ from Py4GWCoreLib import GLOBAL_CACHE, ImGui, Map, Routines
 from Py4GWCoreLib.py4gwcorelib_src.Console import Console, ConsoleLog
 from Py4GWCoreLib.py4gwcorelib_src.Settings import Settings
 from Sources.inventory_managment.ui_manipulators.deposit_materials import DepositMaterials
-from Sources.inventory_managment.ui_manipulators.identify_all import IdentifyAllItems
 
 MODULE_NAME = "Guild Hall Depositor"
 MODULE_ICON = "Assets/Textures/Module_Icons/Compass+.png"
@@ -100,6 +100,15 @@ def _cancel_sequence(reason: str) -> None:
     _stage = "idle"
 
 
+def _unidentified_inventory_items() -> list[int]:
+    """Unidentified inventory items; System Settings Identification decides which get identified."""
+    from Py4GWCoreLib import ItemArray
+    from Py4GWCoreLib.Item import Item
+
+    item_ids = ItemArray.GetItemArray(ItemArray.CreateBagList(1, 2, 3, 4))
+    return [item_id for item_id in item_ids if not Item.Usage.IsIdentified(item_id)]
+
+
 def _sequence() -> Generator[None, None, None]:
     global _stage
     cfg = _cfg()
@@ -111,8 +120,8 @@ def _sequence() -> Generator[None, None, None]:
     if not _in_target_map():
         return
 
-    _stage = "identify all"
-    yield from IdentifyAllItems().IdentifyAll()
+    _stage = "identify"
+    yield from Routines.Yield.Items.IdentifyItems(_unidentified_inventory_items())
 
     _stage = f"deposit in {max(gap_ms, 0) / 1000.0:.0f}s"
     yield from Routines.Yield.wait(gap_ms, break_on_map_transition=True)
@@ -231,7 +240,8 @@ def draw_widget():
 
         PyImGui.text_wrapped(
             "On each target map load (any guild hall, plus the extra map IDs "
-            "above): waits, clicks Identify All in the inventory, waits again, "
+            "above): waits, identifies items by the System Settings "
+            "Identification rules, waits again, "
             "then deposits all materials at the Xunlai chest. Runs once per "
             "load; run it manually from any outpost."
         )
