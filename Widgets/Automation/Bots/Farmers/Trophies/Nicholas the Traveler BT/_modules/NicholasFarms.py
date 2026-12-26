@@ -5408,9 +5408,25 @@ FARMS: tuple[FarmDefinition, ...] = (
         items_for_5_gifts=5,
         collector_item_name='',
         collector_item_model_id=0,
-        exchange_town_map_id=0,
-        exchange_actions=(),
-        nicholas_position=None,
+        exchange_town_map_id=outpost_name_to_id["Gate of Desolation outpost"],
+        # Live-verified route: leave Gate of Desolation the same way as the
+        # farm, then follow this vanquish path through Turai's Procession to
+        # Nicholas.
+        exchange_actions=(
+            ('move', (3838.13, -4557.52), 0),
+            ('exit', (4700.0, -4900.0), explorable_name_to_id["Turai's Procession"]),
+            ('aggro', (-11512.0, 21908.0), 0),
+            ('aggro', (-4888.0, 12982.0), 0),
+            ('aggro', (297.0, 9093.0), 0),
+            ('aggro', (5627.0, 12262.0), 0),
+            ('aggro', (8363.0, 7221.0), 0),
+            ('aggro', (9948.0, 3908.0), 0),
+            ('aggro', (-279.0, -1133.0), 0),
+            ('aggro', (-6040.0, -5022.0), 0),
+            ('aggro', (-10073.0, -4014.0), 0),
+            ('aggro', (-11542.0, -184.0), 0),
+        ),
+        nicholas_position=(-11544.0, -106.0),
         exchange_source_file='',
     ),
     FarmDefinition(
