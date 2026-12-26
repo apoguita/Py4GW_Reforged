@@ -335,14 +335,10 @@ class _Items:
         
     @_yield_step(label="AutoIdentifyItems", counter_key="AUTO_IDENTIFY")
     def auto_identify_items(self) -> Generator[Any, Any, None]:
-        from ...Routines import Routines
-        from ...py4gwcorelib_src.system_settings.inventory import get_controller
+        from ...routines_src.BehaviourTrees import BT
+        from ...routines_src.yield_src.helpers import _run_bt_tree
 
-        controller = get_controller()
-        if not controller.request_identify(controller.unidentified_item_ids()):
-            return
-        while controller.is_identify_active():
-            yield from Routines.Yield.wait(50)
+        yield from _run_bt_tree(BT.Items.IdentifyAndSalvageBySettings(identify=True, salvage=False), throttle_ms=100)
         
     @_yield_step(label="AutoSalvageItems", counter_key="AUTO_SALVAGE")
     def auto_salvage_items(self) -> Generator[Any, Any, None]:
