@@ -61,6 +61,10 @@ class SmartUnstuckConfig:
     navmesh_snap_tolerance: float = 80.0         # accept snap from find_nearest_reachable within this
     arc_walkability_required_fraction: float = 0.5  # front-of-follower mode side acceptance
     preferred_side_when_both_walkable: int = 1   # +1 right, -1 left
+    # Opt-in (FollowRuntime.ini proactive_avoidance): start the enemy detour when an
+    # enemy stands on the line ahead, before the follower gets stuck on it.
+    proactive_avoidance: bool = False
+    proactive_lookahead: float = 750.0
 
 
 @dataclass(slots=True)
@@ -93,6 +97,9 @@ class SmartUnstuckState:
     last_tick_ms: int = 0
     last_tick_xy: tuple[float, float] | None = None
     waypoint_enter_ms: int = 0
+    # True while the running detour was started by the look-ahead, not by stuck detection.
+    proactive_detour: bool = False
+    last_proactive_probe_ms: int | None = None
 
 
 SMART_UNSTUCK_CFG = SmartUnstuckConfig()
@@ -164,6 +171,13 @@ def reload_smart_unstuck_config_from_ini(force_reload: bool = False) -> None:
         return
     try:
         cfg.reload()
+    except Exception:
+        pass
+
+    try:
+        SMART_UNSTUCK_CFG.proactive_avoidance = bool(
+            cfg.get_bool(_INI_SECTION, "proactive_avoidance", False)
+        )
     except Exception:
         pass
 
@@ -905,6 +919,7 @@ def _publish_debug_snapshot(state: SmartUnstuckState, cfg: SmartUnstuckConfig) -
 
 def reset_smart_unstuck(state: SmartUnstuckState) -> None:
     state.mode = "idle"
+    state.proactive_detour = False
     state.prev_sample_xy = None
     state.prev_sample_dist = None
     state.no_progress_samples = 0
@@ -1096,9 +1111,16 @@ def _enter_detour(
     current_xy: tuple[float, float],
     follow_xy: tuple[float, float],
     dist_to_follow: float,
+    *,
+    enemy_range: float | None = None,
+    allow_circle_fallback: bool = True,
 ) -> None:
     """Build the detour path, install it on `state`, and fire BT.Move once so
     the first Player.Move issues this frame.
+
+    `enemy_range` widens the enemy scan (default cfg.enemy_detection_range).
+    `allow_circle_fallback=False` keeps to slalom mode: with no walkable route
+    around the enemies the state goes back to idle instead of a blind arc.
 
     Slalom mode (preferred): when any enemy is within enemy_detection_range,
     route around the welded union outlines via tangent walking on the cluster
@@ -1111,7 +1133,8 @@ def _enter_detour(
     On total failure (no walkable side), resets state and returns to idle.
     """
     navmesh = _get_navmesh()
-    enemies = _get_enemies_in_range(current_xy, cfg.enemy_detection_range)
+    scan_range = cfg.enemy_detection_range if enemy_range is None else float(enemy_range)
+    enemies = _get_enemies_in_range(current_xy, scan_range)
     if enemies:
         (
             slalom_waypoints,
@@ -1174,6 +1197,10 @@ def _enter_detour(
                 f"stuck.slalom.empty enemies_in_range={len(enemies)} "
                 f"-> falling back to front-of-follower circle"
             )
+
+    if not allow_circle_fallback:
+        reset_smart_unstuck(state)
+        return
 
     candidates: list[tuple[int, tuple[float, float], tuple[tuple[float, float], ...], bool]] = []
     for side in (-1, 1):
@@ -1320,6 +1347,52 @@ def force_front_detour(
     _log_tick_detail(state, current_xy, dist_to_follow, state.last_tick_ms, first_result)
 
 
+def try_start_proactive_detour(
+    state: SmartUnstuckState,
+    cfg: SmartUnstuckConfig,
+    *,
+    current_xy: tuple[float, float],
+    follow_xy: tuple[float, float],
+) -> bool:
+    """Start the enemy (slalom) detour early when an enemy blocks the line ahead.
+
+    Same planner and BT walker as the stuck detour; only the trigger differs.
+    Probes at most once a second. Returns True when a detour was started.
+    """
+    if not cfg.proactive_avoidance or state.mode != "idle":
+        return False
+    distance = math.dist(current_xy, follow_xy)
+    if distance < max(400.0, cfg.min_distance_activate_unstuck):
+        return False
+    now = _now_ms()
+    previous_probe = state.last_proactive_probe_ms
+    if previous_probe is not None and 0 <= now - previous_probe < 1000:
+        return False
+    state.last_proactive_probe_ms = now
+
+    reach = min(cfg.proactive_lookahead, distance)
+    seg_end = (
+        current_xy[0] + (follow_xy[0] - current_xy[0]) * (reach / distance),
+        current_xy[1] + (follow_xy[1] - current_xy[1]) * (reach / distance),
+    )
+    scan_range = cfg.proactive_lookahead + cfg.touch_radius
+    enemies = _get_enemies_in_range(current_xy, scan_range)
+    if not any(_segment_circle_blocks(current_xy, seg_end, enemy, cfg.touch_radius) for enemy in enemies):
+        return False
+
+    _enter_detour(
+        state, cfg, current_xy, follow_xy, distance,
+        enemy_range=scan_range,
+        allow_circle_fallback=False,
+    )
+    if state.mode != "detouring":
+        return False
+    state.proactive_detour = True
+    state.last_proactive_probe_ms = now
+    _log("stuck.detour proactive")
+    return True
+
+
 def update_smart_unstuck(
     state: SmartUnstuckState,
     cfg: SmartUnstuckConfig,
@@ -1337,6 +1410,9 @@ def update_smart_unstuck(
     """
     _log_first_call_once()
     reload_smart_unstuck_config_from_ini()
+    if state.proactive_detour and not cfg.proactive_avoidance:
+        reset_smart_unstuck(state)
+        return
     dist_to_follow = Utils.Distance(current_xy, follow_xy)
 
     if assigned_changed:
