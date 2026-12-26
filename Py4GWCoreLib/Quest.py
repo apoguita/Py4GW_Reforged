@@ -15,6 +15,25 @@ class Quest:
         return Quest.quest_instance().get_active_quest_id()
 
     @staticmethod
+    def GetActiveQuestMarker(quest_id: int | None = None) -> tuple[float, float] | None:
+        """Return the active quest's green-star marker coordinates."""
+        active_quest_id = int(quest_id if quest_id is not None else Quest.GetActiveQuest() or 0)
+        if active_quest_id <= 0:
+            return None
+        data = Quest.GetQuestData(active_quest_id)
+        if data is None:
+            return None
+        raw_x = int(getattr(data, "marker_x", 0) or 0)
+        raw_y = int(getattr(data, "marker_y", 0) or 0)
+        if raw_x == 2147483648 or raw_y == 2147483648 or (raw_x == 0 and raw_y == 0):
+            return None
+        unsigned_x = raw_x & 0xFFFFFFFF
+        unsigned_y = raw_y & 0xFFFFFFFF
+        marker_x = unsigned_x - 0x100000000 if unsigned_x & 0x80000000 else unsigned_x
+        marker_y = unsigned_y - 0x100000000 if unsigned_y & 0x80000000 else unsigned_y
+        return float(marker_x), float(marker_y)
+
+    @staticmethod
     def SetActiveQuest(quest_id):
         """
         Purpose: Set the active quest.
