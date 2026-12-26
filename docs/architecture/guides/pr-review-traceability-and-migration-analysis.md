@@ -997,6 +997,22 @@ explicit extension point, or require a genuine subclass/composition boundary.
 Do not approve wrappers, monkey patches, method shadowing, or unrelated
 lifecycle interception as the primary implementation strategy.
 
+### A script turns itself on in other accounts' clients
+
+Turning a script on in another client deploys its code there as a hidden
+payload: the sender never states what the receiver should do, and shared
+memory, Messaging, and HeroAI never see the decision. Cross-account behavior
+must travel through the distributed owners (shared memory for live state,
+Messaging for commands, HeroAI for follower behavior) and be carried out by
+the always-on runtime on each account. A remote `EnableWidget` may switch on a
+standalone tool for the receiver, never another copy of the sender.
+
+To check: compare every `EnableWidget`/`DisableWidget` widget name in the diff
+with the script's own name, and look for bot code that runs only when the
+client is not the party leader. Case: Shards Of Orr BT (#259) enabled itself
+on every follower to hold the character near a trap through a HeroAI lease and
+raw `Player.Move`.
+
 ## AI-oriented review instructions
 
 When asking another AI agent to review a pull request, provide these instructions:
