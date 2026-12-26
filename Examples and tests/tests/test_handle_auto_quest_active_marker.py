@@ -56,11 +56,22 @@ class _SequenceNode:
 
 class _BehaviorTree:
     NodeState = _NodeState
-    ActionNode = _ActionNode
-    SequenceNode = _SequenceNode
 
     class Node:
-        pass
+        def __init__(self, **_kwargs: Any) -> None:
+            self.blackboard: dict[str, Any] = {}
+
+        def reset(self) -> None:
+            return
+
+        def tick(self) -> str:
+            return self._tick_impl()
+
+        def _tick_impl(self) -> str:
+            raise NotImplementedError
+
+    ActionNode = _ActionNode
+    SequenceNode = _SequenceNode
 
     def __init__(self, root: Any) -> None:
         self.root = root
@@ -97,13 +108,33 @@ class ActiveQuestMarkerTests(unittest.TestCase):
 
     @staticmethod
     def _load_handle_auto_quest() -> Any:
+        return ActiveQuestMarkerTests._load_wrapper_namespace()["HandleAutoQuest"]
+
+    @staticmethod
+    def _load_wrapper_namespace() -> dict[str, Any]:
         source = (ROOT / "Sources/ApoSource/ApoBottingLib/wrappers.py").read_text(encoding="utf-8")
         module = ast.parse(source)
-        function = next(
+        nodes = [
             node
             for node in module.body
-            if isinstance(node, ast.FunctionDef) and node.name == "HandleAutoQuest"
-        )
+            if (
+                isinstance(node, ast.FunctionDef)
+                and node.name == "HandleAutoQuest"
+            )
+            or (
+                isinstance(node, ast.ClassDef)
+                and node.name == "_RetryOnMapChangeNode"
+            )
+            or (
+                isinstance(node, ast.Assign)
+                and any(
+                    isinstance(target, ast.Name)
+                    and target.id.startswith("_HANDLE_AUTO_QUEST_")
+                    for target in node.targets
+                )
+            )
+        ]
+        assert len(nodes) == 4, [getattr(node, "name", type(node).__name__) for node in nodes]
         wrapper = ast.Module(
             body=[
                 ast.ImportFrom(
@@ -111,12 +142,12 @@ class ActiveQuestMarkerTests(unittest.TestCase):
                     names=[ast.alias(name="annotations")],
                     level=0,
                 ),
-                function,
+                *nodes,
             ],
             type_ignores=[],
         )
         ast.fix_missing_locations(wrapper)
-        namespace = {
+        namespace: dict[str, Any] = {
             "BehaviorTree": _BehaviorTree,
             "PySystem": SimpleNamespace(Console=_Console),
             "PointPath": SimpleNamespace(
@@ -127,7 +158,14 @@ class ActiveQuestMarkerTests(unittest.TestCase):
             "Subtree": lambda *_args, **_kwargs: "SUBTREE",
         }
         exec(compile(wrapper, "HandleAutoQuest.wrappers", "exec"), namespace)
-        return namespace["HandleAutoQuest"]
+        return namespace
+
+    @staticmethod
+    def _pre_checks(tree: Any) -> _ActionNode:
+        root = tree.root
+        if hasattr(root, "_attempt"):
+            root = root._attempt.root
+        return root.children[0]
 
     def test_marker_conversion_and_invalid_values(self) -> None:
         quest = self._load_quest()
@@ -170,7 +208,7 @@ class ActiveQuestMarkerTests(unittest.TestCase):
         }
         with patch.dict(sys.modules, modules):
             tree = handle_auto_quest(log=True)
-            pre_checks = tree.root.children[0]
+            pre_checks = self._pre_checks(tree)
             result = pre_checks.action_fn(None)
 
         self.assertEqual(result, _NodeState.SUCCESS)
@@ -208,7 +246,7 @@ class ActiveQuestMarkerTests(unittest.TestCase):
         }
         with patch.dict(sys.modules, modules):
             tree = handle_auto_quest()
-            result = tree.root.children[0].action_fn(None)
+            result = self._pre_checks(tree).action_fn(None)
 
         self.assertEqual(result, _NodeState.FAILURE)
         self.assertEqual(len(_Console.messages), 1)
@@ -241,12 +279,196 @@ class ActiveQuestMarkerTests(unittest.TestCase):
         }
         with patch.dict(sys.modules, modules):
             pos_tree = handle_auto_quest(pos=(12.5, -7.25))
-            self.assertEqual(pos_tree.root.children[0].action_fn(None), _NodeState.SUCCESS)
+            self.assertEqual(self._pre_checks(pos_tree).action_fn(None), _NodeState.SUCCESS)
             model_tree = handle_auto_quest(use_npc_model_or_enc_str=1234)
-            self.assertEqual(model_tree.root.children[0].action_fn(None), _NodeState.SUCCESS)
+            self.assertEqual(self._pre_checks(model_tree).action_fn(None), _NodeState.SUCCESS)
 
         self.assertEqual(calls, [])
         self.assertEqual(get_xy_calls, [55])
+
+    def test_retry_node_refreshes_marker_after_map_change(self) -> None:
+        namespace = self._load_wrapper_namespace()
+        retry_node = namespace["_RetryOnMapChangeNode"]
+
+        class Map:
+            map_id = 414
+            loading = False
+
+            @classmethod
+            def GetMapID(cls) -> int:
+                return cls.map_id
+
+            @classmethod
+            def IsMapLoading(cls) -> bool:
+                return cls.loading
+
+        class Utils:
+            now = 1_000
+
+            @classmethod
+            def GetBaseTimestamp(cls) -> int:
+                return cls.now
+
+        class Attempt:
+            def __init__(self) -> None:
+                self.root = object()
+                self.blackboard: dict[str, Any] = {}
+                self.ticks = 0
+                self.resets = 0
+                self.result = _NodeState.RUNNING
+
+            def reset(self) -> None:
+                self.resets += 1
+
+            def tick(self) -> str:
+                self.ticks += 1
+                return self.result
+
+        modules = {
+            "Py4GWCoreLib.Map": SimpleNamespace(Map=Map),
+            "Py4GWCoreLib.Py4GWcorelib": SimpleNamespace(Utils=Utils),
+        }
+        refreshed: list[float] = []
+        marker = [-768.0, 5131.0]
+        refresh_results = [False, True]
+
+        def refresh_marker() -> bool:
+            refreshed.append(Utils.now)
+            result = refresh_results.pop(0)
+            if result:
+                marker[:] = [-23030.0, 16878.0]
+            return result
+
+        attempt = Attempt()
+        with patch.dict(sys.modules, modules):
+            node = retry_node(attempt, refresh_marker)
+            self.assertEqual(node.tick(), _NodeState.RUNNING)
+            self.assertEqual(attempt.ticks, 1)
+
+            Map.map_id = 419
+            Map.loading = True
+            Utils.now = 1_010
+            self.assertEqual(node.tick(), _NodeState.RUNNING)
+            self.assertEqual(attempt.resets, 1)
+            self.assertEqual(refreshed, [])
+
+            Map.loading = False
+            Utils.now = 1_200
+            self.assertEqual(node.tick(), _NodeState.RUNNING)
+            self.assertEqual(refreshed, [])
+
+            Utils.now = 1_600
+            self.assertEqual(node.tick(), _NodeState.RUNNING)
+            self.assertEqual(refreshed, [1_600])
+
+            Utils.now = 1_700
+            self.assertEqual(node.tick(), _NodeState.RUNNING)
+            self.assertEqual(refreshed, [1_600, 1_700])
+            self.assertEqual(marker, [-23030.0, 16878.0])
+
+            Utils.now = 1_800
+            attempt.result = _NodeState.SUCCESS
+            self.assertEqual(node.tick(), _NodeState.SUCCESS)
+            self.assertEqual(attempt.ticks, 2)
+
+    def test_retry_node_does_not_swallow_non_map_failure(self) -> None:
+        namespace = self._load_wrapper_namespace()
+        retry_node = namespace["_RetryOnMapChangeNode"]
+
+        class Map:
+            @staticmethod
+            def GetMapID() -> int:
+                return 414
+
+            @staticmethod
+            def IsMapLoading() -> bool:
+                return False
+
+        class Utils:
+            @staticmethod
+            def GetBaseTimestamp() -> int:
+                return 1_000
+
+        class Attempt:
+            root = object()
+            blackboard: dict[str, Any] = {}
+
+            @staticmethod
+            def reset() -> None:
+                return
+
+            @staticmethod
+            def tick() -> str:
+                return _NodeState.FAILURE
+
+        modules = {
+            "Py4GWCoreLib.Map": SimpleNamespace(Map=Map),
+            "Py4GWCoreLib.Py4GWcorelib": SimpleNamespace(Utils=Utils),
+        }
+        with patch.dict(sys.modules, modules):
+            node = retry_node(Attempt(), lambda: True)
+            self.assertEqual(node.tick(), _NodeState.FAILURE)
+
+    def test_retry_node_discards_attempt_result_when_map_changes_during_tick(self) -> None:
+        namespace = self._load_wrapper_namespace()
+        retry_node = namespace["_RetryOnMapChangeNode"]
+
+        class Map:
+            map_id = 414
+            loading = False
+
+            @classmethod
+            def GetMapID(cls) -> int:
+                return cls.map_id
+
+            @classmethod
+            def IsMapLoading(cls) -> bool:
+                return cls.loading
+
+        class Utils:
+            now = 1_000
+
+            @classmethod
+            def GetBaseTimestamp(cls) -> int:
+                return cls.now
+
+        class Attempt:
+            def __init__(self) -> None:
+                self.root = object()
+                self.blackboard: dict[str, Any] = {}
+                self.ticks = 0
+                self.resets = 0
+
+            def reset(self) -> None:
+                self.resets += 1
+
+            def tick(self) -> str:
+                self.ticks += 1
+                if self.ticks == 1:
+                    Map.map_id = 419
+                return _NodeState.SUCCESS
+
+        modules = {
+            "Py4GWCoreLib.Map": SimpleNamespace(Map=Map),
+            "Py4GWCoreLib.Py4GWcorelib": SimpleNamespace(Utils=Utils),
+        }
+        attempt = Attempt()
+        with patch.dict(sys.modules, modules):
+            node = retry_node(attempt, lambda: True)
+            self.assertEqual(node.tick(), _NodeState.RUNNING)
+            self.assertEqual((attempt.ticks, attempt.resets), (1, 1))
+
+            Utils.now = 1_200
+            self.assertEqual(node.tick(), _NodeState.RUNNING)
+            self.assertEqual(attempt.ticks, 1)
+
+            Utils.now = 1_600
+            self.assertEqual(node.tick(), _NodeState.RUNNING)
+            self.assertEqual(attempt.ticks, 1)
+
+            Utils.now = 1_700
+            self.assertEqual(node.tick(), _NodeState.SUCCESS)
+            self.assertEqual(attempt.ticks, 2)
 
 
 if __name__ == "__main__":

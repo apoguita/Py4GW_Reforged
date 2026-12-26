@@ -2928,6 +2928,96 @@ class Questmode():
     Skip = "skip"
 
 
+_HANDLE_AUTO_QUEST_MAP_SETTLE_MS = 500
+_HANDLE_AUTO_QUEST_MARKER_TIMEOUT_MS = 30_000
+
+
+class _RetryOnMapChangeNode(BehaviorTree.Node):
+    """Keep an automatic-marker HandleAutoQuest attempt alive across map changes."""
+
+    def __init__(self, attempt: BehaviorTree, refresh_marker: Callable[[], bool]) -> None:
+        super().__init__(
+            name="HandleAutoQuestContinueAfterMapChange",
+            node_type="HandleAutoQuestContinueAfterMapChange",
+            node_category="decorator",
+        )
+        self._attempt = attempt
+        self._refresh_marker = refresh_marker
+        self._map_id = 0
+        self._transition_pending = False
+        self._transition_started_ms: int | None = None
+        self._timeout_logged = False
+
+    def get_children(self) -> list[BehaviorTree.Node]:
+        return [self._attempt.root]
+
+    def reset(self) -> None:
+        super().reset()
+        self._attempt.reset()
+        self._map_id = 0
+        self._transition_pending = False
+        self._transition_started_ms = None
+        self._timeout_logged = False
+
+    def _begin_transition(self, now_ms: int) -> None:
+        if self._transition_pending:
+            return
+        self._attempt.reset()
+        self._transition_pending = True
+        self._transition_started_ms = now_ms
+
+    def _tick_impl(self) -> BehaviorTree.NodeState:
+        from Py4GWCoreLib.Map import Map
+        from Py4GWCoreLib.Py4GWcorelib import Utils
+
+        now_ms = int(Utils.GetBaseTimestamp())
+        current_map = int(Map.GetMapID() or 0)
+        map_loading = bool(Map.IsMapLoading())
+
+        if self._map_id == 0:
+            if map_loading or current_map == 0:
+                return BehaviorTree.NodeState.RUNNING
+            self._map_id = current_map
+
+        if self._transition_pending or map_loading or current_map == 0 or current_map != self._map_id:
+            self._begin_transition(now_ms)
+            if map_loading or current_map == 0:
+                return BehaviorTree.NodeState.RUNNING
+            started_ms = self._transition_started_ms if self._transition_started_ms is not None else now_ms
+            elapsed_ms = now_ms - started_ms
+            if elapsed_ms < _HANDLE_AUTO_QUEST_MAP_SETTLE_MS:
+                return BehaviorTree.NodeState.RUNNING
+            if self._refresh_marker():
+                self._map_id = current_map
+                self._transition_pending = False
+                self._transition_started_ms = None
+                self._timeout_logged = False
+                return BehaviorTree.NodeState.RUNNING
+            if elapsed_ms >= _HANDLE_AUTO_QUEST_MARKER_TIMEOUT_MS:
+                if not self._timeout_logged:
+                    self._timeout_logged = True
+                    PySystem.Console.Log(
+                        "HandleAutoQuest",
+                        f"HandleAutoQuest failed: no usable active quest marker after reaching map {current_map}.",
+                        PySystem.Console.MessageType.Warning,
+                    )
+                return BehaviorTree.NodeState.FAILURE
+            return BehaviorTree.NodeState.RUNNING
+
+        self._attempt.blackboard = self.blackboard
+        result = self._attempt.tick()
+
+        after_ms = int(Utils.GetBaseTimestamp())
+        after_map = int(Map.GetMapID() or 0)
+        if bool(Map.IsMapLoading()):
+            self._begin_transition(after_ms)
+            return BehaviorTree.NodeState.RUNNING
+        if after_map == 0 or after_map != self._map_id:
+            self._begin_transition(after_ms)
+            return BehaviorTree.NodeState.RUNNING
+        return result
+
+
 def HandleAutoQuest(
     pos: PointOrPath | None = None,
     buttons: int | list[int] = 0,
@@ -3063,7 +3153,7 @@ def HandleAutoQuest(
     def _post_checks() -> BehaviorTree:
         return Wait(150, log=log)
 
-    return BehaviorTree(
+    attempt = BehaviorTree(
         BehaviorTree.SequenceNode(
             name="HandleAutoQuest",
             children=[
@@ -3077,6 +3167,24 @@ def HandleAutoQuest(
             ],
         )
     )
+    if pos is not None or use_npc_model_or_enc_str is not None:
+        return attempt
+
+    def _refresh_active_marker_after_map_change() -> bool:
+        nonlocal resolved_pos
+        marker_pos = Quest.GetActiveQuestMarker()
+        if marker_pos is None:
+            return False
+        resolved_pos = marker_pos
+        if log:
+            PySystem.Console.Log(
+                module_name,
+                f"HandleAutoQuest continues after map change at active quest marker {marker_pos}.",
+                PySystem.Console.MessageType.Info,
+            )
+        return True
+
+    return BehaviorTree(_RetryOnMapChangeNode(attempt, _refresh_active_marker_after_map_change))
 
 
 
