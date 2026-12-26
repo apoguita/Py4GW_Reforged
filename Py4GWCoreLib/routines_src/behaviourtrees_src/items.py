@@ -47,7 +47,7 @@ from __future__ import annotations
 
 import time
 import math
-from collections.abc import Callable, Generator, Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any, Optional, cast
 
@@ -145,11 +145,6 @@ class SalvageKitInfo:
     is_lesser: bool
     is_expert: bool
     is_perfect: bool
-
-
-@dataclass
-class _GeneratorState:
-    gen: Generator[None, None, None] | None = None
 
 
 @dataclass(frozen=True)
@@ -2239,18 +2234,18 @@ class BTItems:
         per_item_timeout_ms: int = 2000,
     ) -> BehaviorTree:
         """
-        Build a tree that identifies the given items, or every unidentified inventory item matching the rarity filter.
+        Build a tree that has System Settings identify the given items, or the unidentified inventory items of the given rarities.
 
         Meta:
           Expose: true
           Audience: beginner
           Display: Identify Inventory Items
-          Purpose: Identify a list of items, or every unidentified item currently in inventory bags.
-          UserDescription: Use this when you want a BT step that runs a full identify pass with no manual item list.
-          Notes: With item_ids it identifies exactly those items. Without it, auto-collects on first tick from Backpack + Belt Pouch + Bag 1 + Bag 2, defaulting to Blue/Purple/Gold when rarities is omitted. Runs Items.IdentifyItem per item; stops early when no ID kit is left. per_item_delay_ms throttles the packet rate to avoid anti-abuse disconnects.
+          Purpose: Identify a list of items, or the unidentified items currently in inventory bags, by the player's Identification settings.
+          UserDescription: Use this when you want a BT step that runs an identify pass; the player's settings decide what is identified.
+          Notes: The item list or rarities only narrow the pass; System Settings Identification decides each item, owns the kit choice and the item lease, and runs even when its automatic switch is off. Defaults to Blue/Purple/Gold when neither item_ids nor rarities is given. slot_blacklist, per_item_delay_ms and per_item_timeout_ms are kept for existing callers; pacing belongs to System Settings.
         """
         active_rarities = set(rarities if rarities is not None else ["Blue", "Purple", "Gold"])
-        run: dict[str, Any] = {"pending": None, "current": None, "next_at": 0.0, "identified": 0}
+        run: dict[str, Any] = {"pass": None}
 
         def collect_unidentified_ids() -> list[int]:
             picked: list[int] = []
@@ -2272,39 +2267,18 @@ class BTItems:
                 picked.append(item_id)
             return picked
 
-        def _finish() -> BehaviorTree.NodeState:
-            if log and run["identified"] > 0:
-                _log("IdentifyInventoryItems", f"Identified {run['identified']} items.", log=True)
-            run.update(pending=None, current=None, next_at=0.0, identified=0)
-            return BehaviorTree.NodeState.SUCCESS
-
         def tick(node: BehaviorTree.Node) -> BehaviorTree.NodeState:
-            if run["pending"] is None:
-                pending = list(dict.fromkeys(int(i) for i in item_ids)) if item_ids is not None else collect_unidentified_ids()
-                if log and item_ids is None:
-                    _log("IdentifyInventoryItems", f"Auto-collected {len(pending)} unidentified items.", log=True)
-                run["pending"] = pending
-            now = time.monotonic()
-            current = cast(Optional[BehaviorTree.ActionNode], run["current"])
-            if current is None:
-                if now < run["next_at"]:
-                    return BehaviorTree.NodeState.RUNNING
-                pending = cast(list[int], run["pending"])
-                if not pending:
-                    return _finish()
-                current = BTItems.IdentifyItem(pending.pop(0), timeout_ms=per_item_timeout_ms)
-                run["current"] = current
-            result = current.tick()
-            if result == BehaviorTree.NodeState.RUNNING:
-                return BehaviorTree.NodeState.RUNNING
-            run["current"] = None
-            run["next_at"] = now + max(0, per_item_delay_ms) / 1000.0
-            if result == BehaviorTree.NodeState.SUCCESS:
-                run["identified"] += 1
-            elif int(Inventory.GetFirstIDKit() or 0) <= 0:
-                _fail_log("IdentifyInventoryItems", "Out of ID kits.")
-                return _finish()
-            return BehaviorTree.NodeState.RUNNING
+            if run["pass"] is None:
+                scope = list(dict.fromkeys(int(i) for i in item_ids)) if item_ids is not None else collect_unidentified_ids()
+                if log:
+                    _log("IdentifyInventoryItems", f"Requesting identification of {len(scope)} items.", log=True)
+                if not scope:
+                    return BehaviorTree.NodeState.SUCCESS
+                run["pass"] = BTItems.IdentifyAndSalvageBySettings(identify=True, salvage=False, item_ids=scope, log=log)
+            result = cast(BehaviorTree, run["pass"]).tick()
+            if result != BehaviorTree.NodeState.RUNNING:
+                run["pass"] = None
+            return result
 
         return BehaviorTree(
             BehaviorTree.ActionNode(name="IdentifyInventoryItems", action_fn=tick, aftercast_ms=0)
@@ -2316,6 +2290,7 @@ class BTItems:
         salvage: bool = True,
         timeout_ms: int = 180000,
         log: bool = False,
+        item_ids: Iterable[int] | None = None,
     ) -> BehaviorTree:
         """
         Build a tree that has System Settings identify and then salvage the inventory now, and waits until both finish.
@@ -2326,9 +2301,10 @@ class BTItems:
           Display: Identify And Salvage By Settings
           Purpose: Run the player's System Settings Identification and Salvage passes at this point of a routine.
           UserDescription: Use this when your bot should process its loot now; the player's settings decide what is identified, kept and salvaged.
-          Notes: Identification runs first so Salvage sees the newly identified items. Applies the player's rarity toggles, filters, keep list, Bags scope, kit choice and item lease, and runs even when the automatic switches are off. Fails when a pass cannot start or both have not finished within timeout_ms.
+          Notes: Identification runs first so Salvage sees the newly identified items. Applies the player's rarity toggles, filters, keep list, Bags scope, kit choice and item lease, and runs even when the automatic switches are off. item_ids narrows both passes to those items; it never adds an item the settings would not handle. Fails when a pass cannot start or both have not finished within timeout_ms.
         """
         steps = [name for name, wanted in (("Identification", identify), ("Salvage", salvage)) if wanted]
+        scope = None if item_ids is None else [int(item_id) for item_id in item_ids]
         run: dict[str, Any] = {"index": 0, "requested": False, "deadline": 0.0}
 
         def _controller(name: str) -> Any:
@@ -2352,7 +2328,7 @@ class BTItems:
                 name = steps[run["index"]]
                 controller = _controller(name)
                 if not run["requested"]:
-                    if not controller.request_pass():
+                    if not controller.request_pass(item_ids=scope):
                         _fail_log("IdentifyAndSalvageBySettings", f"{name} pass could not start: {controller.status()}")
                         return _done(BehaviorTree.NodeState.FAILURE)
                     run["requested"] = True
@@ -2652,23 +2628,23 @@ class BTItems:
         slot_blacklist: list[tuple[int, int]] | None = None,
         per_item_delay_ms: int = 100,
         log: bool = False,
+        item_ids: list[int] | None = None,
     ) -> BehaviorTree:
         """
-        Build a tree that salvages every salvageable inventory item matching the rarity filter.
+        Build a tree that has System Settings salvage the given items, or the salvageable inventory items of the given rarities.
 
         Meta:
           Expose: true
           Audience: beginner
           Display: Salvage Inventory Items
-          Purpose: Salvage every salvageable item currently in inventory bags.
-          UserDescription: Use this when you want a BT step that runs a full salvage pass with no manual item list.
-          Notes: Auto-collects on first tick and skips items that are not identified (except whites). Handles the Purple/Gold materials confirmation dialog automatically. per_item_delay_ms throttles the packet rate to avoid anti-abuse disconnects.
+          Purpose: Salvage a list of items, or the salvageable items currently in inventory bags, by the player's Salvage settings.
+          UserDescription: Use this when you want a BT step that runs a salvage pass; the player's settings decide what is kept and salvaged.
+          Notes: The item list or rarities only narrow the pass; System Settings Salvage decides each item and its salvage mode, applies the keep list, owns the kit choice and the item lease, and runs even when its automatic switch is off. slot_blacklist and per_item_delay_ms are kept for existing callers; pacing belongs to System Settings.
         """
         active_rarities = set(rarities if rarities is not None else ["White", "Blue", "Purple", "Gold"])
-        state = _GeneratorState()
+        run: dict[str, Any] = {"pass": None}
 
         def collect_salvageable_ids() -> list[int]:
-            from ...Item import Item
             picked: list[int] = []
             seen: set[int] = set()
             for item_id in GLOBAL_CACHE.Inventory.GetAllInventoryItemIds():
@@ -2683,10 +2659,7 @@ class BTItems:
                         continue
                     if not inst.is_salvageable:
                         continue
-                    rarity_name = inst.rarity.name
-                    if rarity_name not in active_rarities:
-                        continue
-                    if rarity_name != "White" and not inst.is_identified:
+                    if inst.rarity.name not in active_rarities:
                         continue
                 except Exception:
                     continue
@@ -2694,20 +2667,17 @@ class BTItems:
             return picked
 
         def tick(node: BehaviorTree.Node) -> BehaviorTree.NodeState:
-            from ..yield_src.items import Items as YieldItems
-            if state.gen is None:
-                item_ids = collect_salvageable_ids()
+            if run["pass"] is None:
+                scope = list(dict.fromkeys(int(i) for i in item_ids)) if item_ids is not None else collect_salvageable_ids()
                 if log:
-                    _log("SalvageInventoryItems", f"Auto-collected {len(item_ids)} salvageable items.", log=True)
-                if not item_ids:
+                    _log("SalvageInventoryItems", f"Requesting salvage of {len(scope)} items.", log=True)
+                if not scope:
                     return BehaviorTree.NodeState.SUCCESS
-                state.gen = YieldItems.SalvageItemsAndVerify(item_ids, log=log, per_item_delay_ms=per_item_delay_ms)
-            try:
-                next(state.gen)
-                return BehaviorTree.NodeState.RUNNING
-            except StopIteration:
-                state.gen = None
-                return BehaviorTree.NodeState.SUCCESS
+                run["pass"] = BTItems.IdentifyAndSalvageBySettings(identify=False, salvage=True, item_ids=scope, log=log)
+            result = cast(BehaviorTree, run["pass"]).tick()
+            if result != BehaviorTree.NodeState.RUNNING:
+                run["pass"] = None
+            return result
 
         return BehaviorTree(
             BehaviorTree.ActionNode(name="SalvageInventoryItems", action_fn=tick, aftercast_ms=0)

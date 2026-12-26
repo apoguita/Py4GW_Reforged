@@ -5,6 +5,7 @@ inventory/dialog primitives and a feature-owned timer; no legacy ItemHandling sa
 """
 
 import time
+from collections.abc import Iterable
 from typing import Any, Optional
 
 from Py4GWCoreLib import ThrottledTimer
@@ -60,6 +61,7 @@ def _diagnostic_log(message: str, error: bool = False) -> None:
 class SalvageController:
     _pass_requested: bool = False
     _pass_scanned: bool = False
+    _pass_item_ids: frozenset[int] | None = None
 
     def __init__(self) -> None:
         self._settings = store.load()
@@ -93,14 +95,15 @@ class SalvageController:
             self._stop_automatic_work()
         return True
 
-    def request_pass(self) -> bool:
+    def request_pass(self, item_ids: Iterable[int] | None = None) -> bool:
         """Run one automatic Salvage pass now, by the player's Salvage settings.
 
         This is the entry for scripts that want their inventory salvaged at a set
         point. It applies the same rarity toggles, keep filters, Bags scope, kit
         choice and item lease as the automatic pass, skips the pass interval, and
-        runs even when the automatic switch is off. The pass ends when the current
-        map's candidates are processed; it is dropped on a map change.
+        runs even when the automatic switch is off. ``item_ids`` narrows the pass
+        to those items; it never adds an item the settings would not salvage. The
+        pass ends when its candidates are processed; it is dropped on a map change.
         """
         self.boot()
         if not self._registered:
@@ -108,6 +111,7 @@ class SalvageController:
             return False
         self._pass_requested = True
         self._pass_scanned = False
+        self._pass_item_ids = None if item_ids is None else frozenset(int(item_id) for item_id in item_ids)
         self._status = "Salvage pass requested."
         return True
 
@@ -118,6 +122,7 @@ class SalvageController:
     def _end_requested_pass(self) -> None:
         self._pass_requested = False
         self._pass_scanned = False
+        self._pass_item_ids = None
 
     def _work_allowed(self) -> bool:
         """Automatic work runs when its switch is on or a script requested a pass."""
@@ -855,9 +860,12 @@ class SalvageController:
 
         bag_policy = inventory_store.load_bags()
         filters = self.active_filters()
+        scope = self._pass_item_ids if self._pass_requested else None
         candidates: list[tuple[int, str]] = []
         for entry in self._monitor.scan(BAGS, force=force):
             if entry.is_id_kit or entry.is_salvage_kit or not bag_policy.allows(entry.bag, entry.slot):
+                continue
+            if scope is not None and int(entry.item_id) not in scope:
                 continue
             if not self._settings.rarity_enabled(entry.rarity):
                 continue

@@ -1,5 +1,6 @@
 """Runtime owner for automatic Identification."""
 
+from collections.abc import Iterable
 from dataclasses import replace
 import time
 from typing import Any, Optional
@@ -48,6 +49,7 @@ class IdentificationController:
         self._status = ""
         self._pass_requested = False
         self._pass_tried: set[int] = set()
+        self._pass_item_ids: frozenset[int] | None = None
 
     def settings(self) -> IdentificationSettings:
         return self._settings
@@ -161,14 +163,16 @@ class IdentificationController:
         self._start_identify(item_id)
         return self._active_item_id == item_id
 
-    def request_pass(self) -> bool:
+    def request_pass(self, item_ids: Iterable[int] | None = None) -> bool:
         """Run one automatic Identification pass now, by the player's Identification settings.
 
         This is the entry for scripts that want their inventory identified at a set
         point. It applies the same rarity toggles, exclusion filters, Bags scope and
         item lease as the automatic pass, identifies item after item without the pass
-        interval, and runs even when the automatic switch is off. Each item is tried
-        once; the pass ends when no candidate is left and is dropped on a map change.
+        interval, and runs even when the automatic switch is off. ``item_ids`` narrows
+        the pass to those items; it never adds an item the settings would not
+        identify. Each item is tried once; the pass ends when no candidate is left
+        and is dropped on a map change.
         """
         self.boot()
         if not self._registered:
@@ -176,6 +180,7 @@ class IdentificationController:
             return False
         self._pass_requested = True
         self._pass_tried.clear()
+        self._pass_item_ids = None if item_ids is None else frozenset(int(item_id) for item_id in item_ids)
         self._status = "Identification pass requested."
         return True
 
@@ -186,6 +191,7 @@ class IdentificationController:
     def _end_requested_pass(self) -> None:
         self._pass_requested = False
         self._pass_tried.clear()
+        self._pass_item_ids = None
 
     def update(self) -> None:
         self._pass()
@@ -271,6 +277,8 @@ class IdentificationController:
             if not self._settings.rarity_enabled(entry.rarity):
                 continue
             if exclude and int(entry.item_id) in exclude:
+                continue
+            if self._pass_requested and self._pass_item_ids is not None and int(entry.item_id) not in self._pass_item_ids:
                 continue
             try:
                 if Item.Usage.IsIdentified(entry.item_id):
