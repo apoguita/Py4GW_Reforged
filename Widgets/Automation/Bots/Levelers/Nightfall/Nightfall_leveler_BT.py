@@ -29,6 +29,7 @@ from Py4GWCoreLib.enums_src.Model_enums import ModelID
 from Py4GWCoreLib.native_src.internals.types import Vec2f
 from Py4GWCoreLib.py4gwcorelib_src.BehaviorTree import BehaviorTree
 from Py4GWCoreLib.routines_src.BehaviourTrees import BT as RoutinesBT
+from Py4GWCoreLib.routines_src.Agents import Agents as RoutinesAgents
 from Py4GWCoreLib.routines_src.behaviourtrees_src.constants.lists import (
     CONSUMABLE_UPKEEPS,
 )
@@ -1067,13 +1068,37 @@ def MaterialGirl() -> BehaviorTree:
     )
 
 
+def _wait_for_npc_quest(model_or_enc_str: int | str, timeout_ms: int = 90000) -> BehaviorTree:
+    """Wait until the NPC matching a model id / enc string shows a quest marker.
+
+    Replaces blind post-combat waits: Hog Hunt's marker only appears once the
+    area's hostiles have spawned, so poll the NPC's has_quest flag instead of
+    sleeping a fixed duration.
+    """
+
+    def _npc_has_quest() -> BehaviorTree.NodeState:
+        npc_id = int(RoutinesAgents.GetAgentIDByModelOrEncStr(model_or_enc_str) or 0)
+        if npc_id != 0 and Agent.HasQuest(npc_id):
+            return BehaviorTree.NodeState.SUCCESS
+        return BehaviorTree.NodeState.RUNNING
+
+    return BehaviorTree(
+        BehaviorTree.WaitUntilNode(
+            name=f"Wait For NPC Quest ({model_or_enc_str})",
+            condition_fn=_npc_has_quest,
+            throttle_interval_ms=150,
+            timeout_ms=timeout_ms,
+        )
+    )
+
+
 def HogHunt() -> BehaviorTree:
     """Mirror of classic Hog_Hunt().
 
     The classic's interact_Nehdukah managed coroutine (interact by enc string,
-    poll for dialog buttons, send 0x828D01) maps onto the owning
-    TargetAgentByModelIDAndSendDialog node, which handles target, interact and
-    dialog submission with its own retry handling.
+    poll for dialog buttons, send 0x828D01) maps onto: wait for Nehdukah's
+    quest marker, then target, interact, and only send the dialog id after the
+    dialog window has had time to open.
     """
     return BT.Sequence(
         name="Quest: Hog Hunt",
@@ -1087,14 +1112,18 @@ def HogHunt() -> BehaviorTree:
             BT.MoveAndDialog((-1297.00, 3229.00), 0x85, log=True),  # Insect bounty
             _clear_target(),
             BT.VanquishNode(steps=[(-269.29, 1981.00), (-1894.08, 2403.29)]),
-            BT.Wait(90000),
-            BT.TargetAgentByModelIDAndSendDialog(
-                NEHDUKAH_ENC_STRING, 0x828D01, log=True),  # Accept quest
+            _wait_for_npc_quest(NEHDUKAH_ENC_STRING),
+            BT.TargetAgentByModelIDAndInteract(NEHDUKAH_ENC_STRING, log=True),
+            BT.Wait(duration_ms=1000),  # Let the dialog window open before sending.
+            BT.SendDialog(0x828D01, log=True),  # Accept quest
             BT.VanquishNode(steps=[(-6038.05, 2229.41), (-10117.84, 3935.15), (-12969.55, 9102.46)]),
             BT.WaitUntilOnCombat(),
             BT.MoveAndKill(pos=(-12743.11, 8789.06)),  # 2nd spawn wave
             BT.VanquishNode(steps=[(-8175.91, 7331.07), (-6762.51, 2301.88), (-149.15, 1838.02), (-1158.39, 1917.86)]),
-            BT.TargetAgentByModelIDAndSendDialog(4869, 0x828D07, log=True),
+            _wait_for_npc_quest(NEHDUKAH_ENC_STRING),
+            BT.TargetAgentByModelIDAndInteract(NEHDUKAH_ENC_STRING, log=True),
+            BT.Wait(duration_ms=1000),  # Let the dialog window open before sending.
+            BT.SendDialog(0x828D07, log=True),  # Complete quest
             BT.Travel(target_map_id=SUNSPEAR_GREAT_HALL, random_travel=True,
                       log=True),
         ],
