@@ -19,7 +19,7 @@ from Py4GWCoreLib.GlobalCache import GLOBAL_CACHE
 from Py4GWCoreLib.Player import Player
 from Py4GWCoreLib.Routines import Routines
 from Py4GWCoreLib.UIManager import UIManager
-from Py4GWCoreLib.enums import ModelID, SharedCommandType
+from Py4GWCoreLib.enums import GadgetModelID, ModelID, SharedCommandType
 from Py4GWCoreLib.py4gwcorelib_src.BehaviorTree import BehaviorTree
 from Py4GWCoreLib.routines_src.behaviourtrees_src.consumables import BTConsumables
 
@@ -87,9 +87,15 @@ STONE_RETRY_MS = 120000  # $VANQUISHER_STONE_RETRY_MS
 
 LOCKPICK = ModelID.Lockpick.value  # $ITEM_ID_Lockpicks
 CHEST_RANGE = 1450.0  # CheckForChest's default
-CHEST_GADGETS = frozenset((  # $aChestID
-    65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 4576, 4577, 4578, 4579, 4580, 4581, 4582,
-    6061, 6062, 6063, 6064, 6065, 7053, 8141,
+CHEST_GADGETS = frozenset(int(chest) for chest in (  # $aChestID
+    GadgetModelID.CHEST_KRYTAN, GadgetModelID.CHEST_ELONIAN, GadgetModelID.CHEST_MAGUUMA,
+    GadgetModelID.CHEST_PHANTOM, GadgetModelID.CHEST_ASCALONIAN, GadgetModelID.CHEST_MINERS,
+    GadgetModelID.CHEST_STEEL, GadgetModelID.CHEST_SHIVERPEAK, GadgetModelID.CHEST_DARKSTONE,
+    GadgetModelID.CHEST_OBSIDIAN, GadgetModelID.CHEST_FORBIDDEN, GadgetModelID.CHEST_KURZICK,
+    GadgetModelID.CHEST_STONEROOT, GadgetModelID.CHEST_SHING_JEA, GadgetModelID.CHEST_LUXON,
+    GadgetModelID.CHEST_DEEP_JADE, GadgetModelID.CHEST_CANTHAN, GadgetModelID.CHEST_ANCIENT_ELONIAN,
+    GadgetModelID.CHEST_ISTANI, GadgetModelID.CHEST_VABBI, GadgetModelID.CHEST_KOURNAN,
+    GadgetModelID.CHEST_MARGONITE, GadgetModelID.CHEST_DEMONIC, GadgetModelID.CHEST_GENERIC,
 ))
 CHEST_MS = 30000  # Messaging's OpenChest gives up after 30 s
 

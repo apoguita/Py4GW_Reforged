@@ -26,6 +26,25 @@ class GadgetModelID(IntEnum):
     CHEST_KOURNAN = 6064 #ID for Kournan Chest
     CHEST_DARKSTONE = 73 # ID for Darkstone Chest
     CHEST_GENERIC = 8141 #ID for generic chest (used in many places)
+    CHEST_KRYTAN = 65 #ID for Krytan Chest
+    CHEST_ELONIAN = 66 #ID for Elonian Chest
+    CHEST_MAGUUMA = 67 #ID for Maguuma Chest
+    CHEST_PHANTOM = 68 #ID for Phantom Chest
+    CHEST_MINERS = 70 #ID for Miners Chest
+    CHEST_STEEL = 71 #ID for Steel Chest
+    CHEST_SHIVERPEAK = 72 #ID for Shiverpeak Chest
+    CHEST_OBSIDIAN = 74 #ID for Obsidian Chest
+    CHEST_FORBIDDEN = 4576 #ID for Forbidden Chest
+    CHEST_KURZICK = 4577 #ID for Kurzick Chest
+    CHEST_STONEROOT = 4578 #ID for Stoneroot Chest
+    CHEST_LUXON = 4580 #ID for Luxon Chest
+    CHEST_DEEP_JADE = 4581 #ID for Deep Jade Chest
+    CHEST_CANTHAN = 4582 #ID for Canthan Chest
+    CHEST_ANCIENT_ELONIAN = 6061 #ID for Ancient Elonian Chest
+    CHEST_ISTANI = 6062 #ID for Istani Chest
+    CHEST_VABBI = 6063 #ID for Vabbi Chest
+    CHEST_MARGONITE = 6065 #ID for Margonite Chest
+    CHEST_DEMONIC = 7053 #ID for Demonic Chest
     
     CHEST_DUNGEON_SECRET_LAIR_OF_THE_SNOWMAN = 9274 #ID for Secret Lair of the Snowman
     CHEST_DUNGEON_BOGROOT_GROWTHS = 8932 #ID for Bogroot Growths
