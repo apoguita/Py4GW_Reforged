@@ -71,6 +71,51 @@ class Checks:
             from ..Agent import Agent
             return Agent.IsKnockedDown(Player.GetAgentID())
 
+        # Movement recency (MsSinceMoved). Updated on each call: a caller checking every frame
+        # or tick keeps it current. A move counts while the agent is moving and its position
+        # changed by more than _MOVE_EPSILON; a jump past _MOVE_RESET (map load, teleport) or a
+        # map change starts over, so nothing counts as "moved" until the player walks again.
+        _MOVE_EPSILON_SQ = 25.0
+        _MOVE_RESET_SQ = 4_000_000.0
+        _move_map: tuple[int, int, int, int] | None = None
+        _move_xy: tuple[float, float] | None = None
+        _moved_at_ms = 0
+
+        @staticmethod
+        def MsSinceMoved() -> int | None:
+            """Milliseconds since the player last moved on this map, or None if not since arriving."""
+            import time
+
+            from ..Agent import Agent
+            from ..Map import Map
+
+            state = Checks.Player
+            agent_id = Player.GetAgentID()
+            if agent_id == 0:
+                return None
+            now = int(time.monotonic() * 1000)
+            map_key = (int(Map.GetMapID() or 0), int(Map.GetRegion()[0] or 0), int(Map.GetDistrict() or 0), int(Map.GetLanguage()[0] or 0))
+            x, y = Agent.GetXY(agent_id)
+            if state._move_xy is None or map_key != state._move_map:
+                state._move_map, state._move_xy, state._moved_at_ms = map_key, (x, y), 0
+                return None
+            dx, dy = x - state._move_xy[0], y - state._move_xy[1]
+            distance_sq = dx * dx + dy * dy
+            if Agent.IsMoving(agent_id):
+                if distance_sq >= state._MOVE_RESET_SQ:
+                    state._move_xy, state._moved_at_ms = (x, y), 0
+                elif distance_sq >= state._MOVE_EPSILON_SQ:
+                    state._move_xy, state._moved_at_ms = (x, y), now
+            else:
+                state._move_xy = (x, y)
+            return None if state._moved_at_ms == 0 else now - state._moved_at_ms
+
+        @staticmethod
+        def MovedWithin(window_ms: int) -> bool:
+            """Whether the player moved on this map within the last window_ms."""
+            elapsed = Checks.Player.MsSinceMoved()
+            return elapsed is not None and elapsed <= int(window_ms)
+
 #region Party
     class Party:
         @staticmethod

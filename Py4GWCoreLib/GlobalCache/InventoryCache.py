@@ -356,6 +356,38 @@ class InventoryCache:
                     return self._item_id(item)
 
         return 0
+
+    def GetSmallestStackModelID(self, model_id: int) -> int:
+        """
+        Purpose: Find the item with the specified model_id that has the smallest stack in bags 1, 2, 3, and 4.
+        Using it first empties partial stacks and frees their slots.
+        Args:
+            model_id (int): The model ID to search for.
+        Returns:
+            int: The Item ID of the smallest matching stack, or 0 if none found.
+        """
+        if model_id <= 0:
+            return 0
+
+        bags_to_check = [
+            Bag_enum.Backpack.value,
+            Bag_enum.Belt_Pouch.value,
+            Bag_enum.Bag_1.value,
+            Bag_enum.Bag_2.value
+        ]
+
+        best_item_id = 0
+        best_quantity = 0
+        for bag in self._raw_item_cache.get_bags(bags_to_check):
+            for item in bag.GetItems():
+                if int(getattr(item, "model_id", 0)) != model_id:
+                    continue
+                quantity = int(getattr(item, "quantity", 0))
+                if best_item_id == 0 or quantity < best_quantity:
+                    best_item_id = self._item_id(item)
+                    best_quantity = quantity
+
+        return best_item_id
     
     def GetAllItemIdsByModelID(self, model_id: int) -> list[int]:
         """

@@ -1128,6 +1128,140 @@ class BTConsumables:
             log_fn(f"use_consumables leader_only guard failed: {exc}")
         return False
 
+    # How a drink is picked among several (order_alcohol):
+    #   smooth: the weakest drink that reaches the target, else the strongest;
+    #   strong_first: strongest first; weak_first: drinks that do not overshoot, weakest first.
+    ALCOHOL_PREFERENCES = ("smooth", "strong_first", "weak_first")
+
+    @staticmethod
+    def alcohol_points(model_id: int) -> int:
+        """Drunk levels one drink adds: 3 for strong alcohol, 1 for the rest."""
+        return 3 if int(model_id) in BTConsumables.STRONG_ALCOHOL_MODEL_IDS else 1
+
+    @staticmethod
+    def order_alcohol(
+        model_ids: list[int],
+        current_level: int,
+        target_level: int,
+        preference: str = "smooth",
+    ) -> list[int]:
+        """The given drinks in the order to try them to move current_level toward target_level.
+
+        Ties keep the given order. preference is one of ALCOHOL_PREFERENCES.
+        """
+        drinks = list(dict.fromkeys(int(model_id) for model_id in model_ids if int(model_id) > 0))
+        points = {model_id: BTConsumables.alcohol_points(model_id) for model_id in drinks}
+        if preference == "strong_first":
+            return sorted(drinks, key=lambda model_id: -points[model_id])
+        if preference == "weak_first":
+            missing = max(0, int(target_level) - int(current_level))
+            fits = [model_id for model_id in drinks if points[model_id] <= missing]
+            rest = [model_id for model_id in drinks if points[model_id] > missing]
+            return sorted(fits, key=lambda model_id: points[model_id]) + sorted(rest, key=lambda model_id: points[model_id])
+        reaching = [model_id for model_id in drinks if min(5, int(current_level) + points[model_id]) >= int(target_level)]
+        short = [model_id for model_id in drinks if model_id not in reaching]
+        return sorted(reaching, key=lambda model_id: points[model_id]) + sorted(short, key=lambda model_id: -points[model_id])
+
+    # What one self morale item does (wiki in-game text), on the 100-based morale scale
+    # Player.GetMorale uses (100 = no boost or penalty, 110 = +10% boost, 40 = -60% DP):
+    #   "boost": +10% morale (a boost first works off any death penalty);
+    #   "dp": removes 15% death penalty; "dp_all": removes all death penalty.
+    SELF_MORALE_ITEM_EFFECTS: dict[int, str] = {
+        ModelID.Pumpkin_Cookie.value: "boost",
+        ModelID.Seal_Of_The_Dragon_Empire.value: "boost",
+        ModelID.Refined_Jelly.value: "dp",
+        ModelID.Wintergreen_Candy_Cane.value: "dp",
+        ModelID.Shining_Blade_Ration.value: "dp",
+        ModelID.Peppermint_Candy_Cane.value: "dp_all",
+    }
+
+    @staticmethod
+    def project_self_morale(model_id: int, morale: int) -> int:
+        """Morale after using one self morale item at the given morale (unchanged for other items)."""
+        morale = max(40, min(110, int(morale)))
+        effect = BTConsumables.SELF_MORALE_ITEM_EFFECTS.get(int(model_id))
+        if effect == "boost":
+            return min(110, morale + 10)
+        if effect == "dp":
+            return morale if morale >= 100 else min(100, morale + 15)
+        if effect == "dp_all":
+            return max(100, morale)
+        return morale
+
+    @staticmethod
+    def plan_self_morale(
+        current_morale: int,
+        target_morale: int,
+        stock: dict[int, int],
+        order: Sequence[int] = (),
+        *,
+        min_boost_gain: int = 0,
+        min_dp_gain: int = 15,
+        max_items: int = 8,
+    ) -> list[int]:
+        """Self morale items to use, in order, to bring current_morale closest to target_morale.
+
+        stock maps model id to how many are on hand. The best plan lands nearest the target,
+        then uses fewer full-DP removals, fewer items, and items earlier in order. An item is
+        only used when it moves morale: a boost by at least min_boost_gain toward the target,
+        a DP removal by at least min_dp_gain (so a 15% removal is not spent on 5%).
+        Returns [] when nothing beats using nothing.
+        """
+        current = max(40, min(110, int(current_morale)))
+        target = max(40, min(110, int(target_morale)))
+        effects = BTConsumables.SELF_MORALE_ITEM_EFFECTS
+        counts = {int(m): max(0, int(c)) for m, c in stock.items() if int(m) in effects and int(c) > 0}
+        if current >= target or not counts:
+            return []
+        rank_of = {int(m): i for i, m in enumerate(order)}
+
+        def rank(model_id: int) -> int:
+            return rank_of.get(model_id, len(rank_of))
+
+        def score(final: int, plan: list[int]) -> tuple:
+            return (
+                abs(target - final),
+                max(0, target - final),
+                max(0, final - target),
+                sum(1 for m in plan if effects[m] == "dp_all"),
+                len(plan),
+                rank(plan[0]) if plan else len(rank_of) + 1,
+                tuple(rank(m) for m in plan),
+            )
+
+        candidates = sorted(counts, key=rank)
+        depth_limit = min(int(max_items), max(1, sum(counts.values())))
+        baseline = score(current, [])
+        best: tuple[tuple, list[int]] | None = None
+
+        def search(morale: int, plan: list[int]) -> None:
+            nonlocal best
+            if plan:
+                plan_score = score(morale, plan)
+                if plan_score < baseline and (best is None or plan_score < best[0]):
+                    best = (plan_score, list(plan))
+            if len(plan) >= depth_limit or morale >= target:
+                return
+            for model_id in candidates:
+                if counts[model_id] <= 0:
+                    continue
+                projected = BTConsumables.project_self_morale(model_id, morale)
+                if projected <= morale:
+                    continue
+                if effects[model_id] == "boost":
+                    if min(projected, target) - morale < int(min_boost_gain):
+                        continue
+                elif projected - morale < int(min_dp_gain):
+                    continue
+                counts[model_id] -= 1
+                plan.append(model_id)
+                search(projected, plan)
+                plan.pop()
+                counts[model_id] += 1
+
+        search(current, [])
+        return [] if best is None else best[1]
+
     @staticmethod
     def send_consumable_to_accounts(model_id: int, effect_id: int, *, include_self: bool = False) -> list[tuple[str, int]]:
         # Same map instance means map, region, district and language; map id alone
