@@ -875,14 +875,16 @@ class BTConsumables:
         "crate_of_fireworks": {
             "rule": "party_item",
             "model_id": ModelID.Crate_Of_Fireworks.value,
-            "use_where": "party_items",
+            # Wiki: "This item can only be used in a guild hall."
+            "use_where": "guild_hall",
             "party_points": 3,
             "fallback_duration_ms": CRATE_FIREWORKS_DISPLAY_MS,
         },
         "disco_ball": {
             "rule": "party_item",
             "model_id": ModelID.Disco_Ball.value,
-            "use_where": "party_items",
+            # Wiki: "This item can only be used in towns, outposts, and guild halls."
+            "use_where": "town_or_guild_hall",
             "party_points": 7,
             "fallback_duration_ms": DISCO_BALL_DISPLAY_MS,
         },
@@ -926,6 +928,10 @@ class BTConsumables:
             return Map.IsExplorable() or Map.IsOutpost()
         if use_where in ("outpost", "city", "town"):
             return Map.IsOutpost()
+        if use_where == "guild_hall":
+            return Map.IsGuildHall()
+        if use_where == "town_or_guild_hall":
+            return Map.IsOutpost() or Map.IsGuildHall()
         if use_where in ("party_items", "any"):
             return Map.IsExplorable() or Map.IsOutpost()
         return Map.IsExplorable()
