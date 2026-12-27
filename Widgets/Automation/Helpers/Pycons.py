@@ -126,6 +126,7 @@ try:
         has_active_party_summon as core_has_active_party_summon,
     )
     from Py4GWCoreLib.py4gwcorelib_src.Settings import Settings  # NEW: persisted windows
+    from Py4GWCoreLib.routines_src.behaviourtrees_src.consumables import BTConsumables
     import threading
 
     BOT_NAME = "Pycons"
@@ -3179,79 +3180,96 @@ try:
         except Exception:
             return int(default)
 
+    # Item facts (model, effect, waits, Party Animal points) come from the library list,
+    # BTConsumables.CONSUMABLE_UPKEEP_PRESETS. Pycons keeps only its own key, label, group
+    # and order, plus the settings that belong to how Pycons runs the item.
+    _LIBRARY_ITEM_FACT_KEYS = (
+        "model_id",
+        "effect_id",
+        "require_effect_id",
+        "fallback_duration_ms",
+        "party_points",
+        "blocked_effect_id",
+    )
+
+    def _library_item_spec(key: str, label: str, use_where: str, **pycons_fields: Any) -> dict:
+        preset = BTConsumables.CONSUMABLE_UPKEEP_PRESETS[key]
+        spec: dict = {"key": str(key), "label": str(label), "use_where": str(use_where)}
+        for fact in _LIBRARY_ITEM_FACT_KEYS:
+            if fact in preset:
+                spec[fact] = preset[fact]
+        spec["model_id"] = int(spec.get("model_id", 0) or 0)
+        effect_name = str(preset.get("effect_name", "") or "")
+        if effect_name:
+            spec["skills"] = [effect_name]
+        if preset.get("rule") == "alcohol":
+            # Pycons counts drunk levels 0-5: a 3-point drink adds 3, every other drink 1.
+            strong = int(spec["model_id"]) in BTConsumables.STRONG_ALCOHOL_MODEL_IDS
+            spec["drunk_add"] = 3 if strong else 1
+        spec.update(pycons_fields)
+        return spec
+
     def _party_item_spec(
         key: str,
         label: str,
-        model_name: str,
-        points: int,
         *,
-        tonic: bool = False,
         guild_hall_only: bool = False,
         town_or_guild_hall_only: bool = False,
-        display_cooldown_ms: int = 0,
         note: str = "",
     ) -> dict:
-        spec = {
-            "key": str(key),
-            "label": str(label),
-            "model_id": int(_model_id_value(model_name, 0)),
-            "use_where": "party_items",
-            "party_points": int(points),
-            "default_cooldown_ms": int(PARTY_ITEM_DEFAULT_COOLDOWN_MS),
-            "suppress_team_broadcast": True,
-        }
-        if bool(tonic):
-            spec["blocked_effect_id"] = int(TONIC_TIPSINESS_EFFECT_ID)
-            spec["fallback_duration_ms"] = int(TONIC_TIPSINESS_DELAY_MS)
+        spec = _library_item_spec(
+            key,
+            label,
+            "party_items",
+            default_cooldown_ms=int(PARTY_ITEM_DEFAULT_COOLDOWN_MS),
+            suppress_team_broadcast=True,
+        )
+        if int(spec.get("blocked_effect_id", 0) or 0) > 0:
             spec["restriction_note"] = "Waits for Tonic Tipsiness before using another tonic."
         if bool(guild_hall_only):
             spec["guild_hall_only"] = True
         if bool(town_or_guild_hall_only):
             spec["town_or_guild_hall_only"] = True
-        if int(display_cooldown_ms) > 0:
-            # Fireworks displays do not expose a reliable active-display flag here,
-            # so Pycons waits for the display duration after one use attempt.
-            spec["fallback_duration_ms"] = int(display_cooldown_ms)
         if str(note or "").strip():
             spec["restriction_note"] = str(note or "").strip()
         return spec
 
     # -------------------------
-    # Consumables list (THIS is the working ModelID casing)
+    # Consumables list (Pycons groups and order; facts from the library list)
     # -------------------------
     CONSUMABLES = [
         # Conset (Explorable) - kept on top
-        {"key": "armor_of_salvation", "label": "Armor of Salvation", "model_id": int(ModelID.Armor_Of_Salvation.value), "skills": ["Armor_of_Salvation_item_effect"], "use_where": "explorable"},
-        {"key": "essence_of_celerity", "label": "Essence of Celerity", "model_id": int(ModelID.Essence_Of_Celerity.value), "skills": ["Essence_of_Celerity_item_effect"], "use_where": "explorable"},
-        {"key": "grail_of_might", "label": "Grail of Might", "model_id": int(ModelID.Grail_Of_Might.value), "skills": ["Grail_of_Might_item_effect"], "use_where": "explorable"},
-        {
-            "key": "empowering_feast",
-            "label": "Empowering Feast",
-            "model_id": int(ModelID.Empowering_Feast.value),
-            "skills": ["Birthday_Cupcake_skill", "Candy_Apple_skill", "Golden_Egg_skill", "Candy_Corn_skill", "Pie_Induced_Ecstasy", "Well_Supplied"],
-            "use_where": "explorable",
-        },
-        {
-            "key": "heroes_trifecta",
-            "label": "Heroes' Trifecta",
-            "model_id": int(ModelID.Heroes_Trifecta.value),
-            "skills": ["Grail_of_Might_item_effect", "Armor_of_Salvation_item_effect", "Essence_of_Celerity_item_effect"],
-            "use_where": "explorable",
-        },
+        _library_item_spec("armor_of_salvation", "Armor of Salvation", "explorable"),
+        _library_item_spec("essence_of_celerity", "Essence of Celerity", "explorable"),
+        _library_item_spec("grail_of_might", "Grail of Might", "explorable"),
+        # Pycons checks one effect per item, so these two keep its own effect names until
+        # Pycons uses the library's item use (the library lists every effect they give).
+        _library_item_spec(
+            "empowering_feast",
+            "Empowering Feast",
+            "explorable",
+            skills=["Birthday_Cupcake_skill", "Candy_Apple_skill", "Golden_Egg_skill", "Candy_Corn_skill", "Pie_Induced_Ecstasy", "Well_Supplied"],
+        ),
+        _library_item_spec(
+            "heroes_trifecta",
+            "Heroes' Trifecta",
+            "explorable",
+            skills=["Grail_of_Might_item_effect", "Armor_of_Salvation_item_effect", "Essence_of_Celerity_item_effect"],
+        ),
 
         # Explorable (alphabetical by label)
-        {"key": "birthday_cupcake", "label": "Birthday Cupcake", "model_id": int(ModelID.Birthday_Cupcake.value), "skills": ["Birthday_Cupcake_skill"], "use_where": "explorable"},
-        {"key": "blue_rock_candy", "label": "Blue Rock Candy", "model_id": int(_model_id_value("Blue_Rock_Candy", 0)), "skills": ["Blue_Rock_Candy_Rush"], "use_where": "explorable", "require_effect_id": True},
-        {"key": "bowl_of_skalefin_soup", "label": "Bowl of Skalefin Soup", "model_id": int(ModelID.Bowl_Of_Skalefin_Soup.value), "skills": ["Skale_Vigor"], "use_where": "explorable"},
-        {"key": "candy_apple", "label": "Candy Apple", "model_id": int(ModelID.Candy_Apple.value), "skills": ["Candy_Apple_skill"], "use_where": "explorable"},
-        {"key": "candy_corn", "label": "Candy Corn", "model_id": int(ModelID.Candy_Corn.value), "skills": ["Candy_Corn_skill"], "use_where": "explorable"},
-        {"key": "drake_kabob", "label": "Drake Kabob", "model_id": int(ModelID.Drake_Kabob.value), "skills": ["Drake_Skin"], "use_where": "explorable"},
-        {"key": "golden_egg", "label": "Golden Egg", "model_id": int(ModelID.Golden_Egg.value), "skills": ["Golden_Egg_skill"], "use_where": "explorable"},
-        {"key": "green_rock_candy", "label": "Green Rock Candy", "model_id": int(_model_id_value("Green_Rock_Candy", 0)), "skills": ["Green_Rock_Candy_Rush"], "use_where": "explorable", "require_effect_id": True},
-        {"key": "pahnai_salad", "label": "Pahnai Salad", "model_id": int(ModelID.Pahnai_Salad.value), "skills": ["Pahnai_Salad_item_effect"], "use_where": "explorable"},
-        {"key": "red_rock_candy", "label": "Red Rock Candy", "model_id": int(_model_id_value("Red_Rock_Candy", 0)), "skills": ["Red_Rock_Candy_Rush"], "use_where": "explorable", "require_effect_id": True},
-        {"key": "slice_of_pumpkin_pie", "label": "Slice of Pumpkin Pie", "model_id": int(ModelID.Slice_Of_Pumpkin_Pie.value), "skills": ["Pie_Induced_Ecstasy"], "use_where": "explorable"},
-        {"key": "war_supplies", "label": "War Supplies", "model_id": int(ModelID.War_Supplies.value), "skills": ["Well_Supplied"], "use_where": "explorable"},
+        _library_item_spec("birthday_cupcake", "Birthday Cupcake", "explorable"),
+        _library_item_spec("blue_rock_candy", "Blue Rock Candy", "explorable"),
+        _library_item_spec("bowl_of_skalefin_soup", "Bowl of Skalefin Soup", "explorable"),
+        _library_item_spec("candy_apple", "Candy Apple", "explorable"),
+        _library_item_spec("candy_corn", "Candy Corn", "explorable"),
+        _library_item_spec("drake_kabob", "Drake Kabob", "explorable"),
+        _library_item_spec("golden_egg", "Golden Egg", "explorable"),
+        _library_item_spec("green_rock_candy", "Green Rock Candy", "explorable"),
+        _library_item_spec("pahnai_salad", "Pahnai Salad", "explorable"),
+        _library_item_spec("red_rock_candy", "Red Rock Candy", "explorable"),
+        _library_item_spec("slice_of_pumpkin_pie", "Slice of Pumpkin Pie", "explorable"),
+        _library_item_spec("war_supplies", "War Supplies", "explorable"),
 
         # Summoning (runtime priority order matches existing botting summon upkeep)
         {"key": "legionnaire_summoning_crystal", "label": "Legionnaire Summoning Crystal", "model_id": int(_model_id_value("Legionnaire_Summoning_Crystal", 0)), "use_where": "summoning", "summon_duration_ms": SUMMONING_STONE_DURATION_MS},
@@ -3277,62 +3295,56 @@ try:
         {"key": "zaishen_summoning_stone", "label": "Zaishen Summoning Stone", "model_id": int(_model_id_value("Zaishen_Summon", 0)), "use_where": "summoning", "summon_duration_ms": SUMMONING_STONE_DURATION_MS},
 
         # Outpost-only (alphabetical by label)
-        {"key": "chocolate_bunny", "label": "Chocolate Bunny", "model_id": int(_model_id_value("Chocolate_Bunny", 0)), "skills": ["Sugar_Jolt_(long)"], "effect_id": SUGAR_JOLT_LONG_EFFECT_ID, "use_where": "outpost", "require_effect_id": True, "fallback_duration_ms": SUGAR_JOLT_LONG_MS},
-        {"key": "creme_brulee", "label": "CrÃ¨me BrÃ»lÃ©e", "model_id": int(_model_id_value("Creme_Brulee", 0)), "skills": ["Sugar_Jolt_(long)"], "effect_id": SUGAR_JOLT_LONG_EFFECT_ID, "use_where": "outpost", "require_effect_id": True, "fallback_duration_ms": SUGAR_JOLT_LONG_MS},
-        {"key": "fruitcake", "label": "Fruitcake", "model_id": int(_model_id_value("Fruitcake", 0)), "skills": ["Sugar_Rush_(medium)"], "effect_id": SUGAR_RUSH_MEDIUM_EFFECT_ID, "use_where": "outpost", "require_effect_id": True, "fallback_duration_ms": SUGAR_RUSH_MEDIUM_MS},
-        {"key": "jar_of_honey", "label": "Jar of Honey", "model_id": int(_model_id_value("Jar_Of_Honey", 0)), "skills": ["Sugar_Rush_(long)"], "effect_id": SUGAR_RUSH_LONG_EFFECT_ID, "use_where": "outpost", "require_effect_id": False, "fallback_duration_ms": SUGAR_RUSH_LONG_MS},
-        {"key": "red_bean_cake", "label": "Red Bean Cake", "model_id": int(_model_id_value("Red_Bean_Cake", 0)), "skills": ["Sugar_Rush_(medium)"], "effect_id": SUGAR_RUSH_MEDIUM_EFFECT_ID, "use_where": "outpost", "require_effect_id": True, "fallback_duration_ms": SUGAR_RUSH_MEDIUM_MS},
-        {"key": "sugary_blue_drink", "label": "Sugary Blue Drink", "model_id": int(_model_id_value("Sugary_Blue_Drink", 0)), "skills": ["Sugar_Jolt_(short)"], "effect_id": SUGAR_JOLT_SHORT_EFFECT_ID, "use_where": "outpost", "require_effect_id": False, "fallback_duration_ms": SUGAR_JOLT_SHORT_MS},
+        _library_item_spec("chocolate_bunny", "Chocolate Bunny", "outpost"),
+        _library_item_spec("creme_brulee", "CrÃ¨me BrÃ»lÃ©e", "outpost"),
+        _library_item_spec("fruitcake", "Fruitcake", "outpost"),
+        _library_item_spec("jar_of_honey", "Jar of Honey", "outpost"),
+        _library_item_spec("red_bean_cake", "Red Bean Cake", "outpost"),
+        _library_item_spec("sugary_blue_drink", "Sugary Blue Drink", "outpost"),
 
         # Party Items (Party Animal title points). Most are safe to use repeatedly.
-        _party_item_spec("bottle_rocket", "Bottle Rocket", "Bottle_Rocket", 1),
-        _party_item_spec("champagne_popper", "Champagne Popper", "Champagne_Popper", 1),
-        _party_item_spec("ghost_in_the_box", "Ghost-in-the-Box", "Ghost_In_The_Box", 1),
-        _party_item_spec("snowman_summoner", "Snowman Summoner", "Snowman_Summoner", 1),
-        _party_item_spec("sparkler", "Sparkler", "Sparkler", 1),
-        _party_item_spec("squash_serum", "Squash Serum", "Squash_Serum", 1),
-        _party_item_spec("beetle_juice_tonic", "Beetle Juice Tonic", "Beetle_Juice_Tonic", 2, tonic=True),
-        _party_item_spec("cottontail_tonic", "Cottontail Tonic", "Cottontail_Tonic", 2, tonic=True),
-        _party_item_spec("frosty_tonic", "Frosty Tonic", "Frosty_Tonic", 2, tonic=True),
-        _party_item_spec("mischievous_tonic", "Mischievous Tonic", "Mischievious_Tonic", 2, tonic=True),
-        _party_item_spec("sinister_automatonic", "Sinister Automatonic", "Sinister_Automatonic_Tonic", 2, tonic=True),
-        _party_item_spec("transmogrifier_tonic", "Transmogrifier Tonic", "Transmogrifier_Tonic", 2, tonic=True),
-        _party_item_spec("yuletide_tonic", "Yuletide Tonic", "Yuletide_Tonic", 2, tonic=True),
-        _party_item_spec("cerebral_tonic", "Cerebral Tonic", "Cerebral_Tonic", 2, tonic=True),
-        _party_item_spec("searing_tonic", "Searing Tonic", "Searing_Tonic", 2, tonic=True),
-        _party_item_spec("abyssal_tonic", "Abyssal Tonic", "Abyssal_Tonic", 2, tonic=True),
-        _party_item_spec("unseen_tonic", "Unseen Tonic", "Unseen_Tonic", 2, tonic=True),
-        _party_item_spec("phantasmal_tonic", "Phantasmal Tonic", "Phantasmal_Tonic", 2, tonic=True),
-        _party_item_spec("automatonic", "Automatonic", "Automatonic_Tonic", 2, tonic=True),
-        _party_item_spec("boreal_tonic", "Boreal Tonic", "Boreal_Tonic", 2, tonic=True),
-        _party_item_spec("trapdoor_tonic", "Trapdoor Tonic", "Trapdoor_Tonic", 2, tonic=True),
-        _party_item_spec("macabre_tonic", "Macabre Tonic", "Macabre_Tonic", 2, tonic=True),
-        _party_item_spec("skeletonic", "Skeletonic", "Skeletonic_Tonic", 2, tonic=True),
-        _party_item_spec("gelatinous_tonic", "Gelatinous Tonic", "Gelatinous_Tonic", 2, tonic=True),
-        _party_item_spec("abominable_tonic", "Abominable Tonic", "Abominable_Tonic", 2, tonic=True),
+        _party_item_spec("bottle_rocket", "Bottle Rocket"),
+        _party_item_spec("champagne_popper", "Champagne Popper"),
+        _party_item_spec("ghost_in_the_box", "Ghost-in-the-Box"),
+        _party_item_spec("snowman_summoner", "Snowman Summoner"),
+        _party_item_spec("sparkler", "Sparkler"),
+        _party_item_spec("squash_serum", "Squash Serum"),
+        _party_item_spec("beetle_juice_tonic", "Beetle Juice Tonic"),
+        _party_item_spec("cottontail_tonic", "Cottontail Tonic"),
+        _party_item_spec("frosty_tonic", "Frosty Tonic"),
+        _party_item_spec("mischievous_tonic", "Mischievous Tonic"),
+        _party_item_spec("sinister_automatonic", "Sinister Automatonic"),
+        _party_item_spec("transmogrifier_tonic", "Transmogrifier Tonic"),
+        _party_item_spec("yuletide_tonic", "Yuletide Tonic"),
+        _party_item_spec("cerebral_tonic", "Cerebral Tonic"),
+        _party_item_spec("searing_tonic", "Searing Tonic"),
+        _party_item_spec("abyssal_tonic", "Abyssal Tonic"),
+        _party_item_spec("unseen_tonic", "Unseen Tonic"),
+        _party_item_spec("phantasmal_tonic", "Phantasmal Tonic"),
+        _party_item_spec("automatonic", "Automatonic"),
+        _party_item_spec("boreal_tonic", "Boreal Tonic"),
+        _party_item_spec("trapdoor_tonic", "Trapdoor Tonic"),
+        _party_item_spec("macabre_tonic", "Macabre Tonic"),
+        _party_item_spec("skeletonic", "Skeletonic"),
+        _party_item_spec("gelatinous_tonic", "Gelatinous Tonic"),
+        _party_item_spec("abominable_tonic", "Abominable Tonic"),
         _party_item_spec(
             "crate_of_fireworks",
             "Crate of Fireworks",
-            "Crate_Of_Fireworks",
-            3,
             guild_hall_only=True,
-            display_cooldown_ms=CRATE_FIREWORKS_DISPLAY_MS,
             note="Only used in a guild hall, then waits while the fireworks display is active.",
         ),
-        _party_item_spec("minutely_mad_king_tonic", "Minutely Mad King Tonic", "Minutely_Mad_King_Tonic", 3, tonic=True),
-        _party_item_spec("zaishen_tonic", "Zaishen Tonic", "Zaishen_Tonic", 3, tonic=True),
-        _party_item_spec("mysterious_tonic", "Mysterious Tonic", "Mysterious_Tonic", 5, tonic=True),
+        _party_item_spec("minutely_mad_king_tonic", "Minutely Mad King Tonic"),
+        _party_item_spec("zaishen_tonic", "Zaishen Tonic"),
+        _party_item_spec("mysterious_tonic", "Mysterious Tonic"),
         _party_item_spec(
             "disco_ball",
             "Disco Ball",
-            "Disco_Ball",
-            7,
             town_or_guild_hall_only=True,
-            display_cooldown_ms=DISCO_BALL_DISPLAY_MS,
             note="Only used in towns, outposts, or guild halls, then waits while the display is active.",
         ),
-        _party_item_spec("spooky_tonic", "Spooky Tonic", "Spooky_Tonic", 25, tonic=True),
-        _party_item_spec("party_beacon", "Party Beacon", "Party_Beacon", 50),
+        _party_item_spec("spooky_tonic", "Spooky Tonic"),
+        _party_item_spec("party_beacon", "Party Beacon"),
     ]
 
     SUMMONING_ITEMS = [c for c in CONSUMABLES if str(c.get("use_where", "")).lower() == "summoning"]
@@ -3341,23 +3353,23 @@ try:
 
     MB_DP_ITEMS = [
         # Self-only morale
-        {"key": "pumpkin_cookie", "label": "Pumpkin Cookie", "model_id": int(_model_id_value("Pumpkin_Cookie", 0)), "use_where": "mbdp"},
-        {"key": "seal_of_the_dragon_empire", "label": "Seal of the Dragon Empire", "model_id": int(_model_id_value("Seal_Of_The_Dragon_Empire", 0)), "use_where": "mbdp"},
+        _library_item_spec("pumpkin_cookie", "Pumpkin Cookie", "mbdp"),
+        _library_item_spec("seal_of_the_dragon_empire", "Seal of the Dragon Empire", "mbdp"),
 
         # Party morale
-        {"key": "honeycomb", "label": "Honeycomb", "model_id": int(_model_id_value("Honeycomb", int(ModelID.Honeycomb.value))), "use_where": "mbdp"},
-        {"key": "rainbow_candy_cane", "label": "Rainbow Candy Cane", "model_id": int(_model_id_value("Rainbow_Candy_Cane", 0)), "use_where": "mbdp"},
-        {"key": "elixir_of_valor", "label": "Elixir of Valor", "model_id": int(_model_id_value("Elixir_Of_Valor", 0)), "use_where": "mbdp"},
-        {"key": "powerstone_of_courage", "label": "Powerstone of Courage", "model_id": int(_model_id_value("Powerstone_Of_Courage", 0)), "use_where": "mbdp"},
+        _library_item_spec("honeycomb", "Honeycomb", "mbdp"),
+        _library_item_spec("rainbow_candy_cane", "Rainbow Candy Cane", "mbdp"),
+        _library_item_spec("elixir_of_valor", "Elixir of Valor", "mbdp"),
+        _library_item_spec("powerstone_of_courage", "Powerstone of Courage", "mbdp"),
 
         # Self-only DP
-        {"key": "refined_jelly", "label": "Refined Jelly", "model_id": int(_model_id_value("Refined_Jelly", 0)), "use_where": "mbdp"},
-        {"key": "wintergreen_candy_cane", "label": "Wintergreen Candy Cane", "model_id": int(_model_id_value("Wintergreen_Candy_Cane", 0)), "use_where": "mbdp"},
-        {"key": "peppermint_candy_cane", "label": "Peppermint Candy Cane", "model_id": int(_model_id_value("Peppermint_Candy_Cane", 0)), "use_where": "mbdp"},
+        _library_item_spec("refined_jelly", "Refined Jelly", "mbdp"),
+        _library_item_spec("wintergreen_candy_cane", "Wintergreen Candy Cane", "mbdp"),
+        _library_item_spec("peppermint_candy_cane", "Peppermint Candy Cane", "mbdp"),
 
         # Party DP
-        {"key": "four_leaf_clover", "label": "Four-Leaf Clover", "model_id": int(_model_id_value("Four_Leaf_Clover", 0)), "use_where": "mbdp"},
-        {"key": "oath_of_purity", "label": "Oath of Purity", "model_id": int(_model_id_value("Oath_Of_Purity", 0)), "use_where": "mbdp"},
+        _library_item_spec("four_leaf_clover", "Four-Leaf Clover", "mbdp"),
+        _library_item_spec("oath_of_purity", "Oath of Purity", "mbdp"),
     ]
 
     ALL_CONSUMABLES = CONSUMABLES + MB_DP_ITEMS
@@ -3443,25 +3455,25 @@ try:
     # Alcohol items
     # -------------------------
     ALCOHOL_ITEMS = [
-        {"key": "aged_dwarven_ale", "label": "Aged Dwarven Ale", "model_id": int(_model_id_value("Aged_Dwarven_Ale", 0)), "drunk_add": 5, "use_where": "both"},
-        {"key": "aged_hunters_ale", "label": "Aged Hunter's Ale", "model_id": int(_model_id_value("Aged_Hunters_Ale", 0)), "drunk_add": 5, "use_where": "both"},
-        {"key": "battle_isle_iced_tea", "label": "Battle Isle Iced Tea", "model_id": int(_model_id_value("Battle_Isle_Iced_Tea", 0)), "drunk_add": 5, "use_where": "both"},
-        {"key": "bottle_of_grog", "label": "Bottle of Grog", "model_id": int(_model_id_value("Bottle_Of_Grog", 0)), "drunk_add": 5, "use_where": "both", "skills": ["Yo_Ho_Ho_and_a_Bottle_of_Grog"]},
-        {"key": "bottle_of_juniberry_gin", "label": "Bottle of Juniberry Gin", "model_id": int(_model_id_value("Bottle_Of_Juniberry_Gin", 0)), "drunk_add": 1, "use_where": "both"},
-        {"key": "bottle_of_rice_wine", "label": "Bottle of Rice Wine", "model_id": int(_model_id_value("Bottle_Of_Rice_Wine", 0)), "drunk_add": 1, "use_where": "both"},
-        {"key": "bottle_of_vabbian_wine", "label": "Bottle of Vabbian Wine", "model_id": int(_model_id_value("Bottle_Of_Vabbian_Wine", 0)), "drunk_add": 1, "use_where": "both"},
-        {"key": "dwarven_ale", "label": "Dwarven Ale", "model_id": int(_model_id_value("Dwarven_Ale", 0)), "drunk_add": 3, "use_where": "both"},
-        {"key": "eggnog", "label": "Eggnog", "model_id": int(_model_id_value("Eggnog", 0)), "drunk_add": 1, "use_where": "both"},
-        {"key": "flask_of_firewater", "label": "Flask of Firewater", "model_id": int(_model_id_value("Flask_Of_Firewater", 0)), "drunk_add": 5, "use_where": "both"},
-        {"key": "hard_apple_cider", "label": "Hard Apple Cider", "model_id": int(_model_id_value("Hard_Apple_Cider", 0)), "drunk_add": 1, "use_where": "both"},
-        {"key": "hunters_ale", "label": "Hunters Ale", "model_id": int(_model_id_value("Hunters_Ale", 0)), "drunk_add": 3, "use_where": "both"},
-        {"key": "keg_of_aged_hunters_ale", "label": "Keg of Aged Hunter's Ale", "model_id": int(_model_id_value("Keg_Of_Aged_Hunters_Ale", 0)), "drunk_add": 5, "use_where": "both"},
-        {"key": "krytan_brandy", "label": "Krytan Brandy", "model_id": int(_model_id_value("Krytan_Brandy", 0)), "drunk_add": 5, "use_where": "both"},
-        {"key": "shamrock_ale", "label": "Shamrock Ale", "model_id": int(_model_id_value("Shamrock_Ale", 0)), "drunk_add": 1, "use_where": "both"},
-        {"key": "spiked_eggnog", "label": "Spiked Eggnog", "model_id": int(_model_id_value("Spiked_Eggnog", 0)), "drunk_add": 5, "use_where": "both"},
-        {"key": "vial_of_absinthe", "label": "Vial of Absinthe", "model_id": int(_model_id_value("Vial_Of_Absinthe", 0)), "drunk_add": 1, "use_where": "both"},
-        {"key": "witchs_brew", "label": "Witchs Brew", "model_id": int(_model_id_value("Witchs_Brew", 0)), "drunk_add": 1, "use_where": "both"},
-        {"key": "zehtukas_jug", "label": "Zehtukas Jug", "model_id": int(_model_id_value("Zehtukas_Jug", 0)), "drunk_add": 5, "use_where": "both"},
+        _library_item_spec("aged_dwarven_ale", "Aged Dwarven Ale", "both"),
+        _library_item_spec("aged_hunters_ale", "Aged Hunter's Ale", "both"),
+        _library_item_spec("battle_isle_iced_tea", "Battle Isle Iced Tea", "both"),
+        _library_item_spec("bottle_of_grog", "Bottle of Grog", "both"),
+        _library_item_spec("bottle_of_juniberry_gin", "Bottle of Juniberry Gin", "both"),
+        _library_item_spec("bottle_of_rice_wine", "Bottle of Rice Wine", "both"),
+        _library_item_spec("bottle_of_vabbian_wine", "Bottle of Vabbian Wine", "both"),
+        _library_item_spec("dwarven_ale", "Dwarven Ale", "both"),
+        _library_item_spec("eggnog", "Eggnog", "both"),
+        _library_item_spec("flask_of_firewater", "Flask of Firewater", "both"),
+        _library_item_spec("hard_apple_cider", "Hard Apple Cider", "both"),
+        _library_item_spec("hunters_ale", "Hunters Ale", "both"),
+        _library_item_spec("keg_of_aged_hunters_ale", "Keg of Aged Hunter's Ale", "both"),
+        _library_item_spec("krytan_brandy", "Krytan Brandy", "both"),
+        _library_item_spec("shamrock_ale", "Shamrock Ale", "both"),
+        _library_item_spec("spiked_eggnog", "Spiked Eggnog", "both"),
+        _library_item_spec("vial_of_absinthe", "Vial of Absinthe", "both"),
+        _library_item_spec("witchs_brew", "Witchs Brew", "both"),
+        _library_item_spec("zehtukas_jug", "Zehtukas Jug", "both"),
     ]
     ALCOHOL_BY_KEY = {a["key"]: a for a in ALCOHOL_ITEMS}
     PYCONS_SYNC_CATEGORY_ALCOHOL = "alcohol_settings"
