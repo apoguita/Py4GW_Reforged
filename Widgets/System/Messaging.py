@@ -26,8 +26,6 @@ from Py4GWCoreLib.GlobalCache.WhiteboardLocks import post_loot_lock, clear_loot_
 from Py4GWCoreLib.Py4GWcorelib import Keystroke
 from Py4GWCoreLib.Quest import Quest
 from Py4GWCoreLib.enums_src.Model_enums import ModelID
-from Widgets.Automation.Helpers import Pycons as PyconsHelper
-from Widgets.Automation.Helpers.Pycons import pycons_should_consume_broadcast_item
 from Py4GWCoreLib.py4gwcorelib_src.WidgetManager import get_widget_handler
 from Py4GWCoreLib.GlobalCache.shared_memory_src.SharedMessageStruct import SharedMessageStruct
 from Py4GWCoreLib.GlobalCache.shared_memory_src.Globals import SHMEM_MAX_NUMBER_OF_SKILLS
@@ -52,7 +50,6 @@ width, height = 0, 0
 # lock, rapid ShMem dispatches create multiple simultaneous coroutines.
 _merchant_busy: bool = False
 MERCHANT_RULES_WIDGET_NAME = "Merchant Rules"
-PYCONS_WIDGET_NAME = "Pycons"
 _pcon_last_exec_ms_by_signature: dict[tuple[str, tuple[int, int, int, int]], int] = {}
 PCON_EXEC_DEDUP_MS = 500
 _pending_widget_enables: list[str] = []
@@ -221,16 +218,6 @@ def _get_merchant_rules_widget():
         if widget_instance is not None:
             return widget_instance
     return None
-
-
-def _get_pycons_widget_module():
-    widget_handler = get_widget_handler()
-    widget_info = widget_handler.get_widget_info(PYCONS_WIDGET_NAME)
-    if not widget_info:
-        return None
-    if not bool(getattr(widget_info, "enabled", False)):
-        return None
-    return getattr(widget_info, "module", None)
 
 
 def _message_type_name(command: SharedCommandType | None) -> str:
@@ -2733,13 +2720,6 @@ def UseItem(index: int, message: SharedMessageStruct):
         GLOBAL_CACHE.ShMem.MarkMessageAsFinished(message.ReceiverEmail, index)
         return
 
-    # Consume policy (team opt-in + per-item selected/enabled) is owned by Pycons;
-    # the router does no config/file I/O.
-    if not pycons_should_consume_broadcast_item(model_id):
-        ConsoleLog(MODULE_NAME, "UseItem: blocked by Pycons consume policy.", Console.MessageType.Info, False)
-        GLOBAL_CACHE.ShMem.MarkMessageAsFinished(message.ReceiverEmail, index)
-        return
-
     if _should_block_item_use():
         ConsoleLog(MODULE_NAME, "UseItem: blocked (safety checks).", Console.MessageType.Info, False)
         GLOBAL_CACHE.ShMem.MarkMessageAsFinished(message.ReceiverEmail, index)
@@ -2936,25 +2916,6 @@ def UseSkillCombatPrep(index: int, message: SharedMessageStruct):
 #endregion
 
 # region Widget handling
-def Pycons(index: int, message: SharedMessageStruct):
-    GLOBAL_CACHE.ShMem.MarkMessageAsRunning(message.ReceiverEmail, index)
-    try:
-        module = _get_pycons_widget_module()
-        handler = getattr(module, "pycons_handle_shared_message", None) if module is not None else None
-        if callable(handler):
-            handler(message)
-            return
-
-        fallback = getattr(PyconsHelper, "pycons_reply_reload_unavailable_for_message", None)
-        if callable(fallback):
-            fallback(message)
-    except Exception as exc:
-        ConsoleLog(MODULE_NAME, f"Pycons shared-message error: {exc}", Console.MessageType.Error, False)
-    finally:
-        GLOBAL_CACHE.ShMem.MarkMessageAsFinished(message.ReceiverEmail, index)
-    if False:
-        yield None
-
 
 def PauseWidgets(index: int, message: SharedMessageStruct):
     GLOBAL_CACHE.ShMem.MarkMessageAsRunning(message.ReceiverEmail, index)
@@ -3777,8 +3738,6 @@ def ProcessMessages():
             GLOBAL_CACHE.Coroutines.append(MerchantMaterials(index, message))
         case SharedCommandType.MerchantRules:
             GLOBAL_CACHE.Coroutines.append(MerchantRules(index, message))
-        case SharedCommandType.Pycons:
-            GLOBAL_CACHE.Coroutines.append(Pycons(index, message))
         case SharedCommandType.DisableHeroAI:
             GLOBAL_CACHE.Coroutines.append(MessageDisableHeroAI(index, message))
         case SharedCommandType.EnableHeroAI:

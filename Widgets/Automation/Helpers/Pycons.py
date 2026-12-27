@@ -16,13 +16,6 @@ _INIT_ERROR = None
 
 MODULE_NAME = "Pycons"
 MODULE_ICON = "Assets\\Textures\\Module_Icons\\Pycons.png"
-PYCONS_SYNC_OPCODE_RELOAD_CONFIG = 1
-PYCONS_SYNC_OPCODE_RELOAD_RESULT = 2
-PYCONS_SYNC_OPCODE_SET_SELF_MBDP_TARGET = 3
-# Cross-account team-call coordination over messaging (no shared memory, no cross-account
-# file access): each account announces its own flags; the leader-toggle is a message.
-PYCONS_SYNC_OPCODE_ANNOUNCE_TEAM_FLAGS = 4
-PYCONS_SYNC_OPCODE_SET_TEAM_OPT_IN = 5
 PYCONS_SYNC_SELECTION_ENABLED_STATE_ONCE_KEY = "sync_selection_enabled_state_once"
 
 
@@ -32,63 +25,6 @@ def _hash_account_email(account_email: str) -> str:
     if not email:
         return ""
     return hashlib.md5(email.encode()).hexdigest()[:8]
-
-
-def _pycons_mbdp_model_key_map() -> dict:
-    """MB/DP (multibox drop-party) broadcastable consumables: model_id -> config key.
-
-    Pycons domain knowledge (kept here, not in the message router). Mirrors the
-    ``use_where == "mbdp"`` entries of the CONSUMABLES catalog.
-    """
-    from Py4GWCoreLib import ModelID
-
-    def _mv(name: str, default: int = 0) -> int:
-        obj = getattr(ModelID, name, None)
-        return int(getattr(obj, "value", obj)) if obj is not None else int(default)
-
-    raw = {
-        _mv("Pumpkin_Cookie"): "pumpkin_cookie",
-        _mv("Seal_Of_The_Dragon_Empire"): "seal_of_the_dragon_empire",
-        _mv("Honeycomb"): "honeycomb",
-        _mv("Rainbow_Candy_Cane"): "rainbow_candy_cane",
-        _mv("Elixir_Of_Valor"): "elixir_of_valor",
-        _mv("Powerstone_Of_Courage"): "powerstone_of_courage",
-        _mv("Refined_Jelly"): "refined_jelly",
-        _mv("Shining_Blade_Rations"): "shining_blade_rations",
-        _mv("Wintergreen_Candy_Cane"): "wintergreen_candy_cane",
-        _mv("Peppermint_Candy_Cane"): "peppermint_candy_cane",
-        _mv("Four_Leaf_Clover"): "four_leaf_clover",
-        _mv("Oath_Of_Purity"): "oath_of_purity",
-    }
-    return {mid: key for mid, key in raw.items() if int(mid) > 0}
-
-
-def pycons_should_consume_broadcast_item(model_id: int) -> bool:
-    """Receiver-side gate for team-broadcast consumables (SharedCommandType.UseItem).
-
-    Reads THIS account's own Pycons config (team opt-in, and per-item selected+enabled
-    for MB/DP items) and returns whether the broadcast item may be consumed locally.
-    Owned by Pycons so the message router (Messaging.py) performs no file/config I/O.
-    Blocks (returns False) on any read failure.
-    """
-    try:
-        from Py4GWCoreLib.py4gwcorelib_src.Settings import Settings
-
-        # This account's own config now lives in native Settings (account scope binds
-        # to the running account), so read it there - not the legacy configparser path.
-        settings = Settings(_PYCONS_ACCOUNT_CONFIG_NAME, "account")
-        if not settings.get_bool("Pycons", "team_consume_opt_in", False):
-            return False
-        if settings.get_bool("Pycons", "mbdp_receiver_require_enabled", True):
-            local_key = _pycons_mbdp_model_key_map().get(int(model_id))
-            if local_key:
-                selected = settings.get_bool("Pycons", f"selected_{local_key}", False)
-                enabled = settings.get_bool("Pycons", f"enabled_{local_key}", False)
-                if not (selected and enabled):
-                    return False
-        return True
-    except Exception:
-        return False
 
 
 import os
@@ -105,7 +41,6 @@ try:
     import unicodedata
     import PyImGui
     import Py4GW
-    import PyInventory
     from Py4GWCoreLib import (
         ConsoleLog,
         Console,
@@ -115,9 +50,8 @@ try:
         ModelID,
         Map,
         ImGui,          # NEW: needed for persisted windows
-        SharedCommandType,
     )
-    from Py4GWCoreLib import ItemArray, Bag, Item, Effects, Player, Party, Bags, Agent, AgentArray, Range, SpiritModelID
+    from Py4GWCoreLib import ItemArray, Bag, Item, Effects, Player, Party, Bags, Agent
     from Py4GWCoreLib.Item import (
         KNOWN_SUMMONING_STONE_CREATURE_MODEL_IDS,
         SUMMONING_SICKNESS_EFFECT_ID as CORE_SUMMONING_SICKNESS_EFFECT_ID,
@@ -126,7 +60,7 @@ try:
     from Py4GWCoreLib.py4gwcorelib_src.Settings import Settings  # NEW: persisted windows
     from Py4GWCoreLib.routines_src.behaviourtrees_src.consumables import BTConsumables
     from Py4GWCoreLib.py4gwcorelib_src.BehaviorTree import BehaviorTree
-    import threading
+    from Py4GWCoreLib.HeroAI import resurrection_scroll
 
     BOT_NAME = "Pycons"
     INI_SECTION = "Pycons"
@@ -151,8 +85,6 @@ try:
     DEFAULT_MOVEMENT_SAFETY_WINDOW_MS = 5000
     MAX_MOVEMENT_SAFETY_WINDOW_MS = 60000
     DEFAULT_MOVEMENT_PARTY_ITEMS_FAST_THRESHOLD_MS = DEFAULT_PARTY_ITEM_INTERVAL_MS
-    MOVEMENT_DELTA_EPSILON_SQ = 25.0
-    MOVEMENT_POSITION_RESET_DELTA_SQ = 4000000.0
     TONIC_TIPSINESS_EFFECT_ID = 3402
     TONIC_TIPSINESS_DELAY_MS = 5000
     CRATE_FIREWORKS_DISPLAY_MS = 10 * 60 * 1000
@@ -176,47 +108,32 @@ try:
     MAIN_WINDOW_DEFAULT_SIZE = (560.0, 560.0)
     MAIN_SELECTED_CHILD_MIN_HEIGHT = 120.0
     MAIN_SELECTED_CHILD_MAX_HEIGHT = 420.0
-    EXPERIMENTAL_TEAM_FLAG_SYNC_DEFAULT = True
-    EXPERIMENTAL_MAINLOOP_REFRESH_QUEUE_DEFAULT = True
     RESURRECTION_SCROLL_KEY = "resurrection_scroll"
     RESURRECTION_SCROLL_MODEL_ID = int(ModelID.Scroll_Of_Resurrection.value)
-    MIN_RESURRECTION_SCROLL_WAIT_SEC = 5
-    DEFAULT_RESURRECTION_SCROLL_WAIT_SEC = 12
     MAX_RESURRECTION_SCROLL_WAIT_SEC = 60
     MIN_RESURRECTION_SCROLL_FROZEN_SOIL_WAIT_SEC = 1
     DEFAULT_RESURRECTION_SCROLL_FROZEN_SOIL_WAIT_SEC = 2
     MAX_RESURRECTION_SCROLL_FROZEN_SOIL_WAIT_SEC = 10
-    RESURRECTION_SCROLL_POST_USE_COOLDOWN_MS = 30000
+    # Pycons' scroll modes are names for the library scroll's options (see _res_scroll_mode_of).
     RESURRECTION_SCROLL_MODE_CAREFUL = 0
     RESURRECTION_SCROLL_MODE_KNOWN_RES_CHECK = 1
     RESURRECTION_SCROLL_MODE_FAST = 2
-    DEFAULT_RESURRECTION_SCROLL_MODE = RESURRECTION_SCROLL_MODE_CAREFUL
     RESURRECTION_SCROLL_MODE_OPTIONS = ["Careful", "Known Res Check", "Fast"]
-    RESURRECTION_SKILL_NAMES = (
-        "Resurrection_Signet",
-        "Sunspear_Rebirth_Signet",
-        "Signet_of_Return",
-        "Death_Pact_Signet",
-        "Resurrection_Chant",
-        "Resurrect",
-        "Rebirth",
-        "Restore_Life",
-        "Renew_Life",
-        "Light_of_Dwayna",
-        "Vengeance",
-        "Flesh_of_My_Flesh",
-        "Lively_Was_Naomei",
-        "Restoration",
-        "Unyielding_Aura",
-        "We_Shall_Return",
-        "We_Shall_Return!",
-        "By_Ural's_Hammer",
-        "By_Ural's_Hammer!",
-        "By_Urals_Hammer",
-    )
+    RESURRECTION_SCROLL_MODE_HELP = [
+        "Careful: waits while a party member can res now (skill recharged, energy to cast it) "
+        "or while someone's skillbar cannot be read.",
+        "Known Res Check: waits while an alive party member has a resurrection skill.",
+        "Fast: uses a scroll after the wait when someone nearby is dead.",
+    ]
+
+    def _res_scroll_mode_of(options) -> int:
+        if not bool(options.skip_if_res_available):
+            return RESURRECTION_SCROLL_MODE_FAST
+        if bool(options.ready_res_only) and bool(options.wait_if_unknown):
+            return RESURRECTION_SCROLL_MODE_CAREFUL
+        return RESURRECTION_SCROLL_MODE_KNOWN_RES_CHECK
 
     # Brief cache so multiple "due" items don't rescan bags back-to-back
-    INVENTORY_CACHE_MS = 1500
     TEAM_SETTINGS_CACHE_MS = 3000
     MBDP_SELF_TARGET_SETTLE_MS = 1200
 
@@ -235,7 +152,6 @@ try:
     SUMMONING_UNIQUE_PARTY_MODEL_IDS = KNOWN_SUMMONING_STONE_CREATURE_MODEL_IDS
 
     # Scan only these bags, and only on-demand
-    SCAN_BAGS = [Bag.Backpack, Bag.Belt_Pouch, Bag.Bag_1, Bag.Bag_2]
 
     # Consumable icon discovery
     _ICON_SEARCH_ROOT = "."
@@ -273,30 +189,21 @@ try:
     # Window position persistence (minimal)
     # -------------------------
     _ini_ready = False
-    INI_KEY_MAIN = ""
-    INI_KEY_SETTINGS = ""
+    # Window ids for ImGui.Begin/End (placement is kept by imgui.ini, not by these keys).
+    WINDOW_KEY_MAIN = "Pycons.MainWindow"
+    WINDOW_KEY_SETTINGS = "Pycons.SettingsWindow"
     INI_KEY_FLOATING_UI = ""
     _INI_PATH = "Widgets/Pycons"
-    _INI_MAIN_FILE = "Pycons.MainWindow.ini"
-    _INI_SETTINGS_FILE = "Pycons.SettingsWindow.ini"
     _INI_FLOATING_FILE = "Pycons.FloatingIcon.ini"
     FLOATING_ICON_WINDOW_ID = "##pycons_floating_icon_button"
     FLOATING_ICON_WINDOW_NAME = "Pycons Toggle"
 
     def _init_window_persistence_once() -> bool:
         """Create/load separate ImGui ini files for main, settings, and floating icon UI."""
-        global _ini_ready, INI_KEY_MAIN, INI_KEY_SETTINGS, INI_KEY_FLOATING_UI
+        global _ini_ready, INI_KEY_FLOATING_UI
         if _ini_ready:
             return True
         if not Routines.Checks.Map.MapValid():
-            return False
-
-        INI_KEY_MAIN = Settings(f"{_INI_PATH}/{_INI_MAIN_FILE}", "account").name
-        if not INI_KEY_MAIN:
-            return False
-
-        INI_KEY_SETTINGS = Settings(f"{_INI_PATH}/{_INI_SETTINGS_FILE}", "account").name
-        if not INI_KEY_SETTINGS:
             return False
 
         INI_KEY_FLOATING_UI = Settings(f"{_INI_PATH}/{_INI_FLOATING_FILE}", "account").name
@@ -1034,17 +941,19 @@ try:
         "resurrection_scroll_enabled": {
             "short": "Auto-use Scroll of Resurrection as a guarded fallback.",
             "long": (
-                "When enabled, Pycons may use one Scroll of Resurrection in PvE after a nearby party death only when "
-                "known alive party members do not appear able to resurrect normally."
+                "When enabled, this account uses a Scroll of Resurrection in explorable areas after a party member "
+                "dies within earshot, following the mode and wait below. This is the same option as HeroAI's "
+                "Resurrection Scroll setting; accounts claim each dead ally so only one scroll is used."
             ),
             "why": "Scrolls are costly and party-wide, so this stays off by default and only runs after strict safety checks.",
         },
         "resurrection_scroll_mode": {
             "short": "Choose how careful Pycons is before spending a scroll.",
             "long": (
-                "Careful blocks on unknown party or skillbar data. Known Res Check skips only when a known alive "
-                "party member has a resurrection skill. Fast uses the scroll after the wait when someone nearby is "
-                "dead."
+                "Careful waits while a party member can res now (skill recharged, energy to cast it) or while "
+                "someone's skillbar cannot be read. Known Res Check waits while an alive party member has a "
+                "resurrection skill. Fast uses the scroll after the wait when someone nearby is dead. A res-skill "
+                "holder standing in Frozen Soil never counts."
             ),
             "why": (
                 "More aggressive modes recover faster, but they can spend scrolls when a normal resurrection might "
@@ -1054,34 +963,29 @@ try:
         "resurrection_scroll_wait_sec": {
             "short": "Seconds to wait before spending a scroll.",
             "long": (
-                "Controls how long Pycons waits after first seeing a dead party member within earshot before using a "
+                "Controls how long the scroll waits after first seeing a dead party member within earshot before using a "
                 "Scroll of Resurrection. The timer resets when the dead-party-member set changes."
             ),
             "why": "The wait gives players, heroes, and normal resurrection skills time to handle the death first.",
         },
         "resurrection_scroll_short_frozen_soil_wait": {
-            "short": "Use a shorter wait when visible Frozen Soil blocks normal resurrection.",
+            "short": "Use a shorter wait when Frozen Soil is near.",
             "long": (
-                "When enabled, Pycons can use the shorter Frozen Soil wait only if it sees a living Frozen Soil spirit "
-                "and every known alive resurrection caster appears to be inside that spirit's range."
+                "When enabled, the shorter Frozen Soil wait is used while a living Frozen Soil spirit is in range of "
+                "this character or of a dead party member."
             ),
             "why": "Frozen Soil blocks normal resurrection skills, but Scroll of Resurrection still works.",
         },
         "resurrection_scroll_frozen_soil_wait_sec": {
-            "short": "Seconds to wait when visible Frozen Soil blocks normal resurrection.",
+            "short": "Seconds to wait when Frozen Soil is near.",
             "long": (
-                "Controls the shortened wait used only when visible Frozen Soil appears to block all known normal "
-                "resurrection options. If Pycons cannot prove that, it uses the normal wait or does nothing."
+                "Controls the shortened wait used while a living Frozen Soil spirit is near this character or a dead "
+                "party member. It never makes the wait longer than the normal wait."
             ),
             "why": (
                 "A short delay avoids wasting a scroll on uncertain Frozen Soil guesses while still reacting faster "
                 "when the spirit is clearly relevant."
             ),
-        },
-        "team_consume_opt_in": {
-            "short": "Opt in to team broadcasts.",
-            "long": "When enabled, this account can use matching items when another account broadcasts a team call. If disabled, this account ignores those calls.",
-            "why": "Use this on follower accounts that should help with shared consumables.",
         },
         "advanced_intervals": {
             "short": "Show timing controls for each item.",
@@ -1267,11 +1171,6 @@ try:
             "short": "Allow party-wide MB/DP when extra human players are in party.",
             "long": "When off, Pycons avoids party-wide morale and DP items if there are human party members that Pycons is not coordinating. When on, Pycons may still use party-wide items in mixed human parties.",
             "why": "Off is safer. Turn on only when everyone in the party expects these items to be used.",
-        },
-        "mbdp_receiver_require_enabled": {
-            "short": "Followers only use requested items enabled on that account.",
-            "long": "When on, a follower only reacts to an item-use call if that exact item is enabled locally. When off, a team call can make the follower use the item even if its local toggle is off.",
-            "why": "On is safer and prevents accidental follower spending.",
         },
         "mbdp_prefer_seal_for_recharge": {
             "short": "Prefer Seal over Pumpkin for self +10 morale upkeep.",
@@ -1480,16 +1379,6 @@ try:
             "long": "Removes the selected profile from the shared Pycons profile library. The current account settings are not changed.",
             "why": "Keeps the saved-profile list tidy when a setup is no longer needed.",
         },
-        "preset_set_others_optin": {
-            "short": "Set all other party accounts: Opt-in ON.",
-            "long": "Turns team broadcast opt-in on for every other account Pycons currently sees in the same party and map.",
-            "why": "Useful after applying leader presets so followers can react to team broadcasts.",
-        },
-        "preset_set_others_optout": {
-            "short": "Set all other party accounts: Opt-in OFF.",
-            "long": "Turns team broadcast opt-in off for every other account Pycons currently sees.",
-            "why": "Useful for quickly stopping follower consumption without editing each account manually.",
-        },
     }
 
     def _cfg_int(name: str, default: int = 0) -> int:
@@ -1555,7 +1444,6 @@ try:
         return (
             bool(getattr(cfg, "mbdp_enabled", False))
             and bool(getattr(cfg, "team_broadcast", False))
-            and (not bool(getattr(cfg, "team_consume_opt_in", False)))
             and bool(getattr(cfg, "mbdp_strict_party_plus10", False))
         )
 
@@ -1563,9 +1451,7 @@ try:
         global _last_mbdp_party_ms
         cfg.mbdp_enabled = True
         cfg.team_broadcast = True
-        cfg.team_consume_opt_in = False
         cfg.mbdp_allow_partywide_in_human_parties = False
-        cfg.mbdp_receiver_require_enabled = True
         cfg.mbdp_strict_party_plus10 = True
         _apply_mbdp_team_item_priority(TEAM_ITEM_PRIORITY_FORCE_INDEX)
         cfg.mbdp_party_min_members = 2
@@ -1673,14 +1559,10 @@ try:
         "alcohol_use_explorable",
         "alcohol_use_outpost",
         "team_broadcast",
-        "team_consume_opt_in",
         "mbdp_enabled",
         "mbdp_allow_partywide_in_human_parties",
-        "mbdp_receiver_require_enabled",
         "mbdp_strict_party_plus10",
         "mbdp_prefer_seal_for_recharge",
-        "resurrection_scroll_enabled",
-        "resurrection_scroll_short_frozen_soil_wait",
     }
     PROFILE_SCALAR_KEYS = [
         "interval_ms",
@@ -1712,11 +1594,9 @@ try:
         "alcohol_preference",
         "party_item_interval_ms",
         "team_broadcast",
-        "team_consume_opt_in",
         "force_team_morale_value",
         "mbdp_enabled",
         "mbdp_allow_partywide_in_human_parties",
-        "mbdp_receiver_require_enabled",
         "mbdp_strict_party_plus10",
         "mbdp_self_dp_minor_threshold",
         "mbdp_self_dp_major_threshold",
@@ -1731,15 +1611,7 @@ try:
         "mbdp_party_heavy_dp_threshold",
         "mbdp_powerstone_dp_threshold",
         "mbdp_prefer_seal_for_recharge",
-        "resurrection_scroll_enabled",
-        "resurrection_scroll_mode",
-        "resurrection_scroll_wait_sec",
-        "resurrection_scroll_short_frozen_soil_wait",
-        "resurrection_scroll_frozen_soil_wait_sec",
     ]
-
-    def _default_pycons_sync_category_selection() -> dict[str, bool]:
-        return {str(key): False for key, _label in PYCONS_SYNC_CATEGORY_DEFS}
 
     # The shared Pycons profile library now lives in ONE global JsonFactory document
     # (json/Global/Widgets/Pycons/Profiles.json). Global scope already takes a
@@ -1850,11 +1722,9 @@ try:
             "alcohol_preference": 0,
             "party_item_interval_ms": int(DEFAULT_PARTY_ITEM_INTERVAL_MS),
             "team_broadcast": False,
-            "team_consume_opt_in": False,
             "force_team_morale_value": int(MBDP_DEFAULTS["force_team_morale_value"]),
             "mbdp_enabled": bool(MBDP_DEFAULTS["mbdp_enabled"]),
             "mbdp_allow_partywide_in_human_parties": bool(MBDP_DEFAULTS["mbdp_allow_partywide_in_human_parties"]),
-            "mbdp_receiver_require_enabled": bool(MBDP_DEFAULTS["mbdp_receiver_require_enabled"]),
             "mbdp_strict_party_plus10": bool(MBDP_DEFAULTS["mbdp_strict_party_plus10"]),
             "mbdp_self_dp_minor_threshold": int(MBDP_DEFAULTS["mbdp_self_dp_minor_threshold"]),
             "mbdp_self_dp_major_threshold": int(MBDP_DEFAULTS["mbdp_self_dp_major_threshold"]),
@@ -1869,11 +1739,6 @@ try:
             "mbdp_party_heavy_dp_threshold": int(MBDP_DEFAULTS["mbdp_party_heavy_dp_threshold"]),
             "mbdp_powerstone_dp_threshold": int(MBDP_DEFAULTS["mbdp_powerstone_dp_threshold"]),
             "mbdp_prefer_seal_for_recharge": bool(MBDP_DEFAULTS["mbdp_prefer_seal_for_recharge"]),
-            "resurrection_scroll_enabled": False,
-            "resurrection_scroll_mode": int(DEFAULT_RESURRECTION_SCROLL_MODE),
-            "resurrection_scroll_wait_sec": int(DEFAULT_RESURRECTION_SCROLL_WAIT_SEC),
-            "resurrection_scroll_short_frozen_soil_wait": True,
-            "resurrection_scroll_frozen_soil_wait_sec": int(DEFAULT_RESURRECTION_SCROLL_FROZEN_SOIL_WAIT_SEC),
         }
         default_value = defaults.get(key, False if key in PROFILE_BOOL_KEYS else 0)
         return bool(default_value) if key in PROFILE_BOOL_KEYS else int(default_value)
@@ -1966,32 +1831,6 @@ try:
             min(
                 MAX_PARTY_ITEM_INTERVAL_MS,
                 int(payload.get("movement_party_items_fast_threshold_ms", DEFAULT_MOVEMENT_PARTY_ITEMS_FAST_THRESHOLD_MS)),
-            ),
-        )
-        payload["resurrection_scroll_mode"] = max(
-            RESURRECTION_SCROLL_MODE_CAREFUL,
-            min(
-                RESURRECTION_SCROLL_MODE_FAST,
-                int(payload.get("resurrection_scroll_mode", DEFAULT_RESURRECTION_SCROLL_MODE)),
-            ),
-        )
-        payload["resurrection_scroll_wait_sec"] = max(
-            MIN_RESURRECTION_SCROLL_WAIT_SEC,
-            min(
-                MAX_RESURRECTION_SCROLL_WAIT_SEC,
-                int(payload.get("resurrection_scroll_wait_sec", DEFAULT_RESURRECTION_SCROLL_WAIT_SEC)),
-            ),
-        )
-        payload["resurrection_scroll_frozen_soil_wait_sec"] = max(
-            MIN_RESURRECTION_SCROLL_FROZEN_SOIL_WAIT_SEC,
-            min(
-                MAX_RESURRECTION_SCROLL_FROZEN_SOIL_WAIT_SEC,
-                int(
-                    payload.get(
-                        "resurrection_scroll_frozen_soil_wait_sec",
-                        DEFAULT_RESURRECTION_SCROLL_FROZEN_SOIL_WAIT_SEC,
-                    )
-                ),
             ),
         )
         payload["force_team_morale_value"] = max(-60, min(10, int(payload.get("force_team_morale_value", MBDP_DEFAULTS["force_team_morale_value"]))))
@@ -2419,7 +2258,6 @@ try:
         selected_count = _profile_selected_item_count(payload)
         parts = [
             f"Team calls {'ON' if bool(payload.get('team_broadcast', False)) else 'OFF'}",
-            f"Follow team calls {'ON' if bool(payload.get('team_consume_opt_in', False)) else 'OFF'}",
             f"Morale/DP {'ON' if bool(payload.get('mbdp_enabled', False)) else 'OFF'}",
             f"Alcohol {'ON' if bool(payload.get('alcohol_enabled', False)) else 'OFF'}",
             f"Auto-restock {'ON' if bool(payload.get('auto_vault_restock', False)) else 'OFF'}",
@@ -2908,9 +2746,7 @@ try:
         return (
             bool(cfg.mbdp_enabled)
             and bool(cfg.team_broadcast)
-            and (not bool(cfg.team_consume_opt_in))
             and (not bool(cfg.mbdp_allow_partywide_in_human_parties))
-            and bool(cfg.mbdp_receiver_require_enabled)
             and bool(cfg.mbdp_strict_party_plus10)
             and int(cfg.mbdp_party_target_effective) == int(expected_target)
             and int(cfg.mbdp_party_min_members) == 2
@@ -2922,10 +2758,8 @@ try:
         _set_active_applied_profile_id("")
         if key == "solo_safe":
             cfg.team_broadcast = False
-            cfg.team_consume_opt_in = False
             cfg.mbdp_enabled = True
             cfg.mbdp_allow_partywide_in_human_parties = False
-            cfg.mbdp_receiver_require_enabled = True
             cfg.mbdp_self_dp_minor_threshold = -30
             cfg.mbdp_self_dp_major_threshold = -45
             cfg.mbdp_self_morale_target_effective = 0
@@ -2948,9 +2782,7 @@ try:
         elif key in ("leader_force_plus10_team_morale", LEADER_FORCE_PRESET_KEY):
             cfg.mbdp_enabled = True
             cfg.team_broadcast = True
-            cfg.team_consume_opt_in = False
             cfg.mbdp_allow_partywide_in_human_parties = False
-            cfg.mbdp_receiver_require_enabled = True
             cfg.mbdp_party_target_effective = max(-60, min(10, int(getattr(cfg, "force_team_morale_value", 0))))
             cfg.mbdp_strict_party_plus10 = True
             cfg.mbdp_party_min_members = 2
@@ -2963,172 +2795,6 @@ try:
                     f"Applied preset: Leader - Force Team Morale (target={_fmt_effective(cfg.mbdp_party_target_effective)}).",
                     Console.MessageType.Info,
                 )
-
-    def _resolve_same_party_accounts_for_opt_toggle(self_email: str):
-        all_accounts = GLOBAL_CACHE.ShMem.GetAllAccountData() or []
-        me = GLOBAL_CACHE.ShMem.GetAccountDataFromEmail(self_email)
-        my_party_id = _acc_party_id(me) if me else 0
-        accounts = []
-        party_rows_count = 0
-        if my_party_id > 0:
-            for acc in all_accounts:
-                if not acc:
-                    continue
-                if not bool(getattr(acc, "IsAccount", False)):
-                    continue
-                if _acc_party_id(acc) != my_party_id:
-                    continue
-                accounts.append(acc)
-            return accounts, int(my_party_id), int(party_rows_count)
-
-        # Fallback path when shared-memory party IDs are unavailable:
-        # use live party roster names and map to shared-memory account names.
-        party_rows = _get_party_player_rows()
-        party_name_norms = {str(r.get("name_norm", "") or "") for r in party_rows if str(r.get("name_norm", "") or "")}
-        party_rows_count = len(party_rows)
-        for acc in all_accounts:
-            if not acc:
-                continue
-            if not bool(getattr(acc, "IsAccount", False)):
-                continue
-            cname = _normalize_name(_acc_name(acc))
-            if not cname:
-                continue
-            if cname in party_name_norms:
-                accounts.append(acc)
-        return accounts, int(my_party_id), int(party_rows_count)
-
-    def _set_team_opt_in_for_accounts(accounts, self_email: str, opt_in: bool):
-        # Message each follower to flip its OWN opt-in — never write another account's
-        # config file. The follower applies it locally and re-announces.
-        updated = 0
-        seen = set()
-        toggled_names = []
-        opt_val = 1.0 if bool(opt_in) else 0.0
-        for acc in accounts:
-            email = _acc_email(acc)
-            if not email or email == self_email or email in seen:
-                continue
-            seen.add(email)
-            GLOBAL_CACHE.ShMem.SendMessage(
-                self_email,
-                email,
-                SharedCommandType.Pycons,
-                (float(PYCONS_SYNC_OPCODE_SET_TEAM_OPT_IN), opt_val, 0.0, 0.0),
-                ("", "", "", ""),
-            )
-            updated += 1
-            nm = _acc_name(acc)
-            if nm:
-                toggled_names.append(nm)
-        return int(updated), toggled_names
-
-    def _pycons_announce_team_flags():
-        # Announce our own team flags to same-party accounts so they can read them from
-        # messages (cached locally) instead of our config file.
-        try:
-            self_email = str(Player.GetAccountEmail() or "")
-            if not self_email:
-                return
-            accounts, _pid, _rows = _resolve_same_party_accounts_for_opt_toggle(self_email)
-            b_val = 1.0 if bool(cfg.team_broadcast) else 0.0
-            o_val = 1.0 if bool(cfg.team_consume_opt_in) else 0.0
-            seen = set()
-            for acc in accounts:
-                email = _acc_email(acc)
-                if not email or email == self_email or email in seen:
-                    continue
-                seen.add(email)
-                GLOBAL_CACHE.ShMem.SendMessage(
-                    self_email,
-                    email,
-                    SharedCommandType.Pycons,
-                    (float(PYCONS_SYNC_OPCODE_ANNOUNCE_TEAM_FLAGS), b_val, o_val, 0.0),
-                    ("", "", "", ""),
-                )
-        except Exception:
-            pass
-
-    def _set_other_party_accounts_opt_in():
-        try:
-            self_email = str(Player.GetAccountEmail() or "")
-            if not self_email:
-                _log("Could not update team-call responses for other accounts: local account email unavailable.", Console.MessageType.Warning)
-                return
-            accounts, my_party_id, party_rows_count = _resolve_same_party_accounts_for_opt_toggle(self_email)
-            updated, toggled_names = _set_team_opt_in_for_accounts(accounts, self_email, True)
-            if updated == 0:
-                cfg.last_party_opt_toggle_summary = "Team calls ON: none"
-                _log(
-                    f"Allowed team-call responses for 0 other party account(s). "
-                    f"Detected accounts={len(accounts)} my_party_id={my_party_id} "
-                    f"party_rows={party_rows_count}. No non-party accounts were modified.",
-                    Console.MessageType.Warning
-                )
-            else:
-                unique_names = sorted(set(toggled_names), key=lambda s: s.lower())
-                names_str = ", ".join(unique_names) if unique_names else f"{updated} account(s)"
-                cfg.last_party_opt_toggle_summary = f"Team calls ON: {names_str}"
-                _log(f"Allowed team-call responses for {updated} other party account(s).", Console.MessageType.Info)
-            cfg.mark_dirty()
-        except Exception as e:
-            _debug(f"Failed setting opt-in for other party accounts: {e}", Console.MessageType.Warning)
-
-    def _set_other_party_accounts_opt_out():
-        try:
-            self_email = str(Player.GetAccountEmail() or "")
-            if not self_email:
-                _log("Could not update team-call responses for other accounts: local account email unavailable.", Console.MessageType.Warning)
-                return
-            accounts, _my_party_id_unused, _party_rows_count_unused = _resolve_same_party_accounts_for_opt_toggle(self_email)
-            updated, toggled_names = _set_team_opt_in_for_accounts(accounts, self_email, False)
-            if updated == 0:
-                cfg.last_party_opt_toggle_summary = "Team calls OFF: none"
-                _log("Blocked team-call responses for 0 other party account(s). No non-party accounts were modified.", Console.MessageType.Warning)
-            else:
-                unique_names = sorted(set(toggled_names), key=lambda s: s.lower())
-                names_str = ", ".join(unique_names) if unique_names else f"{updated} account(s)"
-                cfg.last_party_opt_toggle_summary = f"Team calls OFF: {names_str}"
-                _log(f"Blocked team-call responses for {updated} other party account(s).", Console.MessageType.Info)
-            cfg.mark_dirty()
-        except Exception as e:
-            _debug(f"Failed setting opt-out for other party accounts: {e}", Console.MessageType.Warning)
-
-    def _refresh_local_team_flags_from_ini():
-        try:
-            cfg_store = _pycons_settings()
-            new_broadcast = bool(cfg_store.get_bool(INI_SECTION, "team_broadcast", bool(cfg.team_broadcast)))
-            new_optin = bool(cfg_store.get_bool(INI_SECTION, "team_consume_opt_in", bool(cfg.team_consume_opt_in)))
-            team_flags_changed = (
-                bool(cfg.team_broadcast) != bool(new_broadcast)
-                or bool(cfg.team_consume_opt_in) != bool(new_optin)
-            )
-
-            # Default (legacy) behavior: always mirror local flags from INI.
-            if not bool(getattr(cfg, "experimental_team_flag_sync", EXPERIMENTAL_TEAM_FLAG_SYNC_DEFAULT)):
-                cfg.team_broadcast = new_broadcast
-                cfg.team_consume_opt_in = new_optin
-                if team_flags_changed:
-                    _mark_mbdp_preset_custom()
-                return
-
-            # Experimental behavior: avoid clobbering local unsaved edits.
-            if bool(getattr(cfg, "_dirty", False)):
-                return
-
-            cfg.team_broadcast = new_broadcast
-            cfg.team_consume_opt_in = new_optin
-            if team_flags_changed:
-                _mark_mbdp_preset_custom()
-        except Exception:
-            pass
-        finally:
-            # Periodically announce our own flags to same-party accounts (~1s cadence)
-            # so others read them from messaging, never from our file.
-            try:
-                _pycons_announce_team_flags()
-            except Exception:
-                pass
 
     # -------------------------
     # Logging
@@ -3227,6 +2893,7 @@ try:
         ),
 
         # Explorable (alphabetical by label)
+        _library_item_spec("birds_eye_compass", "Bird's Eye Compass", "explorable"),
         _library_item_spec("birthday_cupcake", "Birthday Cupcake", "explorable"),
         _library_item_spec("blue_rock_candy", "Blue Rock Candy", "explorable"),
         _library_item_spec("bowl_of_skalefin_soup", "Bowl of Skalefin Soup", "explorable"),
@@ -3235,6 +2902,7 @@ try:
         _library_item_spec("drake_kabob", "Drake Kabob", "explorable"),
         _library_item_spec("golden_egg", "Golden Egg", "explorable"),
         _library_item_spec("green_rock_candy", "Green Rock Candy", "explorable"),
+        _library_item_spec("infinite_birds_eye_compass", "Infinite Bird's Eye Compass", "explorable"),
         _library_item_spec("pahnai_salad", "Pahnai Salad", "explorable"),
         _library_item_spec("red_rock_candy", "Red Rock Candy", "explorable"),
         _library_item_spec("slice_of_pumpkin_pie", "Slice of Pumpkin Pie", "explorable"),
@@ -3265,9 +2933,13 @@ try:
 
         # Outpost-only (alphabetical by label)
         _library_item_spec("chocolate_bunny", "Chocolate Bunny", "outpost"),
-        _library_item_spec("creme_brulee", "CrÃ¨me BrÃ»lÃ©e", "outpost"),
+        _library_item_spec("creme_brulee", "Cr\u00e8me Br\u00fbl\u00e9e", "outpost"),
+        _library_item_spec("delicious_cake", "Delicious Cake", "outpost"),
         _library_item_spec("fruitcake", "Fruitcake", "outpost"),
         _library_item_spec("jar_of_honey", "Jar of Honey", "outpost"),
+        _library_item_spec("krytan_lokum", "Krytan Lokum", "outpost"),
+        _library_item_spec("mandragor_root_cake", "Mandragor Root Cake", "outpost"),
+        _library_item_spec("minitreat_of_purity", "Minitreat of Purity", "outpost"),
         _library_item_spec("red_bean_cake", "Red Bean Cake", "outpost"),
         _library_item_spec("sugary_blue_drink", "Sugary Blue Drink", "outpost"),
 
@@ -3334,6 +3006,7 @@ try:
         # Self-only DP
         _library_item_spec("refined_jelly", "Refined Jelly", "mbdp"),
         _library_item_spec("wintergreen_candy_cane", "Wintergreen Candy Cane", "mbdp"),
+        _library_item_spec("shining_blade_ration", "Shining Blade Rations", "mbdp"),
         _library_item_spec("peppermint_candy_cane", "Peppermint Candy Cane", "mbdp"),
 
         # Party DP
@@ -3370,32 +3043,22 @@ try:
         "pumpkin_cookie",
         "refined_jelly",
         "seal_of_the_dragon_empire",
+        "shining_blade_ration",
         "wintergreen_candy_cane",
     })
     MBDP_SELF_TARGET_KEYS = (
         "peppermint_candy_cane",
         "refined_jelly",
         "wintergreen_candy_cane",
+        "shining_blade_ration",
         "pumpkin_cookie",
         "seal_of_the_dragon_empire",
     )
-    MBDP_SELF_MORALE_KEYS = frozenset({
-        "pumpkin_cookie",
-        "seal_of_the_dragon_empire",
-    })
-    MBDP_SELF_LIGHT_DP_KEYS = frozenset({
-        "refined_jelly",
-        "wintergreen_candy_cane",
-    })
-    MBDP_SELF_STRONG_DP_KEYS = frozenset({
-        "peppermint_candy_cane",
-    })
 
     # Central MB/DP defaults (player-friendly effective scale)
     MBDP_DEFAULTS = {
         "mbdp_enabled": True,
         "mbdp_allow_partywide_in_human_parties": False,
-        "mbdp_receiver_require_enabled": True,
         "mbdp_self_dp_minor_threshold": -30,
         "mbdp_self_dp_major_threshold": -45,
         "mbdp_self_morale_target_effective": 0,
@@ -3479,7 +3142,6 @@ try:
     PYCONS_SYNC_MBDP_SCALAR_KEYS = [
         "mbdp_enabled",
         "mbdp_allow_partywide_in_human_parties",
-        "mbdp_receiver_require_enabled",
         "mbdp_prefer_seal_for_recharge",
         "mbdp_self_dp_minor_threshold",
         "mbdp_self_dp_major_threshold",
@@ -3513,6 +3175,9 @@ try:
         "empowering_feast": "Applies Birthday Cupcake, Candy Apple, Golden Egg, Candy Corn, Slice of Pumpkin Pie, and War Supplies effects for 30 minutes (lost on death).",
         "chocolate_bunny": "For 5 minutes, you move 50% faster.",
         "creme_brulee": "For 10 minutes, you move 25% faster.",
+        "delicious_cake": "Use while in town. Eating sweets may give you a Sugar Rush. You must eat it.",
+        "krytan_lokum": "Use while in town. Eating sweets may give you a Sugar Rush.",
+        "mandragor_root_cake": "Use while in town. Eating sweets may give you a Sugar Rush.",
         "drake_kabob": "For 30 minutes you have +5 armor.",
         "elixir_of_valor": "Grant your party members a 10% morale boost",
         "essence_of_celerity": "Grant your party members 20% faster movement and attack speeds, and to reduce their skill activation and recharge times by 20% for the next 30 minutes.",
@@ -3538,6 +3203,7 @@ try:
         "sugary_blue_drink": "For 2 minutes, you move 50% faster.",
         "war_supplies": "For 30 minutes, you have +5 armor and +1 Health Regeneration.",
         "wintergreen_candy_cane": "Remove 15% of your Death Penalty.",
+        "shining_blade_ration": "Remove 15% of your Death Penalty.",
     }
 
     def _party_points_text(points: int) -> str:
@@ -3947,16 +3613,8 @@ try:
         cfg = Config()
         _runtime_sync_from_cfg_full()
         _clear_one_shot_synced_enabled_defaults_if_needed()
-        _team_flags_cache.clear()
-        try:
-            _local_team_flags_refresh_timer.Stop()
-        except Exception:
-            pass
         ConsoleLog(BOT_NAME, f"Config bound to account {account_email}.", Console.MessageType.Info)
         return True
-
-    def _ini_key_exists(cfg_store: Settings, section: str, key: str) -> bool:
-        return cfg_store.has(section, key) and cfg_store.get_str(section, key, "") != ""
 
     class Config:
         def __init__(self):
@@ -3991,7 +3649,6 @@ try:
             self.tooltip_length = max(0, min(1, int(cfg_store.get_int(INI_SECTION, "tooltip_length", 1))))
             self.tooltip_show_why = cfg_store.get_bool(INI_SECTION, "tooltip_show_why", True)
             self.last_applied_preset = str(cfg_store.get_str(INI_SECTION, "last_applied_preset", "None") or "None")
-            self.last_party_opt_toggle_summary = str(cfg_store.get_str(INI_SECTION, "last_party_opt_toggle_summary", "None") or "None")
             self.sync_selection_include_enabled_state = cfg_store.get_bool(INI_SECTION, "sync_selection_include_enabled_state", False)
             self._sync_selection_enabled_state_once = cfg_store.get_bool(INI_SECTION, PYCONS_SYNC_SELECTION_ENABLED_STATE_ONCE_KEY, False)
 
@@ -4045,51 +3702,6 @@ try:
             self.movement_alcohol_fast_only = cfg_store.get_bool(INI_SECTION, "movement_alcohol_fast_only", False)
             self.movement_party_items_speed_only = cfg_store.get_bool(INI_SECTION, "movement_party_items_speed_only", False)
             self.movement_sweets_fast_only = cfg_store.get_bool(INI_SECTION, "movement_sweets_fast_only", False)
-            self.resurrection_scroll_enabled = cfg_store.get_bool(INI_SECTION, "resurrection_scroll_enabled", False)
-            self.resurrection_scroll_mode = max(
-                RESURRECTION_SCROLL_MODE_CAREFUL,
-                min(
-                    RESURRECTION_SCROLL_MODE_FAST,
-                    int(
-                        cfg_store.get_int(
-                            INI_SECTION,
-                            "resurrection_scroll_mode",
-                            DEFAULT_RESURRECTION_SCROLL_MODE,
-                        )
-                    ),
-                ),
-            )
-            self.resurrection_scroll_wait_sec = max(
-                MIN_RESURRECTION_SCROLL_WAIT_SEC,
-                min(
-                    MAX_RESURRECTION_SCROLL_WAIT_SEC,
-                    int(
-                        cfg_store.get_int(
-                            INI_SECTION,
-                            "resurrection_scroll_wait_sec",
-                            DEFAULT_RESURRECTION_SCROLL_WAIT_SEC,
-                        )
-                    ),
-                ),
-            )
-            self.resurrection_scroll_short_frozen_soil_wait = cfg_store.get_bool(
-                INI_SECTION,
-                "resurrection_scroll_short_frozen_soil_wait",
-                True,
-            )
-            self.resurrection_scroll_frozen_soil_wait_sec = max(
-                MIN_RESURRECTION_SCROLL_FROZEN_SOIL_WAIT_SEC,
-                min(
-                    MAX_RESURRECTION_SCROLL_FROZEN_SOIL_WAIT_SEC,
-                    int(
-                        cfg_store.get_int(
-                            INI_SECTION,
-                            "resurrection_scroll_frozen_soil_wait_sec",
-                            DEFAULT_RESURRECTION_SCROLL_FROZEN_SOIL_WAIT_SEC,
-                        )
-                    ),
-                ),
-            )
             self.alcohol_target_level = max(0, min(5, int(cfg_store.get_int(INI_SECTION, "alcohol_target_level", 3))))
 
             self.alcohol_use_explorable = cfg_store.get_bool(INI_SECTION, "alcohol_use_explorable", True)
@@ -4139,7 +3751,6 @@ try:
             # Morale boost + DP upkeep settings
             self.mbdp_enabled = cfg_store.get_bool(INI_SECTION, "mbdp_enabled", bool(MBDP_DEFAULTS["mbdp_enabled"]))
             self.mbdp_allow_partywide_in_human_parties = cfg_store.get_bool(INI_SECTION, "mbdp_allow_partywide_in_human_parties", bool(MBDP_DEFAULTS["mbdp_allow_partywide_in_human_parties"]))
-            self.mbdp_receiver_require_enabled = cfg_store.get_bool(INI_SECTION, "mbdp_receiver_require_enabled", bool(MBDP_DEFAULTS["mbdp_receiver_require_enabled"]))
             def _dp_threshold_to_effective(v: int) -> tuple[int, bool]:
                 iv = int(v)
                 # Legacy format stored DP thresholds as 0..60. New format stores effective trigger as -60..0.
@@ -4205,29 +3816,8 @@ try:
 
             # Team / multibox settings
             self.team_broadcast = cfg_store.get_bool(INI_SECTION, "team_broadcast", False)
-            self.team_consume_opt_in = cfg_store.get_bool(INI_SECTION, "team_consume_opt_in", False)
-            self.experimental_team_flag_sync = cfg_store.get_bool(
-                INI_SECTION,
-                "experimental_team_flag_sync",
-                bool(EXPERIMENTAL_TEAM_FLAG_SYNC_DEFAULT),
-            )
-            self.experimental_mainloop_refresh_queue = cfg_store.get_bool(
-                INI_SECTION,
-                "experimental_mainloop_refresh_queue",
-                bool(EXPERIMENTAL_MAINLOOP_REFRESH_QUEUE_DEFAULT),
-            )
-
-            # Backfill newly introduced experimental flags into existing INIs so
-            # users/admins can see explicit values without manual edits.
-            _experimental_defaults_backfilled = False
-            if not _ini_key_exists(cfg_store, INI_SECTION, "experimental_team_flag_sync"):
-                _experimental_defaults_backfilled = True
-            if not _ini_key_exists(cfg_store, INI_SECTION, "experimental_mainloop_refresh_queue"):
-                _experimental_defaults_backfilled = True
 
             self._dirty = bool(getattr(self, "_mbdp_targets_migrated", False))
-            if bool(_experimental_defaults_backfilled):
-                self._dirty = True
             self._save_timer = Timer()
             self._save_timer.Start()
             self._save_timer.Stop()
@@ -4276,7 +3866,6 @@ try:
             set_key("tooltip_length", int(self.tooltip_length))
             set_key("tooltip_show_why", bool(self.tooltip_show_why))
             set_key("last_applied_preset", self.last_applied_preset)
-            set_key("last_party_opt_toggle_summary", self.last_party_opt_toggle_summary)
             set_key("sync_selection_include_enabled_state", bool(self.sync_selection_include_enabled_state))
             set_key(PYCONS_SYNC_SELECTION_ENABLED_STATE_ONCE_KEY, bool(getattr(self, "_sync_selection_enabled_state_once", False)))
 
@@ -4319,45 +3908,12 @@ try:
             set_key("movement_alcohol_fast_only", bool(self.movement_alcohol_fast_only))
             set_key("movement_party_items_speed_only", bool(self.movement_party_items_speed_only))
             set_key("movement_sweets_fast_only", bool(self.movement_sweets_fast_only))
-            set_key("resurrection_scroll_enabled", bool(self.resurrection_scroll_enabled))
-            set_key(
-                "resurrection_scroll_mode",
-                int(
-                    max(
-                        RESURRECTION_SCROLL_MODE_CAREFUL,
-                        min(RESURRECTION_SCROLL_MODE_FAST, int(self.resurrection_scroll_mode)),
-                    )
-                ),
-            )
-            set_key(
-                "resurrection_scroll_wait_sec",
-                int(
-                    max(
-                        MIN_RESURRECTION_SCROLL_WAIT_SEC,
-                        min(MAX_RESURRECTION_SCROLL_WAIT_SEC, int(self.resurrection_scroll_wait_sec)),
-                    )
-                ),
-            )
-            set_key("resurrection_scroll_short_frozen_soil_wait", bool(self.resurrection_scroll_short_frozen_soil_wait))
-            set_key(
-                "resurrection_scroll_frozen_soil_wait_sec",
-                int(
-                    max(
-                        MIN_RESURRECTION_SCROLL_FROZEN_SOIL_WAIT_SEC,
-                        min(
-                            MAX_RESURRECTION_SCROLL_FROZEN_SOIL_WAIT_SEC,
-                            int(self.resurrection_scroll_frozen_soil_wait_sec),
-                        ),
-                    )
-                ),
-            )
             set_key("alcohol_target_level", int(self.alcohol_target_level))
             set_key("alcohol_use_explorable", bool(self.alcohol_use_explorable))
             set_key("alcohol_use_outpost", bool(self.alcohol_use_outpost))
             set_key("alcohol_preference", int(self.alcohol_preference))
             set_key("mbdp_enabled", bool(self.mbdp_enabled))
             set_key("mbdp_allow_partywide_in_human_parties", bool(self.mbdp_allow_partywide_in_human_parties))
-            set_key("mbdp_receiver_require_enabled", bool(self.mbdp_receiver_require_enabled))
             set_key("mbdp_self_dp_minor_threshold", int(self.mbdp_self_dp_minor_threshold))
             set_key("mbdp_self_dp_major_threshold", int(self.mbdp_self_dp_major_threshold))
             set_key("mbdp_self_morale_target_effective", int(self.mbdp_self_morale_target_effective))
@@ -4387,8 +3943,6 @@ try:
             set_key("settings_ui_resurrection_scroll_open", bool(self.settings_ui_resurrection_scroll_open))
             set_key("settings_ui_presets_open", bool(self.settings_ui_presets_open))
             set_key("settings_ui_restock_open", bool(self.settings_ui_restock_open))
-            set_key("experimental_team_flag_sync", bool(self.experimental_team_flag_sync))
-            set_key("experimental_mainloop_refresh_queue", bool(self.experimental_mainloop_refresh_queue))
 
             for k, v in self.alcohol_selected.items():
                 set_key(f"alcohol_selected_{k}", bool(v))
@@ -4407,12 +3961,7 @@ try:
 
             # Team / multibox settings
             # team_broadcast: When enabled, broadcasts item usage to other accounts
-            # team_consume_opt_in: When enabled (on followers), consumes items when broadcasts are received
-            # Legacy behavior keeps team_consume_opt_in saved by immediate settings writes.
-            # Experimental team-flag sync writes both flags here to reduce refresh races.
             set_key("team_broadcast", bool(self.team_broadcast))
-            if bool(getattr(self, "experimental_team_flag_sync", EXPERIMENTAL_TEAM_FLAG_SYNC_DEFAULT)):
-                set_key("team_consume_opt_in", bool(self.team_consume_opt_in))
 
             for k, v in self.selected.items():
                 set_key(f"selected_{k}", bool(v))
@@ -4427,10 +3976,8 @@ try:
     def _apply_mbdp_defaults():
         global _last_mbdp_party_ms
         cfg.team_broadcast = False
-        cfg.team_consume_opt_in = False
         cfg.mbdp_enabled = bool(MBDP_DEFAULTS["mbdp_enabled"])
         cfg.mbdp_allow_partywide_in_human_parties = bool(MBDP_DEFAULTS["mbdp_allow_partywide_in_human_parties"])
-        cfg.mbdp_receiver_require_enabled = bool(MBDP_DEFAULTS["mbdp_receiver_require_enabled"])
         cfg.mbdp_self_dp_minor_threshold = int(MBDP_DEFAULTS["mbdp_self_dp_minor_threshold"])
         cfg.mbdp_self_dp_major_threshold = int(MBDP_DEFAULTS["mbdp_self_dp_major_threshold"])
         cfg.mbdp_self_morale_target_effective = int(MBDP_DEFAULTS["mbdp_self_morale_target_effective"])
@@ -4471,14 +4018,6 @@ try:
             self.runtime_alcohol_enabled = {}
             self.main_hide_mode = False
             self.main_hide_selected = {}
-            self.sync_selected_accounts = {}
-            self.sync_selected_categories = _default_pycons_sync_category_selection()
-            self.sync_statuses = {}
-            self.sync_summary_text = "No other-accounts action run yet."
-            self.sync_active_request_id = ""
-            self.sync_request_counter = 0
-            self.sync_pending_profile_apply_id = ""
-            self.sync_pending_profile_apply_targets_key = ""
             self.profile_selected_id = ""
             self.profile_active_applied_id = ""
             self.profile_new_name_input = ""
@@ -4513,33 +4052,11 @@ try:
     _warn_timer = {}
     _blocked_actions = {}
     _last_used_ms = {}
-    _team_flags_cache = {}
-    _resurrection_skill_ids_cache = None
-    _resurrection_skill_match_cache = {}
-    _res_scroll_dead_signature = ""
-    _res_scroll_dead_since_ms = 0
-    _res_scroll_last_attempt_ms = 0
-    _res_scroll_status = "Disabled"
     _last_mbdp_party_ms = 0
-    _movement_last_xy = None
-    _movement_last_ms = 0
-    _movement_last_map_id = 0
-    _movement_last_map_signature = None
-    _movement_last_poll_ms = 0
-    _movement_position_known = False
-    _movement_wait_reason = ""
-    _local_team_flags_refresh_timer = Timer()
-    _local_team_flags_refresh_timer.Start()
-    _local_team_flags_refresh_timer.Stop()
 
     # Inventory caching + stock counts
-    _inv_cache_items = None
-    _inv_cache_ts = 0
-    _inv_counts_by_model = {}
-    _inv_best_item_id_by_model = {}
     _inv_ready_cached = True
     _inv_ready_ts = 0
-    _pending_refresh_due_ms = []
     _first_main_call = True
     _vault_pending_state = {}
     _vault_action_cooldown_until = {}
@@ -4652,168 +4169,23 @@ try:
             pass
         return 0
 
-    def _current_map_signature() -> tuple[int, int, int, int]:
-        map_id = int(_current_map_id())
-        if map_id <= 0:
-            return 0, 0, 0, 0
-        region = 0
-        district = 0
-        language = 0
-        try:
-            region_value = Map.GetRegion()
-            if isinstance(region_value, (tuple, list)) and len(region_value) >= 1:
-                region = int(region_value[0] or 0)
-            else:
-                region = int(region_value or 0)
-        except Exception:
-            region = 0
-        try:
-            district = int(Map.GetDistrict() or 0)
-        except Exception:
-            district = 0
-        try:
-            language_value = Map.GetLanguage()
-            if isinstance(language_value, (tuple, list)) and len(language_value) >= 1:
-                language = int(language_value[0] or 0)
-            else:
-                language = int(language_value or 0)
-        except Exception:
-            language = 0
-        return int(map_id), int(region), int(district), int(language)
-
-    def _player_xy() -> tuple[float, float] | None:
-        try:
-            pos = Player.GetXY()
-            if isinstance(pos, (tuple, list)) and len(pos) >= 2:
-                return float(pos[0]), float(pos[1])
-            x = getattr(pos, "x", None)
-            y = getattr(pos, "y", None)
-            if x is not None and y is not None:
-                return float(x), float(y)
-        except Exception:
-            pass
-
-        try:
-            agent_id = int(Player.GetAgentID() or 0)
-            if agent_id <= 0:
-                return None
-            pos = Agent.GetXY(agent_id)
-            if isinstance(pos, (tuple, list)) and len(pos) >= 2:
-                return float(pos[0]), float(pos[1])
-            x = getattr(pos, "x", None)
-            y = getattr(pos, "y", None)
-            if x is not None and y is not None:
-                return float(x), float(y)
-        except Exception:
-            pass
-        return None
-
-    def _player_is_moving_now() -> bool | None:
-        try:
-            agent_id = int(Player.GetAgentID() or 0)
-            if agent_id <= 0:
-                return None
-            return bool(Agent.IsMoving(agent_id))
-        except Exception:
-            return None
-
-    def _update_movement_tracker(force: bool = False) -> None:
-        global _movement_last_xy, _movement_last_ms, _movement_last_map_id, _movement_last_map_signature, _movement_last_poll_ms, _movement_position_known, _movement_wait_reason
-
-        now = int(_now_ms())
-        if (not bool(force)) and int(_movement_last_poll_ms or 0) > 0 and (now - int(_movement_last_poll_ms)) < 250:
-            return
-        _movement_last_poll_ms = int(now)
-
-        xy = _player_xy()
-        if xy is None:
-            _movement_position_known = False
-            return
-
-        map_signature = _current_map_signature()
-        map_id = int(map_signature[0])
-        previous_signature = _movement_last_map_signature
-        map_context_became_known = bool(
-            map_id > 0
-            and previous_signature is not None
-            and int(previous_signature[0]) <= 0
-        )
-        map_changed = bool(
-            map_context_became_known
-            or (
-                map_id > 0
-                and previous_signature is not None
-                and int(previous_signature[0]) > 0
-                and tuple(map_signature) != tuple(previous_signature)
-            )
-        )
-        if _movement_last_xy is None or map_changed:
-            _movement_last_xy = (float(xy[0]), float(xy[1]))
-            _movement_last_ms = 0
-            _movement_last_map_id = int(map_id)
-            _movement_last_map_signature = tuple(map_signature)
-            _movement_position_known = True
-            _movement_wait_reason = "map_load" if bool(map_changed) else "startup"
-            return
-
-        moving_now = _player_is_moving_now()
-        if moving_now is False:
-            _movement_last_xy = (float(xy[0]), float(xy[1]))
-            if map_id > 0:
-                _movement_last_map_id = int(map_id)
-                _movement_last_map_signature = tuple(map_signature)
-            _movement_position_known = True
-            return
-
-        prev_x, prev_y = _movement_last_xy
-        dx = float(xy[0]) - float(prev_x)
-        dy = float(xy[1]) - float(prev_y)
-        delta_sq = float(dx * dx + dy * dy)
-        if (moving_now is not False) and delta_sq >= float(MOVEMENT_POSITION_RESET_DELTA_SQ):
-            _movement_last_xy = (float(xy[0]), float(xy[1]))
-            _movement_last_ms = 0
-            _movement_wait_reason = "map_load"
-        elif (moving_now is not False) and delta_sq >= float(MOVEMENT_DELTA_EPSILON_SQ):
-            _movement_last_xy = (float(xy[0]), float(xy[1]))
-            _movement_last_ms = int(now)
-            _movement_wait_reason = ""
-        if map_id > 0:
-            _movement_last_map_id = int(map_id)
-            _movement_last_map_signature = tuple(map_signature)
-        _movement_position_known = True
-
     def _movement_recently_moved(now_ms: int | None = None) -> bool:
-        _update_movement_tracker()
-        if not bool(_movement_position_known):
-            return True
-        now = int(_now_ms() if now_ms is None else now_ms)
-        last_ms = int(_movement_last_ms or 0)
-        if last_ms <= 0:
-            return False
-        return bool((now - last_ms) <= int(_movement_safety_window_ms()))
+        return bool(Routines.Checks.Player.MovedWithin(_movement_safety_window_ms()))
 
     def _movement_status_summary(compact: bool = False) -> tuple[str, bool, int]:
-        _update_movement_tracker(force=True)
-        if not bool(_movement_position_known):
-            prefix = "Movement" if bool(compact) else "Movement status"
-            return f"{prefix}: unavailable", True, 0
-        now = int(_now_ms())
-        last_ms = int(_movement_last_ms or 0)
-        elapsed_ms = max(0, int(now - int(last_ms or now)))
-        recently_moved = bool(_movement_recently_moved(now))
+        elapsed = Routines.Checks.Player.MsSinceMoved()
+        elapsed_ms = int(elapsed or 0)
+        recently_moved = elapsed is not None and elapsed_ms <= int(_movement_safety_window_ms())
         prefix = "Movement" if bool(compact) else "Movement status"
-        wait_reason = str(_movement_wait_reason or "")
         if bool(compact):
             if recently_moved:
-                return f"{prefix}: recent", True, int(elapsed_ms)
-            return f"{prefix}: waiting", False, int(elapsed_ms)
+                return f"{prefix}: recent", True, elapsed_ms
+            return f"{prefix}: waiting", False, elapsed_ms
         if recently_moved:
-            return f"Movement status: Recently moved ({elapsed_ms} ms ago)", True, int(elapsed_ms)
-        if wait_reason == "map_load":
-            return f"{prefix}: Waiting for movement after map load", False, int(elapsed_ms)
-        if wait_reason == "startup":
-            return f"{prefix}: Waiting for movement after startup", False, int(elapsed_ms)
-        return f"{prefix}: Standing still ({elapsed_ms} ms ago)", False, int(elapsed_ms)
+            return f"Movement status: Recently moved ({elapsed_ms} ms ago)", True, elapsed_ms
+        if elapsed is None:
+            return f"{prefix}: Waiting for movement on this map", False, 0
+        return f"{prefix}: Standing still ({elapsed_ms} ms ago)", False, elapsed_ms
 
     def _movement_requirement_attr(category: str) -> str:
         category_key = str(category or "").strip().lower()
@@ -4982,11 +4354,6 @@ try:
             cfg = Config()
             _runtime_sync_from_cfg_full()
             cleared_one_shot_enabled_defaults = _clear_one_shot_synced_enabled_defaults_if_needed()
-            _team_flags_cache.clear()
-            try:
-                _local_team_flags_refresh_timer.Stop()
-            except Exception:
-                pass
             detail = "Pycons config reloaded from disk."
             if cleared_one_shot_enabled_defaults:
                 detail = f"{detail} Synced ON/OFF state is active for this session only."
@@ -5266,38 +4633,6 @@ try:
             _rt.runtime_alcohol_enabled,
         )
 
-    # -------------------------
-    # Skill resolution (robust)
-    # -------------------------
-    def _skill_candidates(base_name: str):
-        if not base_name:
-            return []
-        s = str(base_name)
-        out = []
-        seen = set()
-
-        def add(x):
-            if x and x not in seen:
-                seen.add(x)
-                out.append(x)
-
-        add(s)
-        add(s.replace(" ", "_"))
-        add(s.replace("(", "").replace(")", ""))
-
-        for dur in ["short", "medium", "long"]:
-            token = f"({dur})"
-            if token in s:
-                add(s.replace(token, f"_{dur}"))
-                add(s.replace(token, dur))
-                add(s.replace(token, ""))
-
-        for nm in list(out):
-            add(nm + "_item_effect")
-            add(nm + "_effect")
-
-        return out
-
     def _has_effect(effect_id: int) -> bool:
         if effect_id <= 0:
             return False
@@ -5424,181 +4759,23 @@ try:
     # -------------------------
     # Inventory caching + stock counts
     # -------------------------
-    def _schedule_refresh(delay_ms: int):
-        if bool(getattr(cfg, "experimental_mainloop_refresh_queue", EXPERIMENTAL_MAINLOOP_REFRESH_QUEUE_DEFAULT)):
-            try:
-                due_ms = int(_now_ms()) + max(0, int(delay_ms))
-            except Exception:
-                due_ms = int(_now_ms())
-            # Keep this bounded in pathological loops.
-            if len(_pending_refresh_due_ms) > 64:
-                del _pending_refresh_due_ms[0:len(_pending_refresh_due_ms) - 64]
-            _pending_refresh_due_ms.append(int(due_ms))
-            return
-
-        try:
-            t = threading.Timer(delay_ms / 1000.0, lambda: _refresh_inventory_cache(force=True))
-            t.daemon = True
-            t.start()
-        except Exception as e:
-            try:
-                _debug(f"Failed to schedule inventory refresh: {e}", Console.MessageType.Debug)
-            except Exception:
-                pass
-
-    def _drain_scheduled_refresh_queue():
-        if not bool(getattr(cfg, "experimental_mainloop_refresh_queue", EXPERIMENTAL_MAINLOOP_REFRESH_QUEUE_DEFAULT)):
-            return
-        if not _pending_refresh_due_ms:
-            return
-
-        now = int(_now_ms())
-        due_count = 0
-        for due in _pending_refresh_due_ms:
-            try:
-                if int(due) <= int(now):
-                    due_count += 1
-            except Exception:
-                due_count += 1
-
-        if due_count <= 0:
-            return
-
-        # Coalesce multiple due entries into one forced refresh this frame.
-        del _pending_refresh_due_ms[0:due_count]
-        _refresh_inventory_cache(force=True)
-
-    def _refresh_inventory_cache(force: bool = False) -> bool:
-        global _inv_cache_items, _inv_cache_ts, _inv_counts_by_model, _inv_best_item_id_by_model
-        now = _now_ms()
-        if (not force) and _inv_cache_items is not None and (now - int(_inv_cache_ts)) < INVENTORY_CACHE_MS:
-            return True
-
-        try:
-            item_ids = []
-            counts = {}
-            best_item_ids = {}
-            best_qty_by_model = {}
-            bag_handles = _get_inventory_bag_handles()
-            for _bag_enum, _bag, _size, items in bag_handles:
-                for it in items:
-                    try:
-                        item_id = int(getattr(it, "item_id", 0) or 0)
-                        mid = int(getattr(it, "model_id", 0) or 0)
-                        qty = int(getattr(it, "quantity", 0) or 0)
-                    except Exception:
-                        continue
-                    if item_id <= 0 or mid <= 0:
-                        continue
-                    if qty <= 0:
-                        try:
-                            qty = int(Item.Properties.GetQuantity(int(item_id)) or 0)
-                        except Exception:
-                            qty = 0
-                    if qty <= 0:
-                        qty = 1
-                    item_ids.append(int(item_id))
-                    mid = int(mid)
-                    qty = int(qty)
-                    counts[mid] = int(counts.get(mid, 0)) + qty
-                    if qty < int(best_qty_by_model.get(mid, 10**9)):
-                        best_qty_by_model[mid] = qty
-                        best_item_ids[mid] = int(item_id)
-
-            # Fallback path for edge cases where bag snapshots are temporarily unavailable.
-            if not item_ids:
-                items = ItemArray.GetItemArray(SCAN_BAGS)
-                for item_id in list(items or []):
-                    try:
-                        iid = int(item_id or 0)
-                        if iid <= 0:
-                            continue
-                        mid = int(Item.GetModelID(iid))
-                        if mid <= 0:
-                            continue
-                        qty = 1
-                        try:
-                            qty = int(Item.Properties.GetQuantity(iid) or 0)
-                        except Exception:
-                            qty = 1
-                        if qty <= 0:
-                            qty = 1
-                        item_ids.append(int(iid))
-                        mid = int(mid)
-                        qty = int(qty)
-                        counts[mid] = int(counts.get(mid, 0)) + qty
-                        if qty < int(best_qty_by_model.get(mid, 10**9)):
-                            best_qty_by_model[mid] = qty
-                            best_item_ids[mid] = int(iid)
-                    except Exception:
-                        continue
-
-            _inv_cache_items = list(item_ids)
-            _inv_counts_by_model = counts
-            _inv_best_item_id_by_model = best_item_ids
-            _inv_cache_ts = int(now)
-            return True
-        except Exception as e:
-            _inv_cache_items = None
-            _inv_counts_by_model = {}
-            _inv_best_item_id_by_model = {}
-            _inv_cache_ts = int(now)
-            _debug(f"Inventory cache refresh failed: {e}", Console.MessageType.Warning)
-            return False
-
     def _stock_status_for_model_id(model_id: int):
         if model_id <= 0:
             return False, 0
-        if _inv_cache_items is None:
+        try:
+            return True, int(GLOBAL_CACHE.Inventory.GetModelCount(int(model_id)))
+        except Exception:
             return False, 0
-        return True, int(_inv_counts_by_model.get(int(model_id), 0))
 
     def _find_item_id_by_model_id(model_id: int) -> int:
+        """The smallest stack first, so partial stacks empty and free their slots."""
         model_id = int(model_id or 0)
         if model_id <= 0:
             return 0
-
-        if _refresh_inventory_cache(False):
-            cached_item_id = int(_inv_best_item_id_by_model.get(int(model_id), 0) or 0)
-            if cached_item_id > 0:
-                return int(cached_item_id)
-
-        best_item_id = 0
-        best_qty = 10**9
-        for _bag_enum, _bag, _size, items in _get_inventory_bag_handles():
-            for it in items:
-                try:
-                    mid = int(getattr(it, "model_id", 0) or 0)
-                    if int(mid) != int(model_id):
-                        continue
-                    item_id = int(getattr(it, "item_id", 0) or 0)
-                    if item_id <= 0:
-                        continue
-                    qty = int(getattr(it, "quantity", 0) or 0)
-                    if qty <= 0:
-                        try:
-                            qty = int(Item.Properties.GetQuantity(int(item_id)) or 0)
-                        except Exception:
-                            qty = 0
-                    qty = max(1, int(qty))
-                except Exception:
-                    continue
-                if qty < best_qty:
-                    best_qty = int(qty)
-                    best_item_id = int(item_id)
-
-        if best_item_id > 0:
-            return int(best_item_id)
-
-        if not _inv_cache_items:
+        try:
+            return int(GLOBAL_CACHE.Inventory.GetSmallestStackModelID(model_id))
+        except Exception:
             return 0
-        for item_id in _inv_cache_items:
-            try:
-                if int(Item.GetModelID(int(item_id))) == int(model_id):
-                    return int(item_id)
-            except Exception:
-                continue
-        return 0
 
     def _restock_should_keep_target_on_deselect() -> bool:
         try:
@@ -5788,8 +4965,6 @@ try:
     def _has_actionable_vault_restock_need(inv, candidates) -> bool:
         if inv is None or not candidates:
             return False
-        if not _refresh_inventory_cache(force=True):
-            return False
 
         move_cap_per_cycle = int(_restock_move_cap_per_cycle_value())
         now_ms = _now_ms()
@@ -5826,22 +5001,6 @@ try:
 
         return False
 
-    def _get_inventory_bag_handles():
-        candidates = [Bags.Backpack, Bags.BeltPouch, Bags.Bag1, Bags.Bag2]
-        out = []
-        for bag_enum in candidates:
-            try:
-                bag = PyInventory.Bag(bag_enum.value, bag_enum.name)
-                size = int(bag.GetSize() or 0)
-                if size <= 0:
-                    continue
-                items = list(bag.GetItems() or [])
-                out.append((bag_enum, bag, size, items))
-            except Exception:
-                continue
-        out.sort(key=lambda entry: int(entry[0].value))
-        return out
-
     def _vault_note_move(action: str, model_id: int, live_count: int, label: str) -> None:
         """Wait before retrying a move that keeps leaving the count unchanged."""
         repeats = int(_record_vault_pending(action, int(model_id), int(live_count)))
@@ -5865,8 +5024,6 @@ try:
         if bool(_in_explorable()):
             return False
         if not _inventory_ready():
-            return False
-        if not _refresh_inventory_cache(force=True):
             return False
 
         candidates = _build_vault_restock_candidates()
@@ -5906,8 +5063,6 @@ try:
                 continue
 
             # Always re-evaluate current inventory state before attempting any action.
-            if not _refresh_inventory_cache(force=True):
-                continue
             live_known, live_count = _stock_status_for_model_id(int(model_id))
             if not live_known:
                 continue
@@ -5945,9 +5100,6 @@ try:
                 if ok:
                     _vault_note_move("withdraw", int(model_id), int(live_count), label)
                     _debug(f"Vault restock: withdrawing {to_withdraw}x {label} ({live_count}/{live_target}).")
-                    _refresh_inventory_cache(force=True)
-                    _schedule_refresh(250)
-                    _schedule_refresh(700)
                     return True
 
                 _clear_vault_pending("withdraw", int(model_id))
@@ -5956,8 +5108,6 @@ try:
                 if wt.IsStopped() or wt.HasElapsed(10000):
                     wt.Start()
                     _debug(f"Vault restock: withdraw returned False for {label}.", Console.MessageType.Warning)
-                _refresh_inventory_cache(force=True)
-                _schedule_refresh(250)
                 return True
 
             if _is_vault_action_on_cooldown("deposit", int(model_id)):
@@ -5977,9 +5127,6 @@ try:
             if ok:
                 _vault_note_move("deposit", int(model_id), int(live_count), label)
                 _debug(f"Vault restock: depositing {excess}x {label} ({live_count}/{live_target}).")
-                _refresh_inventory_cache(force=True)
-                _schedule_refresh(250)
-                _schedule_refresh(700)
                 return True
 
             _clear_vault_pending("deposit", int(model_id))
@@ -5989,8 +5136,6 @@ try:
                 wt.Start()
                 _record_blocked_action(f"vault_restock_deposit_failed_{key}", f"{label}: deposit failed (storage full?)")
                 _debug(f"Vault restock: deposit failed for {label} (storage may be full).", Console.MessageType.Warning)
-            _refresh_inventory_cache(force=True)
-            _schedule_refresh(250)
             return True
 
         restock_timer.Start()
@@ -5999,13 +5144,6 @@ try:
     def _use_item_id(item_id: int, key: str) -> bool:
         try:
             GLOBAL_CACHE.Inventory.UseItem(int(item_id))
-            # immediate + scheduled refreshes to catch delayed state updates
-            try:
-                _refresh_inventory_cache(force=True)
-                _schedule_refresh(200)
-                _schedule_refresh(600)
-            except Exception:
-                pass
             return True
         except Exception as e:
             _debug(f"UseItem failed (item_id={item_id}, key={key}): {e}", Console.MessageType.Warning)
@@ -6064,95 +5202,22 @@ try:
     def _is_conset_key(key: str) -> bool:
         return str(key or "") in CONSET_KEYS
 
-    def _get_team_broadcast_recipients():
-        sender = str(Player.GetAccountEmail() or "")
-        if not sender:
-            return [], "missing_sender_email"
-        try:
-            me = GLOBAL_CACHE.ShMem.GetAccountDataFromEmail(sender)
-            if not me:
-                return [], "missing_sender_shared_data"
-            map_data = getattr(getattr(me, "AgentData", None), "Map", None)
-            if not map_data:
-                return [], "missing_sender_map_data"
-            party_id = _acc_party_id(me)
-            map_id = int(getattr(map_data, "MapID", 0) or 0)
-            map_region = int(getattr(map_data, "Region", 0) or 0)
-            map_district = int(getattr(map_data, "District", 0) or 0)
-            map_language = int(getattr(map_data, "Language", 0) or 0)
-            if party_id <= 0 or map_id <= 0:
-                return [], f"invalid_sender_scope(party={party_id},map={map_id})"
-
-            party_accounts = GLOBAL_CACHE.ShMem.GetPlayersFromParty(
-                party_id,
-                map_id,
-                map_region,
-                map_district,
-                map_language,
-            ) or []
-            recipients = []
-            skipped_not_opt_in = 0
-            for acc in party_accounts:
-                email = _acc_email(acc)
-                if not email or email == sender:
-                    continue
-                _, opt_in = _load_team_flags_for_email(email)
-                if not bool(opt_in):
-                    skipped_not_opt_in += 1
-                    continue
-                recipients.append(str(email))
-            recipients = list(dict.fromkeys(recipients))
-            reason = (
-                f"party={party_id} map={map_id}/{map_region}/{map_district}/{map_language} "
-                f"party_accounts={len(party_accounts)} opted_in={len(recipients)} skipped_opt_in={skipped_not_opt_in}"
-            )
-            return recipients, reason
-        except Exception as e:
-            return [], f"recipient_query_error={e}"
-
     def _ordered_alcohol_candidates(cur_level: int, target_level: int, pool_keys: list) -> list[dict]:
-        if not pool_keys:
-            return []
-        candidates: list[tuple[int, str, dict]] = []
-        for k in pool_keys:
-            spec = ALCOHOL_BY_KEY.get(k)
-            if not spec:
-                continue
-            add = int(spec.get("drunk_add", 1) or 1)
-            candidates.append((add, str(spec.get("label", "") or ""), spec))
-
-        if not candidates:
-            return []
-
-        mode = int(cfg.alcohol_preference)
-
-        if mode == 0:
-            reaching = []
-            fallback = []
-            for candidate in candidates:
-                if min(5, cur_level + candidate[0]) >= target_level:
-                    reaching.append(candidate)
-                else:
-                    fallback.append(candidate)
-            reaching.sort(key=lambda x: (x[0], x[1]))
-            fallback.sort(key=lambda x: (-x[0], x[1]))
-            return [c[2] for c in reaching + fallback]
-
-        if mode == 1:
-            candidates.sort(key=lambda x: (-x[0], x[1]))
-            return [c[2] for c in candidates]
-
-        delta = max(0, target_level - cur_level)
-        non_over = []
-        fallback = []
-        for candidate in candidates:
-            if candidate[0] <= delta and candidate[0] > 0:
-                non_over.append(candidate)
-            else:
-                fallback.append(candidate)
-        non_over.sort(key=lambda x: (x[0], x[1]))
-        fallback.sort(key=lambda x: (x[0], x[1]))
-        return [c[2] for c in non_over + fallback]
+        """Pycons' drinks in the library's order for its preference (ties by label)."""
+        specs = sorted(
+            (ALCOHOL_BY_KEY[k] for k in pool_keys or [] if k in ALCOHOL_BY_KEY),
+            key=lambda spec: str(spec.get("label", "") or ""),
+        )
+        by_model: dict[int, dict] = {}
+        for spec in specs:
+            by_model.setdefault(int(spec.get("model_id", 0) or 0), spec)
+        try:
+            preference = BTConsumables.ALCOHOL_PREFERENCES[int(cfg.alcohol_preference)]
+        except Exception:
+            preference = BTConsumables.ALCOHOL_PREFERENCES[0]
+        ordered = BTConsumables.order_alcohol(list(by_model), int(cur_level), int(target_level), preference)
+        # Drinks without a model id stay last, so the missing-model warning still names them.
+        return [by_model[model_id] for model_id in ordered] + [spec for spec in specs if int(spec.get("model_id", 0) or 0) <= 0]
 
     def _pick_alcohol(cur_level: int, target_level: int, pool_keys: list):
         candidates = _ordered_alcohol_candidates(cur_level, target_level, pool_keys)
@@ -6315,12 +5380,6 @@ try:
         except Exception:
             return 0
 
-    def _acc_party_position(acc) -> int:
-        try:
-            return int(getattr(getattr(acc, "AgentPartyData", None), "PartyPosition", 9999) or 9999)
-        except Exception:
-            return 9999
-
     def _acc_player_morale(acc) -> int:
         try:
             agent_data = getattr(acc, "AgentData", None)
@@ -6330,194 +5389,8 @@ try:
         except Exception:
             return 0
 
-    def _normalize_sync_account_email(raw_value: str) -> str:
-        return str(raw_value or "").strip().lower()
-
-    def _pycons_sync_account_display_name(acc) -> str:
-        name = str(_acc_name(acc) or "").strip()
-        if name:
-            return name
-        email = str(_acc_email(acc) or "").strip()
-        return email or "Unknown Account"
-
-    def _pycons_sync_account_map_tuple(acc) -> tuple[int, int, int, int]:
-        agent_map = getattr(getattr(acc, "AgentData", None), "Map", None)
-        map_id = int(getattr(agent_map, "MapID", getattr(acc, "MapID", 0)) or 0)
-        region = int(getattr(agent_map, "Region", getattr(acc, "MapRegion", 0)) or 0)
-        district = int(getattr(agent_map, "District", getattr(acc, "MapDistrict", 0)) or 0)
-        language = int(getattr(agent_map, "Language", getattr(acc, "MapLanguage", 0)) or 0)
-        return map_id, region, district, language
-
-    def _pycons_sync_is_same_map(acc) -> bool:
-        try:
-            own_region = Map.GetRegion() or (0, 0)
-            own_language = Map.GetLanguage() or (0, 0)
-            own_tuple = (
-                int(Map.GetMapID() or 0),
-                int(own_region[0] or 0),
-                int(Map.GetDistrict() or 0),
-                int(own_language[0] or 0),
-            )
-        except Exception:
-            own_tuple = (0, 0, 0, 0)
-        return own_tuple == _pycons_sync_account_map_tuple(acc)
-
-    def _pycons_sync_is_same_party(acc) -> bool:
-        try:
-            own_party_id = int(GLOBAL_CACHE.Party.GetPartyID() or 0)
-        except Exception:
-            own_party_id = 0
-        return bool(own_party_id > 0 and own_party_id == _acc_party_id(acc))
-
-    def _pycons_sync_current_account_is_party_leader() -> bool:
-        try:
-            account_email = str(Player.GetAccountEmail() or "").strip()
-        except Exception:
-            account_email = ""
-        if account_email:
-            try:
-                own_account = GLOBAL_CACHE.ShMem.GetAccountDataFromEmail(account_email)
-            except Exception:
-                own_account = None
-            if own_account is not None:
-                try:
-                    party_data = getattr(own_account, "AgentPartyData", None)
-                    if party_data is not None and hasattr(party_data, "IsPartyLeader"):
-                        return bool(getattr(party_data, "IsPartyLeader", False))
-                except Exception:
-                    pass
-
-        try:
-            own_party_id = int(GLOBAL_CACHE.Party.GetPartyID() or 0)
-            own_agent_id = int(Player.GetAgentID() or 0)
-            leader_agent_id = int(GLOBAL_CACHE.Party.GetPartyLeaderID() or 0)
-        except Exception:
-            return False
-        return bool(own_party_id > 0 and own_agent_id > 0 and own_agent_id == leader_agent_id)
-
-    def _pycons_sync_is_follower(acc) -> bool:
-        if not _pycons_sync_is_same_party(acc):
-            return False
-        try:
-            party_data = getattr(acc, "AgentPartyData", None)
-            if party_data is not None and hasattr(party_data, "IsPartyLeader"):
-                return not bool(getattr(party_data, "IsPartyLeader", False))
-        except Exception:
-            pass
-        return bool(_acc_party_id(acc) > 0 and _acc_party_position(acc) > 0)
-
-    def _get_pycons_sync_accounts() -> list[object]:
-        own_email = str(Player.GetAccountEmail() or "").strip()
-        own_email_norm = _normalize_sync_account_email(own_email)
-        accounts = []
-        for acc in GLOBAL_CACHE.ShMem.GetAllAccountData() or []:
-            if not acc:
-                continue
-            raw_email = str(_acc_email(acc) or "").strip()
-            if not raw_email:
-                continue
-            if _normalize_sync_account_email(raw_email) == own_email_norm:
-                continue
-            if not bool(getattr(acc, "IsSlotActive", False)):
-                continue
-            if not bool(getattr(acc, "IsAccount", False)):
-                continue
-            if bool(getattr(acc, "IsHero", False)):
-                continue
-            accounts.append(acc)
-        accounts.sort(key=lambda acc: (_acc_party_position(acc), _pycons_sync_account_display_name(acc).lower(), _normalize_sync_account_email(_acc_email(acc))))
-        return accounts
-
-    def _get_selected_pycons_sync_categories() -> list[str]:
-        return [str(key) for key, _label in PYCONS_SYNC_CATEGORY_DEFS if bool(_rt.sync_selected_categories.get(str(key), False))]
-
-    def _get_selected_pycons_sync_account_emails() -> list[str]:
-        active_email_map: dict[str, str] = {}
-        for acc in _get_pycons_sync_accounts():
-            raw_email = str(_acc_email(acc) or "").strip()
-            normalized_email = _normalize_sync_account_email(raw_email)
-            if raw_email and normalized_email and normalized_email not in active_email_map:
-                active_email_map[normalized_email] = raw_email
-        return [
-            raw_email
-            for normalized_email, raw_email in active_email_map.items()
-            if bool(_rt.sync_selected_accounts.get(normalized_email, False))
-        ]
-
-    def _pycons_sync_display_name_from_email(account_email: str) -> str:
-        normalized_email = _normalize_sync_account_email(account_email)
-        for acc in _get_pycons_sync_accounts():
-            if _normalize_sync_account_email(_acc_email(acc)) == normalized_email:
-                return _pycons_sync_account_display_name(acc)
-        raw_email = str(account_email or "").strip()
-        return raw_email or normalized_email or "Unknown Account"
-
-    def _pycons_sync_refresh_summary():
-        statuses = list((_rt.sync_statuses or {}).values())
-        if not statuses:
-            _rt.sync_summary_text = "No other-accounts action run yet."
-            return
-
-        target_states = {str(status.get("state", "")) for status in statuses}
-        if any(state.startswith("target_") for state in target_states):
-            sent_count = sum(
-                1
-                for status in statuses
-                if str(status.get("state", "")) in ("target_sent", "target_applied", "target_skipped")
-            )
-            applied_count = sum(1 for status in statuses if str(status.get("state", "")) == "target_applied")
-            skipped_count = sum(1 for status in statuses if str(status.get("state", "")) == "target_skipped")
-            issue_count = sum(1 for status in statuses if str(status.get("state", "")) == "target_failed")
-            _rt.sync_summary_text = (
-                f"Last self-target sync: {sent_count} sent | {applied_count} applied | "
-                f"{skipped_count} skipped | {issue_count} issue(s)."
-            )
-            return
-
-        written_count = sum(1 for status in statuses if str(status.get("state", "")) != "write_failed")
-        requested_count = sum(1 for status in statuses if str(status.get("state", "")) == "reload_requested")
-        reloaded_count = sum(1 for status in statuses if str(status.get("state", "")) == "reloaded")
-        unavailable_count = sum(1 for status in statuses if str(status.get("state", "")) == "reload_unavailable")
-        issue_count = sum(
-            1
-            for status in statuses
-            if str(status.get("state", "")) in ("write_failed", "reload_failed", "reload_not_queued", "reload_unavailable")
-        )
-        _rt.sync_summary_text = (
-            f"Last other-accounts action: {written_count} written | {requested_count} reload requested | "
-            f"{reloaded_count} reloaded | {unavailable_count} reload unavailable | {issue_count} issue(s)."
-        )
-
-    def _pycons_sync_set_status(
-        account_email: str,
-        *,
-        state: str,
-        status_label: str,
-        summary: str,
-        detail: str = "",
-        success: bool = False,
-    ):
-        normalized_email = _normalize_sync_account_email(account_email)
-        if not normalized_email:
-            return
-        _rt.sync_statuses[normalized_email] = {
-            "email": str(account_email or "").strip(),
-            "display_name": _pycons_sync_display_name_from_email(account_email),
-            "state": str(state or "").strip(),
-            "status_label": str(status_label or "").strip(),
-            "summary": str(summary or "").strip(),
-            "detail": str(detail or "").strip(),
-            "success": bool(success),
-        }
-        _pycons_sync_refresh_summary()
-
-    def _pycons_sync_next_request_id() -> str:
-        _rt.sync_request_counter = int(getattr(_rt, "sync_request_counter", 0) or 0) + 1
-        return f"pycons_sync_{int(_now_ms())}_{int(_rt.sync_request_counter)}"
-
-    def _pycons_sync_write_categories_to_account(account_email: str, categories: list[str]) -> str:
-        # Build the section values, then apply them to the target account's native
-        # Settings doc via the cross-account API. No raw cross-account file write.
+    def _pycons_category_values(categories: list[str]) -> dict[str, str]:
+        """This account's values for the given settings groups, as Pycons' INI section holds them."""
         values: dict[str, str] = {}
 
         def set_key(key: str, value):
@@ -6586,560 +5459,79 @@ try:
                 elif not selected_value:
                     set_key(f"alcohol_enabled_{item_key}", False)
 
-        from Py4GWCoreLib.py4gwcorelib_src.Settings import Settings
-        Settings(_PYCONS_ACCOUNT_CONFIG_NAME, "account").apply_section_to_account(INI_SECTION, values, account_email)
-        return account_email
+        return values
 
-    def _pycons_write_profile_to_account(account_email: str, profile_payload: dict[str, Any], profile_name: str) -> str:
-        # Build the profile's section values in-memory (no configparser), then apply
-        # to the target account's native Settings doc. No raw cross-account file write.
-        values = _profile_payload_live_values(profile_payload, profile_name=profile_name)
-        _pycons_settings().apply_section_to_account(INI_SECTION, values, account_email)
-        return account_email
+    def _pycons_selected_profile_values() -> dict[str, str]:
+        """The selected saved profile's values, for a "pycons.profile" copy."""
+        profile_entry = _get_selected_profile_entry(_list_pycons_profiles())
+        profile_id = str(profile_entry.get("id", "") or "") if profile_entry else ""
+        record = _read_profile_record(profile_id, include_payload=True) if profile_id else None
+        if record is None:
+            return {}
+        display_name = _profile_display_name(record.get("name", ""), profile_id)
+        payload = dict(record.get("payload") or _profile_default_payload())
+        return _profile_payload_live_values(payload, profile_name=display_name)
 
-    def _pycons_sync_send_reload_request(account_email: str, request_id: str) -> bool:
-        sender_email = str(Player.GetAccountEmail() or "").strip()
-        receiver_email = str(account_email or "").strip()
-        if not sender_email or not receiver_email:
+    def _pycons_reload_for_copy() -> bool:
+        ok, _detail = pycons_reload_config_from_disk(reason="settings copy")
+        return bool(ok)
+
+    def _pycons_reload_self_target_for_copy() -> bool:
+        """Reload, and mark a built-in MB/DP preset as Custom when the copied target differs."""
+        previous = int(getattr(cfg, "mbdp_self_morale_target_effective", 0) or 0) if cfg else 0
+        if not _pycons_reload_for_copy():
             return False
-        message_index = GLOBAL_CACHE.ShMem.SendMessage(
-            sender_email,
-            receiver_email,
-            SharedCommandType.Pycons,
-            (float(PYCONS_SYNC_OPCODE_RELOAD_CONFIG), 0.0, 0.0, 0.0),
-            (str(request_id or ""), "Sync", "", ""),
-        )
-        return bool(message_index != -1)
-
-    def _pycons_message_extra_data(message) -> tuple[str, str, str, str]:
-        values: list[str] = []
-        for raw in getattr(message, "ExtraData", ()) or ():
-            try:
-                values.append("".join(ch for ch in raw if ch != "\0").rstrip())
-            except Exception:
-                values.append("")
-        while len(values) < 4:
-            values.append("")
-        return values[0], values[1], values[2], values[3]
-
-    def _pycons_message_opcode(message) -> int:
-        try:
-            return int(getattr(message, "Params", [0])[0])
-        except Exception:
-            return 0
-
-    def _pycons_message_success_flag(message) -> bool:
-        try:
-            return bool(int(getattr(message, "Params", [0, 0, 0, 0])[3]))
-        except Exception:
-            return False
-
-    def pycons_send_sync_result_message(
-        sender_email: str,
-        receiver_email: str,
-        *,
-        request_id: str,
-        status_label: str,
-        summary: str,
-        detail: str = "",
-        success_flag: bool = False,
-    ) -> bool:
-        sender = str(sender_email or "").strip()
-        receiver = str(receiver_email or "").strip()
-        if not sender or not receiver:
-            return False
-        message_index = GLOBAL_CACHE.ShMem.SendMessage(
-            sender,
-            receiver,
-            SharedCommandType.Pycons,
-            (float(PYCONS_SYNC_OPCODE_RELOAD_RESULT), 0.0, 0.0, 1.0 if bool(success_flag) else 0.0),
-            (str(request_id or ""), str(status_label or ""), str(summary or ""), str(detail or "")),
-        )
-        return bool(message_index != -1)
-
-    def _pycons_self_target_value_from_message(message) -> int:
-        try:
-            params = getattr(message, "Params", [0, 0, 0, 0]) or [0, 0, 0, 0]
-            return max(-60, min(10, int(float(params[1]))))
-        except Exception:
-            return 0
-
-    def _pycons_self_target_party_accounts() -> list[object]:
-        try:
-            self_email = str(Player.GetAccountEmail() or "").strip()
-            if not self_email:
-                return []
-            accounts, _my_party_id_unused, _party_rows_count_unused = _resolve_same_party_accounts_for_opt_toggle(self_email)
-        except Exception:
-            return []
-
-        self_norm = _normalize_sync_account_email(self_email)
-        out = []
-        seen = set()
-        for acc in list(accounts or []):
-            raw_email = str(_acc_email(acc) or "").strip()
-            email_norm = _normalize_sync_account_email(raw_email)
-            if not raw_email or not email_norm or email_norm == self_norm or email_norm in seen:
-                continue
-            seen.add(email_norm)
-            if not bool(getattr(acc, "IsSlotActive", False)):
-                continue
-            if not bool(getattr(acc, "IsAccount", False)):
-                continue
-            if bool(getattr(acc, "IsHero", False)):
-                continue
-            _is_broadcaster, is_optin = _load_team_flags_for_email(raw_email)
-            if not bool(is_optin):
-                continue
-            out.append(acc)
-        out.sort(key=lambda acc: (_acc_party_position(acc), _pycons_sync_account_display_name(acc).lower(), _normalize_sync_account_email(_acc_email(acc))))
-        return out
-
-    def _pycons_sync_send_self_target_request(account_email: str, request_id: str, target_eff: int) -> bool:
-        sender_email = str(Player.GetAccountEmail() or "").strip()
-        receiver_email = str(account_email or "").strip()
-        if not sender_email or not receiver_email:
-            return False
-        target_eff = max(-60, min(10, int(target_eff)))
-        message_index = GLOBAL_CACHE.ShMem.SendMessage(
-            sender_email,
-            receiver_email,
-            SharedCommandType.Pycons,
-            (float(PYCONS_SYNC_OPCODE_SET_SELF_MBDP_TARGET), float(target_eff), 0.0, 0.0),
-            (
-                str(request_id or ""),
-                "Self target morale/DP",
-                f"Apply self target {_fmt_effective(target_eff)}.",
-                "",
-            ),
-        )
-        return bool(message_index != -1)
-
-    def _pycons_sender_is_same_party(sender_email: str) -> bool:
-        sender = str(sender_email or "").strip()
-        if not sender:
-            return False
-        try:
-            sender_acc = GLOBAL_CACHE.ShMem.GetAccountDataFromEmail(sender)
-        except Exception:
-            sender_acc = None
-
-        try:
-            self_email = str(Player.GetAccountEmail() or "").strip()
-        except Exception:
-            self_email = ""
-        try:
-            self_acc = GLOBAL_CACHE.ShMem.GetAccountDataFromEmail(self_email) if self_email else None
-        except Exception:
-            self_acc = None
-
-        sender_party_id = _acc_party_id(sender_acc) if sender_acc is not None else 0
-        self_party_id = _acc_party_id(self_acc) if self_acc is not None else 0
-        if self_party_id <= 0:
-            try:
-                self_party_id = int(GLOBAL_CACHE.Party.GetPartyID() or 0)
-            except Exception:
-                self_party_id = 0
-        if sender_party_id > 0 and self_party_id > 0:
-            return bool(int(sender_party_id) == int(self_party_id))
-
-        sender_name_norm = _normalize_name(_acc_name(sender_acc)) if sender_acc is not None else ""
-        if not sender_name_norm:
-            return False
-        try:
-            party_names = {str(row.get("name_norm", "") or "") for row in _get_party_player_rows()}
-        except Exception:
-            party_names = set()
-        return bool(sender_name_norm in party_names)
-
-    def _pycons_handle_self_target_request(message, sender_email: str, receiver_email: str, request_id: str) -> bool:
-        try:
-            local_email = str(Player.GetAccountEmail() or "").strip()
-        except Exception:
-            local_email = ""
-
-        def send_result(status_label: str, summary: str, detail: str = "", success: bool = False) -> None:
-            try:
-                if local_email and sender_email:
-                    pycons_send_sync_result_message(
-                        local_email,
-                        sender_email,
-                        request_id=request_id,
-                        status_label=status_label,
-                        summary=summary,
-                        detail=detail,
-                        success_flag=bool(success),
-                    )
-            except Exception:
-                pass
-
-        if not sender_email or not local_email:
-            send_result(
-                "Target Failed",
-                "Self target could not be applied because sender or receiver account email was unavailable.",
-                success=False,
-            )
-            return False
-
-        if receiver_email and _normalize_sync_account_email(receiver_email) != _normalize_sync_account_email(local_email):
-            send_result(
-                "Target Skipped",
-                "Self target message was not addressed to this account.",
-                success=False,
-            )
-            return False
-
-        if not bool(getattr(cfg, "team_consume_opt_in", False)):
-            send_result(
-                "Target Skipped",
-                "Self target was ignored because this account is not opted in.",
-                success=False,
-            )
-            return False
-
-        if not _pycons_sender_is_same_party(sender_email):
-            send_result(
-                "Target Skipped",
-                "Self target was ignored because the sender is not in this account's party.",
-                success=False,
-            )
-            return False
-
-        target_eff = _pycons_self_target_value_from_message(message)
-        previous_target = max(-60, min(10, int(getattr(cfg, "mbdp_self_morale_target_effective", 0) or 0)))
-        if int(previous_target) != int(target_eff):
-            cfg.mbdp_self_morale_target_effective = int(target_eff)
+        if cfg and int(getattr(cfg, "mbdp_self_morale_target_effective", 0) or 0) != previous:
             _mark_mbdp_preset_custom()
-            cfg.mark_dirty()
-            cfg.save_if_dirty_throttled(0)
-
-        send_result(
-            "Target Applied",
-            f"Self target morale/DP set to {_fmt_effective(target_eff)}.",
-            detail="No item was used; local Pycons logic will act on the next normal tick.",
-            success=True,
-        )
-        _debug(
-            f"Applied self target morale/DP {_fmt_effective(target_eff)} from {sender_email}; "
-            f"previous={_fmt_effective(previous_target)}."
-        )
         return True
 
-    def _pycons_start_apply_self_target_to_party():
-        try:
-            target_eff = max(-60, min(10, int(getattr(cfg, "mbdp_self_morale_target_effective", 0) or 0)))
-            target_accounts = _pycons_self_target_party_accounts()
-            if not target_accounts:
-                _rt.sync_summary_text = "No opted-in Pycons party accounts found for self-target sync."
-                _log("No opted-in Pycons party accounts found for self-target sync.", Console.MessageType.Warning)
-                return
+    def _register_pycons_copy_specs() -> None:
+        """Pycons' settings groups and profiles as account-copy settings of the library's
+        AccountCopyService: it writes loaded and offline accounts and reloads loaded ones."""
+        from Py4GWCoreLib.py4gwcorelib_src.system_settings.account_copy import AccountCopySpec
+        from Py4GWCoreLib.py4gwcorelib_src.system_settings.account_copy import SettingsSectionOperation
+        from Py4GWCoreLib.py4gwcorelib_src.system_settings.account_copy import register_spec
 
-            _rt.sync_statuses = {}
-            _rt.sync_active_request_id = _pycons_sync_next_request_id()
-            request_id = str(_rt.sync_active_request_id or "")
-            sent_count = 0
+        def operations(values_for):
+            return lambda: (SettingsSectionOperation(_PYCONS_ACCOUNT_CONFIG_NAME, INI_SECTION, values_for()),)
 
-            for acc in target_accounts:
-                account_email = str(_acc_email(acc) or "").strip()
-                if not account_email:
-                    continue
-                if _pycons_sync_send_self_target_request(account_email, request_id, target_eff):
-                    sent_count += 1
-                    _pycons_sync_set_status(
-                        account_email,
-                        state="target_sent",
-                        status_label="Target Sent",
-                        summary=f"Self target {_fmt_effective(target_eff)} sent; waiting for result.",
-                        success=False,
-                    )
-                else:
-                    _pycons_sync_set_status(
-                        account_email,
-                        state="target_failed",
-                        status_label="Target Failed",
-                        summary=f"Self target {_fmt_effective(target_eff)} could not be sent.",
-                        detail="The target account may not have Pycons loaded.",
-                        success=False,
-                    )
-
-            message_type = Console.MessageType.Info if sent_count > 0 else Console.MessageType.Warning
-            _log(
-                f"Sent self target {_fmt_effective(target_eff)} to {sent_count}/{len(target_accounts)} opted-in party account(s).",
-                message_type,
+        for category_key, label in PYCONS_SYNC_CATEGORY_DEFS:
+            register_spec(
+                AccountCopySpec(
+                    setting_id=f"pycons.{category_key}",
+                    label=f"Pycons: {label}",
+                    build_operations=operations(lambda key=str(category_key): _pycons_category_values([key])),
+                    apply_runtime=_pycons_reload_for_copy,
+                    settings_documents=(_PYCONS_ACCOUNT_CONFIG_NAME,),
+                ),
+                replace=True,
             )
-        except Exception as exc:
-            _log(f"Self target sync failed: {exc}", Console.MessageType.Warning)
-
-    def pycons_reply_reload_unavailable_for_message(message) -> bool:
-        if _pycons_message_opcode(message) != PYCONS_SYNC_OPCODE_RELOAD_CONFIG:
-            return False
-        request_id, _status_label, _summary, _detail = _pycons_message_extra_data(message)
-        sender_email = str(getattr(message, "SenderEmail", "") or "").strip()
-        receiver_email = str(getattr(message, "ReceiverEmail", "") or Player.GetAccountEmail() or "").strip()
-        return pycons_send_sync_result_message(
-            receiver_email,
-            sender_email,
-            request_id=request_id,
-            status_label="Reload Unavailable",
-            summary="Config was written, but Pycons is not currently loaded on the target account.",
-            detail="Enable Pycons on the target account to apply this change immediately.",
-            success_flag=False,
+        register_spec(
+            AccountCopySpec(
+                setting_id="pycons.mbdp_self_target",
+                label="Pycons: MB/DP self target",
+                build_operations=operations(
+                    lambda: {
+                        "mbdp_self_morale_target_effective": str(
+                            max(-60, min(10, int(getattr(cfg, "mbdp_self_morale_target_effective", 0) or 0)))
+                        )
+                    }
+                ),
+                apply_runtime=_pycons_reload_self_target_for_copy,
+                settings_documents=(_PYCONS_ACCOUNT_CONFIG_NAME,),
+            ),
+            replace=True,
         )
-
-    def pycons_handle_shared_message(message) -> bool:
-        request_id, status_label, summary, detail = _pycons_message_extra_data(message)
-        sender_email = str(getattr(message, "SenderEmail", "") or "").strip()
-        receiver_email = str(getattr(message, "ReceiverEmail", "") or Player.GetAccountEmail() or "").strip()
-        try:
-            opcode = _pycons_message_opcode(message)
-            success_flag = _pycons_message_success_flag(message)
-
-            if opcode == PYCONS_SYNC_OPCODE_RELOAD_RESULT:
-                return bool(
-                    pycons_handle_sync_result(
-                        sender_email=sender_email,
-                        request_id=request_id,
-                        status_label=status_label,
-                        summary=summary,
-                        detail=detail,
-                        success_flag=success_flag,
-                    )
-                )
-
-            if opcode == PYCONS_SYNC_OPCODE_SET_SELF_MBDP_TARGET:
-                return _pycons_handle_self_target_request(message, sender_email, receiver_email, request_id)
-
-            if opcode == PYCONS_SYNC_OPCODE_ANNOUNCE_TEAM_FLAGS:
-                # Another account announced its team flags — cache them (no file read).
-                if sender_email:
-                    params = getattr(message, "Params", [0, 0, 0, 0]) or [0, 0, 0, 0]
-                    _team_flags_cache[sender_email] = (
-                        _now_ms(),
-                        bool(int(float(params[1]))),
-                        bool(int(float(params[2]))),
-                    )
-                return True
-
-            if opcode == PYCONS_SYNC_OPCODE_SET_TEAM_OPT_IN:
-                # Leader asked us to flip our OWN opt-in. Apply locally + re-announce.
-                params = getattr(message, "Params", [0, 0, 0, 0]) or [0, 0, 0, 0]
-                new_optin = bool(int(float(params[1])))
-                try:
-                    if bool(cfg.team_consume_opt_in) != new_optin:
-                        cfg.team_consume_opt_in = new_optin
-                        cfg.mark_dirty()
-                    _pycons_announce_team_flags()
-                except Exception as exc:
-                    ConsoleLog(BOT_NAME, f"Pycons set-team-opt-in failed: {exc}", Console.MessageType.Warning)
-                return True
-
-            if opcode != PYCONS_SYNC_OPCODE_RELOAD_CONFIG:
-                ConsoleLog(
-                    BOT_NAME,
-                    f"Pycons message ignored unknown opcode={opcode}.",
-                    Console.MessageType.Warning,
-                )
-                return False
-
-            reload_result = pycons_reload_config_from_disk(reason="other accounts action")
-            if isinstance(reload_result, tuple):
-                reload_ok = bool(reload_result[0])
-                reload_detail = str(reload_result[1] or "")
-            else:
-                reload_ok = bool(reload_result)
-                reload_detail = ""
-
-            if reload_ok:
-                pycons_send_sync_result_message(
-                    receiver_email,
-                    sender_email,
-                    request_id=request_id,
-                    status_label="Reloaded",
-                    summary="Config was written and Pycons reloaded from disk on the target account.",
-                    detail=reload_detail,
-                    success_flag=True,
-                )
-                return True
-
-            pycons_send_sync_result_message(
-                receiver_email,
-                sender_email,
-                request_id=request_id,
-                status_label="Reload Failed",
-                summary="Config was written, but Pycons could not reload its config on the target account.",
-                detail=reload_detail,
-                success_flag=False,
-            )
-            return False
-        except Exception as exc:
-            ConsoleLog(BOT_NAME, f"Pycons shared-message error: {exc}", Console.MessageType.Error)
-            pycons_send_sync_result_message(
-                receiver_email,
-                sender_email,
-                request_id=request_id,
-                status_label="Reload Failed",
-                summary="Config was written, but Pycons hit an error during reload on the target account.",
-                detail=str(exc),
-                success_flag=False,
-            )
-            return False
-
-    def _pycons_start_settings_sync():
-        selected_categories = _get_selected_pycons_sync_categories()
-        selected_accounts = _get_selected_pycons_sync_account_emails()
-        if not selected_categories:
-            _rt.sync_summary_text = "Select at least one settings category to copy."
-            return
-        if not selected_accounts:
-            _rt.sync_summary_text = "Select at least one active target account."
-            return
-
-        _rt.sync_statuses = {}
-        _rt.sync_active_request_id = _pycons_sync_next_request_id()
-        request_id = str(_rt.sync_active_request_id or "")
-
-        for account_email in selected_accounts:
-            try:
-                _pycons_sync_write_categories_to_account(account_email, selected_categories)
-            except Exception as exc:
-                _pycons_sync_set_status(
-                    account_email,
-                    state="write_failed",
-                    status_label="Write Failed",
-                    summary="Selected settings categories could not be written to the target account's live Pycons config.",
-                    detail=str(exc),
-                    success=False,
-                )
-                continue
-
-            if _pycons_sync_send_reload_request(account_email, request_id):
-                _pycons_sync_set_status(
-                    account_email,
-                    state="reload_requested",
-                    status_label="Reload Requested",
-                    summary="Selected settings categories written; waiting for Pycons reload result.",
-                    success=False,
-                )
-            else:
-                _pycons_sync_set_status(
-                    account_email,
-                    state="reload_not_queued",
-                    status_label="Reload Not Queued",
-                    summary="Selected settings categories written, but the reload request could not be queued.",
-                    detail="The target account may apply the copied settings the next time Pycons loads.",
-                    success=False,
-                )
-
-    def _pycons_start_profile_apply_to_accounts(profile_id: str):
-        selected_profile_id = str(profile_id or "").strip()
-        if not selected_profile_id:
-            _rt.sync_summary_text = "Select a saved profile first."
-            return
-
-        selected_accounts = _get_selected_pycons_sync_account_emails()
-        if not selected_accounts:
-            _rt.sync_summary_text = "Select at least one active target account."
-            return
-
-        profile_entry = _read_profile_record(selected_profile_id, include_payload=True)
-        if profile_entry is None:
-            _rt.sync_summary_text = "The selected saved profile is no longer available."
-            return
-
-        display_name = _profile_display_name(profile_entry.get("name", ""), selected_profile_id)
-        payload = dict(profile_entry.get("payload") or _profile_default_payload())
-
-        _rt.sync_statuses = {}
-        _rt.sync_active_request_id = _pycons_sync_next_request_id()
-        request_id = str(_rt.sync_active_request_id or "")
-
-        for account_email in selected_accounts:
-            try:
-                _pycons_write_profile_to_account(account_email, payload, display_name)
-            except Exception as exc:
-                _pycons_sync_set_status(
-                    account_email,
-                    state="write_failed",
-                    status_label="Write Failed",
-                    summary=f"Profile '{display_name}' could not be written to the target account's live Pycons config.",
-                    detail=str(exc),
-                    success=False,
-                )
-                continue
-
-            if _pycons_sync_send_reload_request(account_email, request_id):
-                _pycons_sync_set_status(
-                    account_email,
-                    state="reload_requested",
-                    status_label="Reload Requested",
-                    summary=f"Profile '{display_name}' written; waiting for Pycons reload result.",
-                    success=False,
-                )
-            else:
-                _pycons_sync_set_status(
-                    account_email,
-                    state="reload_not_queued",
-                    status_label="Reload Not Queued",
-                    summary=f"Profile '{display_name}' written, but the reload request could not be queued.",
-                    detail="The target account may apply the profile the next time Pycons loads.",
-                    success=False,
-                )
-
-    def pycons_handle_sync_result(
-        *,
-        sender_email: str,
-        request_id: str,
-        status_label: str,
-        summary: str,
-        detail: str = "",
-        success_flag: bool = False,
-    ) -> bool:
-        current_request_id = str(getattr(_rt, "sync_active_request_id", "") or "")
-        incoming_request_id = str(request_id or "").strip()
-        if incoming_request_id and current_request_id and incoming_request_id != current_request_id:
-            return False
-
-        status_label_clean = str(status_label or "").strip()
-        if status_label_clean == "Reloaded" and bool(success_flag):
-            state = "reloaded"
-        elif status_label_clean == "Reload Unavailable":
-            state = "reload_unavailable"
-        elif status_label_clean == "Reload Failed":
-            state = "reload_failed"
-        elif status_label_clean == "Target Applied":
-            state = "target_applied"
-        elif status_label_clean == "Target Skipped":
-            state = "target_skipped"
-        elif status_label_clean == "Target Failed":
-            state = "target_failed"
-        else:
-            state = "reloaded" if bool(success_flag) else "reload_failed"
-
-        _pycons_sync_set_status(
-            sender_email,
-            state=state,
-            status_label=status_label_clean or ("Reloaded" if bool(success_flag) else "Reload Failed"),
-            summary=str(summary or "").strip() or "Pycons reload result received.",
-            detail=str(detail or "").strip(),
-            success=bool(success_flag),
+        register_spec(
+            AccountCopySpec(
+                setting_id="pycons.profile",
+                label="Pycons: selected profile",
+                build_operations=operations(_pycons_selected_profile_values),
+                apply_runtime=_pycons_reload_for_copy,
+                settings_documents=(_PYCONS_ACCOUNT_CONFIG_NAME,),
+            ),
+            replace=True,
         )
-        return True
-
-    def _load_team_flags_for_email(account_email: str) -> tuple[bool, bool]:
-        if not account_email:
-            return False, False
-        # Local account → our own live flags.
-        try:
-            if account_email == str(Player.GetAccountEmail() or ""):
-                return bool(cfg.team_broadcast), bool(cfg.team_consume_opt_in)
-        except Exception:
-            pass
-        # Other accounts → whatever they last announced over messaging (cached locally).
-        # No cross-account file reads.
-        cached = _team_flags_cache.get(account_email)
-        if cached:
-            return bool(cached[1]), bool(cached[2])
-        return False, False
 
     def _morale_state(raw_value: int) -> dict:
         raw = int(raw_value or 0)
@@ -7295,865 +5687,6 @@ try:
         except Exception:
             return True
 
-    def _current_party_id() -> int:
-        try:
-            return int(Party.GetPartyID() or 0)
-        except Exception:
-            return 0
-
-    def _distance_sq_xy(a, b) -> float | None:
-        try:
-            ax, ay = float(a[0]), float(a[1])
-            bx, by = float(b[0]), float(b[1])
-            dx = ax - bx
-            dy = ay - by
-            return float(dx * dx + dy * dy)
-        except Exception:
-            return None
-
-    def _within_distance_xy(a, b, distance: float) -> bool:
-        dist_sq = _distance_sq_xy(a, b)
-        if dist_sq is None:
-            return False
-        try:
-            return bool(float(dist_sq) <= float(distance) * float(distance))
-        except Exception:
-            return False
-
-    def _safe_agent_xy(agent_id: int) -> tuple[float, float] | None:
-        try:
-            aid = int(agent_id or 0)
-            if aid <= 0 or not Agent.IsValid(aid):
-                return None
-            pos = Agent.GetXY(aid)
-            if isinstance(pos, (tuple, list)) and len(pos) >= 2:
-                return float(pos[0]), float(pos[1])
-            x = getattr(pos, "x", None)
-            y = getattr(pos, "y", None)
-            if x is not None and y is not None:
-                return float(x), float(y)
-        except Exception:
-            return None
-        return None
-
-    def _shared_map_signature(acc) -> tuple[int, int, int, int]:
-        try:
-            agent_map = getattr(getattr(acc, "AgentData", None), "Map", None)
-            return (
-                int(getattr(agent_map, "MapID", 0) or 0),
-                int(getattr(agent_map, "Region", 0) or 0),
-                int(getattr(agent_map, "District", 0) or 0),
-                int(getattr(agent_map, "Language", 0) or 0),
-            )
-        except Exception:
-            return 0, 0, 0, 0
-
-    def _shared_actor_xy(acc) -> tuple[float, float] | None:
-        try:
-            pos = getattr(getattr(acc, "AgentData", None), "Pos", None)
-            if pos is not None:
-                x = float(getattr(pos, "x", 0.0) or 0.0)
-                y = float(getattr(pos, "y", 0.0) or 0.0)
-                if x != 0.0 or y != 0.0:
-                    return x, y
-        except Exception:
-            pass
-        try:
-            return _safe_agent_xy(int(getattr(getattr(acc, "AgentData", None), "AgentID", 0) or 0))
-        except Exception:
-            return None
-
-    def _shared_actor_alive(acc) -> bool | None:
-        try:
-            agent_id = int(getattr(getattr(acc, "AgentData", None), "AgentID", 0) or 0)
-            if agent_id > 0 and Agent.IsValid(agent_id):
-                if Agent.IsAlive(agent_id):
-                    return True
-                if Agent.IsDead(agent_id):
-                    return False
-        except Exception:
-            pass
-
-        try:
-            agent_data = getattr(acc, "AgentData", None)
-            if agent_data is None:
-                return None
-            if bool(getattr(agent_data, "Is_Alive")):
-                return True
-            if bool(getattr(agent_data, "Is_Dead")) or bool(getattr(agent_data, "Is_DeadByTypeMap")):
-                return False
-            health = getattr(agent_data, "Health", None)
-            current = float(getattr(health, "Current", 0.0) or 0.0)
-            if current > 0.001:
-                return True
-            return False
-        except Exception:
-            return None
-
-    def _party_row_alive_state(row: dict, known_by_agent: dict[int, dict], dead_ids: set[int]) -> bool | None:
-        agent_id = int(row.get("agent_id", 0) or 0)
-        actor = known_by_agent.get(agent_id)
-        if actor is not None:
-            alive_value = actor.get("alive")
-            if alive_value is not None:
-                return bool(alive_value)
-        if agent_id in dead_ids:
-            return False
-        try:
-            if agent_id > 0 and Agent.IsValid(agent_id):
-                if Agent.IsAlive(agent_id):
-                    return True
-                if Agent.IsDead(agent_id):
-                    return False
-        except Exception:
-            pass
-        return None
-
-    def _extract_skill_id(skill_entry) -> int:
-        try:
-            raw = getattr(skill_entry, "Id", None)
-            if raw is None:
-                raw = getattr(skill_entry, "id", 0)
-            if hasattr(raw, "id"):
-                raw = getattr(raw, "id", 0)
-            return int(raw or 0)
-        except Exception:
-            return 0
-
-    def _extract_skill_recharge(skill_entry) -> float | None:
-        for attr in ("Recharge", "get_recharge", "recharge"):
-            try:
-                if hasattr(skill_entry, attr):
-                    return float(getattr(skill_entry, attr) or 0.0)
-            except Exception:
-                continue
-        return None
-
-    def _extract_skill_adrenaline(skill_entry) -> float | None:
-        for attr in ("Adrenaline", "adrenaline_a"):
-            try:
-                if hasattr(skill_entry, attr):
-                    return float(getattr(skill_entry, attr) or 0.0)
-            except Exception:
-                continue
-        return None
-
-    def _skillbar_entries_from_sequence(skills) -> tuple[list[dict], bool]:
-        entries = []
-        known = False
-        try:
-            skill_list = list(skills or [])
-        except Exception:
-            skill_list = []
-        for slot, skill_entry in enumerate(skill_list[:8], start=1):
-            skill_id = _extract_skill_id(skill_entry)
-            if skill_id <= 0:
-                continue
-            known = True
-            entries.append({
-                "slot": int(slot),
-                "skill_id": int(skill_id),
-                "recharge": _extract_skill_recharge(skill_entry),
-                "adrenaline": _extract_skill_adrenaline(skill_entry),
-            })
-        return entries, bool(known)
-
-    def _shared_skillbar_entries(acc) -> tuple[list[dict], bool]:
-        try:
-            skillbar = getattr(getattr(acc, "AgentData", None), "Skillbar", None)
-            return _skillbar_entries_from_sequence(getattr(skillbar, "Skills", []))
-        except Exception:
-            return [], False
-
-    def _local_skillbar_entries() -> tuple[list[dict], bool]:
-        entries = []
-        known = False
-        try:
-            for slot in range(1, 9):
-                skill_entry = GLOBAL_CACHE.SkillBar.GetSkillData(slot)
-                skill_id = _extract_skill_id(skill_entry)
-                if skill_id <= 0:
-                    continue
-                known = True
-                entries.append({
-                    "slot": int(slot),
-                    "skill_id": int(skill_id),
-                    "recharge": _extract_skill_recharge(skill_entry),
-                    "adrenaline": _extract_skill_adrenaline(skill_entry),
-                })
-        except Exception:
-            return [], False
-        return entries, bool(known)
-
-    def _actor_energy_points_from_shared(acc) -> float | None:
-        try:
-            energy = getattr(getattr(acc, "AgentData", None), "Energy", None)
-            current = float(getattr(energy, "Current", 0.0) or 0.0)
-            maximum = float(getattr(energy, "Max", 0.0) or 0.0)
-            if maximum <= 0.0:
-                return None
-            if 0.0 <= current <= 1.5:
-                return float(current * maximum)
-            return float(current)
-        except Exception:
-            return None
-
-    def _actor_health_points_from_shared(acc) -> float | None:
-        try:
-            health = getattr(getattr(acc, "AgentData", None), "Health", None)
-            current = float(getattr(health, "Current", 0.0) or 0.0)
-            maximum = float(getattr(health, "Max", 0.0) or 0.0)
-            if maximum <= 0.0:
-                return None
-            if 0.0 <= current <= 1.5:
-                return float(current * maximum)
-            return float(current)
-        except Exception:
-            return None
-
-    def _local_energy_points() -> float | None:
-        try:
-            agent_id = int(Player.GetAgentID() or 0)
-            maximum = float(Agent.GetMaxEnergy(agent_id) or 0.0)
-            current = float(Agent.GetEnergy(agent_id) or 0.0)
-            if maximum <= 0.0:
-                return None
-            return float(current * maximum if 0.0 <= current <= 1.5 else current)
-        except Exception:
-            return None
-
-    def _local_health_points() -> float | None:
-        try:
-            agent_id = int(Player.GetAgentID() or 0)
-            maximum = float(Agent.GetMaxHealth(agent_id) or 0.0)
-            current = float(Agent.GetHealth(agent_id) or 0.0)
-            if maximum <= 0.0:
-                return None
-            return float(current * maximum if 0.0 <= current <= 1.5 else current)
-        except Exception:
-            return None
-
-    def _make_res_actor_from_account(acc) -> dict | None:
-        try:
-            agent_id = int(getattr(getattr(acc, "AgentData", None), "AgentID", 0) or 0)
-            if agent_id <= 0:
-                return None
-            entries, skills_known = _shared_skillbar_entries(acc)
-            if bool(getattr(acc, "IsAccount", False)) and agent_id == int(Player.GetAgentID() or 0):
-                local_entries, local_known = _local_skillbar_entries()
-                if local_known:
-                    entries, skills_known = local_entries, True
-            name = _compact_character_name(str(getattr(getattr(acc, "AgentData", None), "CharacterName", "") or ""))
-            if not name and bool(getattr(acc, "IsAccount", False)):
-                name = _compact_character_name(_acc_name(acc))
-            return {
-                "agent_id": int(agent_id),
-                "name": name or f"Agent {agent_id}",
-                "is_account": bool(getattr(acc, "IsAccount", False)),
-                "is_hero": bool(getattr(acc, "IsHero", False)),
-                "alive": _shared_actor_alive(acc),
-                "skills": list(entries),
-                "skills_known": bool(skills_known),
-                "xy": _shared_actor_xy(acc),
-                "energy": _actor_energy_points_from_shared(acc),
-                "health": _actor_health_points_from_shared(acc),
-                "casting_skill_id": int(getattr(getattr(getattr(acc, "AgentData", None), "Skillbar", None), "CastingSkillID", 0) or 0),
-            }
-        except Exception:
-            return None
-
-    def _make_local_res_actor() -> dict | None:
-        try:
-            agent_id = int(Player.GetAgentID() or 0)
-            if agent_id <= 0:
-                return None
-            entries, skills_known = _local_skillbar_entries()
-            casting_skill_id = 0
-            try:
-                casting_skill_id = int(GLOBAL_CACHE.SkillBar.GetCasting() or Agent.GetCastingSkillID(agent_id) or 0)
-            except Exception:
-                casting_skill_id = 0
-            return {
-                "agent_id": int(agent_id),
-                "name": _compact_character_name(str(Player.GetName() or "")) or "Local player",
-                "is_account": True,
-                "is_hero": False,
-                "alive": bool(Agent.IsAlive(agent_id)),
-                "skills": list(entries),
-                "skills_known": bool(skills_known),
-                "xy": _safe_agent_xy(agent_id) or _player_xy(),
-                "energy": _local_energy_points(),
-                "health": _local_health_points(),
-                "casting_skill_id": int(casting_skill_id),
-            }
-        except Exception:
-            return None
-
-    def _known_party_res_actors() -> dict[int, dict]:
-        actors: dict[int, dict] = {}
-        local_party_id = _current_party_id()
-        local_map_sig = _current_map_signature()
-        try:
-            active_slots = GLOBAL_CACHE.ShMem.GetAllActiveSlotsData() or []
-        except Exception:
-            active_slots = []
-
-        for acc in active_slots:
-            try:
-                if not acc or not bool(getattr(acc, "IsSlotActive", False)):
-                    continue
-                if bool(getattr(acc, "IsPet", False)) or bool(getattr(acc, "IsNPC", False)):
-                    continue
-                if not (bool(getattr(acc, "IsAccount", False)) or bool(getattr(acc, "IsHero", False))):
-                    continue
-                if local_party_id > 0 and int(getattr(getattr(acc, "AgentPartyData", None), "PartyID", 0) or 0) != local_party_id:
-                    continue
-                if local_map_sig != (0, 0, 0, 0) and _shared_map_signature(acc) != local_map_sig:
-                    continue
-                actor = _make_res_actor_from_account(acc)
-                if actor is None:
-                    continue
-                actors[int(actor["agent_id"])] = actor
-            except Exception:
-                continue
-
-        local_actor = _make_local_res_actor()
-        if local_actor is not None:
-            actors[int(local_actor["agent_id"])] = local_actor
-        return actors
-
-    def _resurrection_skill_ids() -> set[int]:
-        global _resurrection_skill_ids_cache
-        if _resurrection_skill_ids_cache is not None:
-            return set(_resurrection_skill_ids_cache)
-
-        resolved = set()
-        for skill_name in RESURRECTION_SKILL_NAMES:
-            for candidate in _skill_candidates(str(skill_name or "")):
-                try:
-                    skill_id = int(GLOBAL_CACHE.Skill.GetID(candidate) or 0)
-                except Exception:
-                    skill_id = 0
-                if skill_id > 0:
-                    resolved.add(int(skill_id))
-        _resurrection_skill_ids_cache = set(resolved)
-        return set(resolved)
-
-    def _skill_looks_like_party_resurrection(skill_id: int) -> bool:
-        global _resurrection_skill_match_cache
-        sid = int(skill_id or 0)
-        if sid <= 0:
-            return False
-        cached = _resurrection_skill_match_cache.get(sid)
-        if cached is not None:
-            return bool(cached)
-        if sid in _resurrection_skill_ids():
-            _resurrection_skill_match_cache[sid] = True
-            return True
-
-        text_parts = []
-        for fn_name in ("GetNameFromWiki", "GetName", "GetConciseDescription", "GetDescription"):
-            try:
-                fn = getattr(GLOBAL_CACHE.Skill, fn_name, None)
-                if callable(fn):
-                    value = str(fn(sid) or "")
-                    if value:
-                        text_parts.append(value)
-            except Exception:
-                continue
-        text = " ".join(text_parts).lower()
-        match = (
-            "resurrect" in text
-            and (
-                "party member" in text
-                or "party members" in text
-                or "dead ally" in text
-                or "dead party" in text
-            )
-        )
-        _resurrection_skill_match_cache[sid] = bool(match)
-        return bool(match)
-
-    def _actor_resurrection_skills(actor: dict) -> list[dict]:
-        out = []
-        for entry in list(actor.get("skills") or []):
-            skill_id = int(entry.get("skill_id", 0) or 0)
-            if skill_id <= 0:
-                continue
-            if _skill_looks_like_party_resurrection(skill_id):
-                out.append(entry)
-        return out
-
-    def _actor_can_pay_skill_cost(actor: dict, skill_entry: dict) -> bool | None:
-        skill_id = int(skill_entry.get("skill_id", 0) or 0)
-        if skill_id <= 0:
-            return False
-
-        try:
-            energy_cost = int(GLOBAL_CACHE.Skill.Data.GetEnergyCost(skill_id) or 0)
-        except Exception:
-            energy_cost = 0
-        if energy_cost > 0:
-            energy = actor.get("energy")
-            if energy is None:
-                return None
-            try:
-                if float(energy) < float(energy_cost):
-                    return False
-            except Exception:
-                return None
-
-        try:
-            health_cost = int(GLOBAL_CACHE.Skill.Data.GetHealthCost(skill_id) or 0)
-        except Exception:
-            health_cost = 0
-        if health_cost > 0:
-            health = actor.get("health")
-            if health is None:
-                return None
-            try:
-                if float(health) <= float(health_cost):
-                    return False
-            except Exception:
-                return None
-
-        try:
-            adrenaline_cost = int(GLOBAL_CACHE.Skill.Data.GetAdrenaline(skill_id) or 0)
-        except Exception:
-            adrenaline_cost = 0
-        if adrenaline_cost > 0:
-            current_adrenaline = skill_entry.get("adrenaline")
-            if current_adrenaline is None:
-                return None
-            try:
-                if float(current_adrenaline) < float(adrenaline_cost):
-                    return False
-            except Exception:
-                return None
-
-        return True
-
-    def _res_skill_readiness(actor: dict, skill_entry: dict) -> str:
-        recharge = skill_entry.get("recharge")
-        if recharge is None:
-            return "unknown"
-        try:
-            if float(recharge) > 0.0:
-                return "not_ready"
-        except Exception:
-            return "unknown"
-        cost_ready = _actor_can_pay_skill_cost(actor, skill_entry)
-        if cost_ready is None:
-            return "unknown"
-        return "ready" if bool(cost_ready) else "not_ready"
-
-    def _visible_frozen_soil_spirits() -> list[dict]:
-        spirits = []
-        try:
-            spirit_ids = AgentArray.GetSpiritPetArray() or []
-        except Exception:
-            spirit_ids = []
-        frozen_soil_model_id = int(SpiritModelID.FROZEN_SOIL.value)
-        for spirit_id in spirit_ids:
-            try:
-                sid = int(spirit_id or 0)
-                if sid <= 0:
-                    continue
-                if not Agent.IsSpirit(sid):
-                    continue
-                if not Agent.IsAlive(sid) or not Agent.IsSpawned(sid):
-                    continue
-                if int(Agent.GetPlayerNumber(sid) or 0) != frozen_soil_model_id:
-                    continue
-                xy = _safe_agent_xy(sid)
-                if xy is None:
-                    continue
-                spirits.append({"agent_id": int(sid), "xy": xy})
-            except Exception:
-                continue
-        return spirits
-
-    def _actor_blocked_by_frozen_soil(actor: dict, frozen_soil_spirits: list[dict]) -> bool:
-        if not frozen_soil_spirits:
-            return False
-        actor_xy = actor.get("xy")
-        if actor_xy is None:
-            return False
-        for spirit in frozen_soil_spirits:
-            spirit_xy = spirit.get("xy")
-            if spirit_xy is None:
-                continue
-            if _within_distance_xy(actor_xy, spirit_xy, float(Range.Spirit.value)):
-                return True
-        return False
-
-    def _scroll_unknown_alive_reasons(known_by_agent: dict[int, dict], dead_ids: set[int]) -> list[str]:
-        reasons = []
-        party_rows, _party_counts = _get_party_member_rows()
-        if not party_rows:
-            return ["party roster unavailable"]
-
-        for row in party_rows:
-            member_type = str(row.get("member_type", "") or "")
-            label = str(row.get("name", "") or member_type or "party member")
-            agent_id = int(row.get("agent_id", 0) or 0)
-            if bool(row.get("is_human", False)) and agent_id not in known_by_agent:
-                reasons.append(f"{label}: Pycons account unavailable")
-                continue
-            alive_state = _party_row_alive_state(row, known_by_agent, dead_ids)
-            if alive_state is False:
-                continue
-            if alive_state is None:
-                reasons.append(f"{label}: alive state unknown")
-                continue
-            if member_type == "henchman":
-                reasons.append(f"{label}: henchman skillbar unavailable")
-                continue
-            actor = known_by_agent.get(agent_id)
-            if actor is None:
-                reasons.append(f"{label}: Pycons skillbar unavailable")
-                continue
-            if not bool(actor.get("skills_known", False)):
-                reasons.append(f"{label}: skillbar unavailable")
-
-        return reasons
-
-    def _resurrection_scroll_mode() -> int:
-        if cfg is None:
-            return int(DEFAULT_RESURRECTION_SCROLL_MODE)
-        try:
-            raw = int(getattr(cfg, "resurrection_scroll_mode", DEFAULT_RESURRECTION_SCROLL_MODE))
-        except Exception:
-            raw = int(DEFAULT_RESURRECTION_SCROLL_MODE)
-        return int(max(RESURRECTION_SCROLL_MODE_CAREFUL, min(RESURRECTION_SCROLL_MODE_FAST, raw)))
-
-    def _resurrection_scroll_mode_label(mode: int | None = None) -> str:
-        try:
-            idx = _resurrection_scroll_mode() if mode is None else int(mode)
-        except Exception:
-            idx = int(DEFAULT_RESURRECTION_SCROLL_MODE)
-        idx = max(RESURRECTION_SCROLL_MODE_CAREFUL, min(RESURRECTION_SCROLL_MODE_FAST, int(idx)))
-        try:
-            return str(RESURRECTION_SCROLL_MODE_OPTIONS[int(idx)])
-        except Exception:
-            return "Careful"
-
-    def _resurrection_scroll_mode_help(mode: int | None = None) -> str:
-        idx = _resurrection_scroll_mode() if mode is None else int(mode)
-        if int(idx) == int(RESURRECTION_SCROLL_MODE_FAST):
-            return "Fast: uses a scroll after the wait when someone nearby is dead."
-        if int(idx) == int(RESURRECTION_SCROLL_MODE_KNOWN_RES_CHECK):
-            return "Known Res Check: waits if a known alive party member has a resurrection skill."
-        return "Careful: waits unless Pycons can safely tell normal resurrection is not available."
-
-    def _frozen_soil_near_scroll_context(dead_ids: list[int], frozen_soil_spirits: list[dict]) -> bool:
-        if not frozen_soil_spirits:
-            return False
-        check_positions = []
-        local_xy = _player_xy()
-        if local_xy is not None:
-            check_positions.append(local_xy)
-        for dead_id in dead_ids:
-            dead_xy = _safe_agent_xy(int(dead_id))
-            if dead_xy is not None:
-                check_positions.append(dead_xy)
-        if not check_positions:
-            return False
-        for spirit in frozen_soil_spirits:
-            spirit_xy = spirit.get("xy")
-            if spirit_xy is None:
-                continue
-            for xy in check_positions:
-                if _within_distance_xy(xy, spirit_xy, float(Range.Spirit.value)):
-                    return True
-        return False
-
-    def _normal_resurrection_context(
-        known_by_agent: dict[int, dict],
-        frozen_soil_spirits: list[dict],
-        mode: int | None = None,
-    ) -> dict:
-        mode_value = _resurrection_scroll_mode() if mode is None else int(mode)
-        normal_available = False
-        frozen_soil_blocked_ready = False
-        known_res_actors = 0
-        not_ready_actors = 0
-        reasons = []
-
-        if int(mode_value) == int(RESURRECTION_SCROLL_MODE_FAST):
-            return {
-                "normal_available": False,
-                "frozen_soil_blocks_normal": False,
-                "known_res_actors": 0,
-                "not_ready_actors": 0,
-                "reasons": ["fast mode"],
-            }
-
-        for actor in known_by_agent.values():
-            if actor.get("alive") is not True:
-                continue
-            res_skills = _actor_resurrection_skills(actor)
-            if not res_skills:
-                continue
-            known_res_actors += 1
-
-            casting_skill_id = int(actor.get("casting_skill_id", 0) or 0)
-            if casting_skill_id > 0 and _skill_looks_like_party_resurrection(casting_skill_id):
-                normal_available = True
-                reasons.append(f"{actor.get('name', 'party member')}: already casting resurrection")
-                continue
-
-            if int(mode_value) == int(RESURRECTION_SCROLL_MODE_KNOWN_RES_CHECK):
-                if _actor_blocked_by_frozen_soil(actor, frozen_soil_spirits):
-                    frozen_soil_blocked_ready = True
-                    reasons.append(f"{actor.get('name', 'party member')}: resurrection blocked by visible Frozen Soil")
-                    continue
-                normal_available = True
-                reasons.append(f"{actor.get('name', 'party member')}: known resurrection skill")
-                continue
-
-            skill_states = [_res_skill_readiness(actor, skill_entry) for skill_entry in res_skills]
-            if _actor_blocked_by_frozen_soil(actor, frozen_soil_spirits):
-                if any(state in ("ready", "unknown") for state in skill_states):
-                    frozen_soil_blocked_ready = True
-                    reasons.append(f"{actor.get('name', 'party member')}: resurrection blocked by visible Frozen Soil")
-                else:
-                    not_ready_actors += 1
-                    reasons.append(f"{actor.get('name', 'party member')}: resurrection skill not ready")
-                continue
-
-            if any(state in ("ready", "unknown") for state in skill_states):
-                normal_available = True
-                reasons.append(f"{actor.get('name', 'party member')}: normal resurrection available or unknown")
-                continue
-
-            not_ready_actors += 1
-            reasons.append(f"{actor.get('name', 'party member')}: resurrection skill not ready")
-
-        return {
-            "normal_available": bool(normal_available),
-            "frozen_soil_blocks_normal": bool(frozen_soil_blocked_ready and not normal_available),
-            "known_res_actors": int(known_res_actors),
-            "not_ready_actors": int(not_ready_actors),
-            "reasons": list(reasons),
-        }
-
-    def _resurrection_scroll_wait_sec(frozen_soil_blocks_normal: bool) -> int:
-        normal_wait = int(
-            max(
-                MIN_RESURRECTION_SCROLL_WAIT_SEC,
-                min(
-                    MAX_RESURRECTION_SCROLL_WAIT_SEC,
-                    int(getattr(cfg, "resurrection_scroll_wait_sec", DEFAULT_RESURRECTION_SCROLL_WAIT_SEC)),
-                ),
-            )
-        )
-        if not bool(frozen_soil_blocks_normal):
-            return int(normal_wait)
-        if not bool(getattr(cfg, "resurrection_scroll_short_frozen_soil_wait", True)):
-            return int(normal_wait)
-        frozen_wait = int(
-            max(
-                MIN_RESURRECTION_SCROLL_FROZEN_SOIL_WAIT_SEC,
-                min(
-                    MAX_RESURRECTION_SCROLL_FROZEN_SOIL_WAIT_SEC,
-                    int(
-                        getattr(
-                            cfg,
-                            "resurrection_scroll_frozen_soil_wait_sec",
-                            DEFAULT_RESURRECTION_SCROLL_FROZEN_SOIL_WAIT_SEC,
-                        )
-                    ),
-                ),
-            )
-        )
-        return int(min(normal_wait, frozen_wait))
-
-    def _res_scroll_set_status(status: str):
-        global _res_scroll_status
-        _res_scroll_status = str(status or "").strip() or "Idle"
-
-    def _res_scroll_reset(status: str = "Idle"):
-        global _res_scroll_dead_signature, _res_scroll_dead_since_ms
-        _res_scroll_dead_signature = ""
-        _res_scroll_dead_since_ms = 0
-        _res_scroll_set_status(status)
-
-    def _res_scroll_note_blocked(code: str, status: str):
-        _res_scroll_set_status(status)
-        wt = _warn_timer_for(f"res_scroll_{code}")
-        if wt.IsStopped() or wt.HasElapsed(8000):
-            wt.Start()
-            _record_blocked_action(f"res_scroll_{code}", f"Scroll of Resurrection: {status}")
-            _debug(f"Scroll of Resurrection skipped: {status}.", Console.MessageType.Debug)
-
-    def _res_scroll_dead_ids_in_earshot() -> list[int]:
-        try:
-            dead_ids = Routines.Agents.GetDeadAllyArray(float(Range.Earshot.value)) or []
-        except Exception:
-            return []
-        out = []
-        seen = set()
-        for agent_id in dead_ids:
-            try:
-                aid = int(agent_id or 0)
-            except Exception:
-                continue
-            if aid <= 0 or aid in seen:
-                continue
-            seen.add(aid)
-            out.append(aid)
-        return out
-
-    def _res_scroll_dead_signature_for(dead_ids: list[int]) -> str:
-        return ",".join(str(agent_id) for agent_id in sorted(int(x) for x in dead_ids if int(x or 0) > 0))
-
-    def _res_scroll_existing_res_lock(dead_ids: list[int]) -> bool:
-        try:
-            from Py4GWCoreLib.GlobalCache.WhiteboardLocks import is_resurrection_lock_blocked
-        except Exception:
-            return False
-        for dead_id in dead_ids:
-            try:
-                if is_resurrection_lock_blocked(int(dead_id)):
-                    return True
-            except Exception:
-                continue
-        return False
-
-    def _res_scroll_local_action_ready() -> bool:
-        try:
-            agent_id = int(Player.GetAgentID() or 0)
-            if agent_id <= 0:
-                return False
-            if Agent.IsKnockedDown(agent_id):
-                return False
-            if Agent.IsCasting(agent_id):
-                return False
-            if int(GLOBAL_CACHE.SkillBar.GetCasting() or 0) != 0:
-                return False
-        except Exception:
-            return False
-        return True
-
-    def _res_scroll_coordinator_allowed() -> tuple[bool, str]:
-        same_party_accounts = _get_same_party_accounts()
-        if len(same_party_accounts) <= 1:
-            return True, ""
-        if not bool(getattr(cfg, "team_broadcast", False)):
-            return False, "multiple Pycons accounts present; waiting for a broadcast coordinator"
-        if not _coordinator_gate(same_party_accounts):
-            return False, "not the current Pycons coordinator"
-        return True, ""
-
-    def _tick_resurrection_scroll() -> bool:
-        global _res_scroll_dead_signature, _res_scroll_dead_since_ms, _res_scroll_last_attempt_ms
-
-        if cfg is None or not bool(getattr(cfg, "resurrection_scroll_enabled", False)):
-            _res_scroll_reset("Disabled")
-            return False
-        if not Routines.Checks.Map.MapValid():
-            _res_scroll_reset("Map invalid")
-            return False
-        if _should_block_consumption():
-            _res_scroll_reset("Blocked by core consumption safety")
-            return False
-        if not bool(_in_explorable()):
-            _res_scroll_reset("PvE explorable only")
-            return False
-        if _map_is_pvp():
-            _res_scroll_reset("PvP map")
-            return False
-        if not (aftercast_timer.IsStopped() or aftercast_timer.HasElapsed(int(AFTERCAST_MS))):
-            _res_scroll_set_status("Waiting for aftercast")
-            return False
-        if not _res_scroll_local_action_ready():
-            _res_scroll_set_status("Waiting for local player action state")
-            return False
-        if not _movement_gate_allows("explorable"):
-            _record_movement_block("explorable", "Scroll of Resurrection")
-            _res_scroll_set_status("Waiting for movement")
-            return False
-
-        dead_ids = _res_scroll_dead_ids_in_earshot()
-        if not dead_ids:
-            _res_scroll_reset("Idle")
-            return False
-
-        coordinator_ok, coordinator_reason = _res_scroll_coordinator_allowed()
-        if not coordinator_ok:
-            _res_scroll_note_blocked("coordinator", coordinator_reason)
-            return False
-
-        now = int(_now_ms())
-        dead_signature = _res_scroll_dead_signature_for(dead_ids)
-        if dead_signature != _res_scroll_dead_signature:
-            _res_scroll_dead_signature = str(dead_signature)
-            _res_scroll_dead_since_ms = int(now)
-
-        item_id = _find_item_id_by_model_id(int(RESURRECTION_SCROLL_MODEL_ID))
-        if item_id <= 0:
-            _res_scroll_note_blocked("missing_item", "no Scroll of Resurrection in inventory")
-            return False
-
-        mode_value = _resurrection_scroll_mode()
-        known_by_agent = _known_party_res_actors()
-        if int(mode_value) == int(RESURRECTION_SCROLL_MODE_CAREFUL):
-            unknown_reasons = _scroll_unknown_alive_reasons(known_by_agent, set(dead_ids))
-            if unknown_reasons:
-                _res_scroll_note_blocked("unknown_party", unknown_reasons[0])
-                return False
-
-        if _res_scroll_existing_res_lock(dead_ids):
-            _res_scroll_set_status("Waiting for an existing resurrection attempt")
-            return False
-
-        frozen_soil_spirits = _visible_frozen_soil_spirits()
-        normal_ctx = _normal_resurrection_context(known_by_agent, frozen_soil_spirits, mode_value)
-        if bool(normal_ctx.get("normal_available", False)):
-            reason = (normal_ctx.get("reasons") or ["normal resurrection available"])[0]
-            _res_scroll_set_status(str(reason))
-            return False
-
-        frozen_soil_short_wait = bool(normal_ctx.get("frozen_soil_blocks_normal", False))
-        if int(mode_value) == int(RESURRECTION_SCROLL_MODE_FAST):
-            frozen_soil_short_wait = bool(_frozen_soil_near_scroll_context(dead_ids, frozen_soil_spirits))
-        wait_sec = _resurrection_scroll_wait_sec(bool(frozen_soil_short_wait))
-        elapsed_ms = max(0, int(now - int(_res_scroll_dead_since_ms or now)))
-        wait_ms = int(wait_sec) * 1000
-        if elapsed_ms < wait_ms:
-            if bool(frozen_soil_short_wait):
-                _res_scroll_set_status(f"Frozen Soil fallback wait: {int((wait_ms - elapsed_ms + 999) / 1000)}s")
-            else:
-                _res_scroll_set_status(
-                    f"{_resurrection_scroll_mode_label(mode_value)} wait: {int((wait_ms - elapsed_ms + 999) / 1000)}s"
-                )
-            return False
-
-        if _res_scroll_last_attempt_ms > 0 and (now - int(_res_scroll_last_attempt_ms)) < int(
-            RESURRECTION_SCROLL_POST_USE_COOLDOWN_MS
-        ):
-            _res_scroll_set_status("Post-use cooldown")
-            return False
-
-        _debug(
-            "Using Scroll of Resurrection: "
-            f"dead_nearby={len(dead_ids)} known_res_actors={int(normal_ctx.get('known_res_actors', 0) or 0)} "
-            f"mode={_resurrection_scroll_mode_label(mode_value)} frozen_soil={len(frozen_soil_spirits)} "
-            f"coordinator_only={len(_get_same_party_accounts()) > 1}",
-            Console.MessageType.Info,
-        )
-        if _use_item_id(int(item_id), RESURRECTION_SCROLL_KEY):
-            t = _timer_for(RESURRECTION_SCROLL_KEY)
-            t.Start()
-            aftercast_timer.Start()
-            _last_used_ms[RESURRECTION_SCROLL_KEY] = int(now)
-            _res_scroll_last_attempt_ms = int(now)
-            _res_scroll_reset("Used Scroll of Resurrection")
-            _refresh_inventory_cache(force=True)
-            return True
-        return False
-
     def _find_item_enabled_and_available(key: str):
         spec = MB_DP_BY_KEY.get(key)
         if not spec:
@@ -8168,21 +5701,6 @@ try:
             return None, 0
         return spec, item_id
 
-    def _mbdp_project_self_item_effective(key: str, current_eff: int) -> int:
-        cur = max(-60, min(10, int(current_eff)))
-        key = str(key or "")
-        if key in MBDP_SELF_MORALE_KEYS:
-            return min(10, cur + 10)
-        if key in MBDP_SELF_LIGHT_DP_KEYS:
-            if cur >= 0:
-                return cur
-            return min(0, cur + 15)
-        if key in MBDP_SELF_STRONG_DP_KEYS:
-            if cur >= 0:
-                return cur
-            return 0
-        return cur
-
     def _mbdp_self_item_rank(key: str) -> int:
         key = str(key or "")
         morale_order = (
@@ -8193,6 +5711,7 @@ try:
         rank = {
             "refined_jelly": 10,
             "wintergreen_candy_cane": 11,
+            "shining_blade_ration": 12,
             "peppermint_candy_cane": 30,
         }
         for idx, morale_key in enumerate(morale_order):
@@ -8224,82 +5743,28 @@ try:
             })
         return candidates
 
-    def _mbdp_self_plan_score(final_eff: int, target_eff: int, plan: list[str]) -> tuple:
-        final_eff = max(-60, min(10, int(final_eff)))
-        target_eff = max(-60, min(10, int(target_eff)))
-        strong_count = sum(1 for key in plan if str(key) in MBDP_SELF_STRONG_DP_KEYS)
-        first_rank = _mbdp_self_item_rank(plan[0]) if plan else 999
-        return (
-            abs(int(target_eff) - int(final_eff)),
-            max(0, int(target_eff) - int(final_eff)),
-            max(0, int(final_eff) - int(target_eff)),
-            int(strong_count),
-            len(plan),
-            int(first_rank),
-            tuple(_mbdp_self_item_rank(k) for k in plan),
-        )
-
     def _mbdp_find_self_target_plan(current_eff: int, target_eff: int, candidates: list[dict]) -> list[str]:
-        current_eff = max(-60, min(10, int(current_eff)))
-        target_eff = max(-60, min(10, int(target_eff)))
-        if current_eff >= target_eff or not candidates:
-            return []
-
-        by_key = {str(c.get("key", "") or ""): c for c in candidates if str(c.get("key", "") or "")}
-        counts = {key: int(max(0, int(c.get("count", 0) or 0))) for key, c in by_key.items()}
-        ordered_keys = sorted(by_key.keys(), key=_mbdp_self_item_rank)
-        max_depth = int(min(8, max(1, sum(counts.values()))))
-        min_morale_gain = max(0, min(10, int(getattr(cfg, "mbdp_self_min_morale_gain", 0) or 0)))
-        baseline_score = _mbdp_self_plan_score(current_eff, target_eff, [])
-        best_score = None
-        best_plan: list[str] = []
-
-        def consider(eff: int, plan: list[str]):
-            nonlocal best_score, best_plan
-            if not plan:
-                return
-            score = _mbdp_self_plan_score(eff, target_eff, plan)
-            if score >= baseline_score:
-                return
-            if best_score is None or score < best_score:
-                best_score = score
-                best_plan = list(plan)
-
-        def dfs(eff: int, plan: list[str]):
-            consider(eff, plan)
-            if len(plan) >= max_depth or eff >= target_eff:
-                return
-
-            for key in ordered_keys:
-                if int(counts.get(key, 0) or 0) <= 0:
-                    continue
-                projected = _mbdp_project_self_item_effective(key, eff)
-                if projected <= eff:
-                    continue
-
-                if key in MBDP_SELF_MORALE_KEYS:
-                    useful_gain = max(0, min(int(projected), int(target_eff)) - int(eff))
-                    if int(useful_gain) < int(min_morale_gain):
-                        continue
-
-                if key in MBDP_SELF_LIGHT_DP_KEYS:
-                    light_gain = max(0, int(projected) - int(eff))
-                    if int(light_gain) < 15:
-                        continue
-
-                if key in MBDP_SELF_STRONG_DP_KEYS:
-                    strong_gain = max(0, int(projected) - int(eff))
-                    if int(strong_gain) < 15:
-                        continue
-
-                counts[key] = int(counts.get(key, 0) or 0) - 1
-                plan.append(key)
-                dfs(int(projected), plan)
-                plan.pop()
-                counts[key] = int(counts.get(key, 0) or 0) + 1
-
-        dfs(current_eff, [])
-        return list(best_plan)
+        """The library's self morale plan over Pycons' candidates, as Pycons item keys."""
+        key_by_model = {}
+        stock = {}
+        for c in candidates:
+            key = str(c.get("key", "") or "")
+            model_id = int((MB_DP_BY_KEY.get(key) or {}).get("model_id", 0) or 0)
+            if key and model_id > 0:
+                key_by_model[model_id] = key
+                stock[model_id] = int(max(0, int(c.get("count", 0) or 0)))
+        order = [
+            int((MB_DP_BY_KEY.get(key) or {}).get("model_id", 0) or 0)
+            for key in sorted(key_by_model.values(), key=_mbdp_self_item_rank)
+        ]
+        plan = BTConsumables.plan_self_morale(
+            100 + max(-60, min(10, int(current_eff))),
+            100 + max(-60, min(10, int(target_eff))),
+            stock,
+            order,
+            min_boost_gain=max(0, min(10, int(getattr(cfg, "mbdp_self_min_morale_gain", 0) or 0))),
+        )
+        return [key_by_model[model_id] for model_id in plan]
 
     def _compute_party_morale_states(eligible_name_norms: set, party_rows: list, same_party_accounts: list):
         morale_by_agent = {}
@@ -8345,22 +5810,6 @@ try:
             st["member_type"] = str(row.get("member_type", "human"))
             states.append(st)
         return states
-
-    def _coordinator_gate(same_party_accounts: list) -> bool:
-        self_email = str(Player.GetAccountEmail() or "")
-        broadcasters = []
-        for acc in same_party_accounts:
-            email = _acc_email(acc)
-            if not email:
-                continue
-            is_broadcaster, _ = _load_team_flags_for_email(email)
-            if is_broadcaster:
-                broadcasters.append(acc)
-        if not broadcasters:
-            return False
-        broadcasters.sort(key=lambda x: (_acc_party_position(x), _acc_email(x)))
-        leader_email = _acc_email(broadcasters[0])
-        return bool(self_email and leader_email and self_email == leader_email)
 
     def _mbdp_tick_precheck() -> bool:
         if not bool(cfg.mbdp_enabled):
@@ -8418,7 +5867,7 @@ try:
         if not spec or item_id <= 0:
             return False
 
-        projected = _mbdp_project_self_item_effective(chosen_key, self_eff)
+        projected = BTConsumables.project_self_morale(int(spec.get("model_id", 0) or 0), 100 + int(self_eff)) - 100
         plan_text = " -> ".join(str(k) for k in plan)
         _debug(
             f"MB/DP SELF fire {spec['label']}: eff={_fmt_effective(self_eff)} "
@@ -9020,7 +6469,6 @@ try:
             if _use_item_id(item_id, key):
                 aftercast_timer.Start()
                 _last_used_ms[key] = _now_ms()
-                _refresh_inventory_cache(force=True)
                 return True
 
         return False
@@ -9079,7 +6527,6 @@ try:
                     t.Start()
                     if bool(cfg.team_broadcast):
                         BTConsumables.send_consumable_to_accounts(model_id, 0)
-                    _refresh_inventory_cache(force=True)
                     return True
                 failed_use.append(label)
                 continue
@@ -9181,14 +6628,9 @@ try:
                 return profile_id
         return ""
 
-    def _clear_remote_profile_apply_confirmation():
-        _rt.sync_pending_profile_apply_id = ""
-        _rt.sync_pending_profile_apply_targets_key = ""
-
     def _clear_profile_confirmation_state():
         _rt.profile_pending_save_over_id = ""
         _rt.profile_pending_delete_id = ""
-        _clear_remote_profile_apply_confirmation()
 
     def _set_selected_profile_id(profile_id: str, *, clear_status: bool = True):
         new_profile_id = str(profile_id or "")
@@ -9235,40 +6677,6 @@ try:
             _rt.profile_rename_input_source_id = ""
 
         return selected_profile
-
-    def _selected_pycons_sync_accounts_key(account_emails: list[str] | None = None) -> str:
-        emails = account_emails if account_emails is not None else _get_selected_pycons_sync_account_emails()
-        normalized = sorted(
-            {
-                _normalize_sync_account_email(email)
-                for email in (emails or [])
-                if _normalize_sync_account_email(email)
-            }
-        )
-        return "|".join(normalized)
-
-    def _set_pycons_sync_account_selected(normalized_email: str, selected: bool):
-        key = _normalize_sync_account_email(normalized_email)
-        if not key:
-            return
-        next_value = bool(selected)
-        current_value = bool(_rt.sync_selected_accounts.get(key, False))
-        if current_value == next_value:
-            return
-        _rt.sync_selected_accounts[key] = next_value
-        _clear_remote_profile_apply_confirmation()
-
-    def _replace_pycons_sync_account_selection(active_accounts: list[object], selector) -> None:
-        for acc in list(active_accounts or []):
-            raw_email = str(_acc_email(acc) or "").strip()
-            normalized_email = _normalize_sync_account_email(raw_email)
-            if not normalized_email:
-                continue
-            try:
-                should_select = bool(selector(acc))
-            except Exception:
-                should_select = False
-            _set_pycons_sync_account_selected(normalized_email, should_select)
 
     def _section_text(text: str, section_key: str, secondary: bool = False):
         palette = _section_palette(section_key)
@@ -9443,136 +6851,14 @@ try:
         )
 
     def _draw_pycons_sync_section():
-        active_accounts = _get_pycons_sync_accounts()
-        selected_categories = _get_selected_pycons_sync_categories()
-        selected_accounts = _get_selected_pycons_sync_account_emails()
-        current_account_is_party_leader = _pycons_sync_current_account_is_party_leader()
-        profiles = _list_pycons_profiles()
-        selected_profile = _get_selected_profile_entry(profiles)
-        selected_profile_context = _selected_profile_ui_context(selected_profile)
-        if selected_profile_context is not None:
-            selected_profile = selected_profile_context
-        selected_profile_id = str(selected_profile.get("id", "") or "") if selected_profile else ""
-        selected_profile_name = str(selected_profile.get("name", "") or "") if selected_profile else ""
-        selected_profile_summary = str(selected_profile.get("summary_text", "") or "") if selected_profile else ""
-        selected_profile_matches_live = bool(selected_profile.get("matches_live", True)) if selected_profile else True
-        selected_accounts_key = _selected_pycons_sync_accounts_key(selected_accounts)
+        from Py4GWCoreLib.py4gwcorelib_src.system_settings.account_copy import draw_copy_header
 
-        pending_profile_apply_id = str(getattr(_rt, "sync_pending_profile_apply_id", "") or "")
-        pending_profile_apply_targets_key = str(getattr(_rt, "sync_pending_profile_apply_targets_key", "") or "")
-        if pending_profile_apply_id and (
-            pending_profile_apply_id != selected_profile_id
-            or pending_profile_apply_targets_key != selected_accounts_key
-            or not selected_profile_id
-            or not selected_accounts_key
-        ):
-            _clear_remote_profile_apply_confirmation()
-
-        _section_text("Target accounts:", "settings_other_accounts")
-        _text_secondary("Select active multibox target accounts below. Both actions use the same target list.")
-        _text_secondary("Window layout, presets, and filters stay local. Temporary ON/OFF changes copy only when selected below.")
-        PyImGui.dummy((0, 4))
-
-        _text_secondary(f"{len(active_accounts)} active account(s) | {len(selected_accounts)} selected")
-        if active_accounts:
-            _text_meta("Quick target selectors below replace the current target selection set.")
-
-        if active_accounts:
-            if PyImGui.small_button("Select All##pycons_sync_accounts_all"):
-                _replace_pycons_sync_account_selection(active_accounts, lambda _acc: True)
-            _same_line(10)
-            if PyImGui.small_button("Same Map##pycons_sync_accounts_same_map"):
-                _replace_pycons_sync_account_selection(active_accounts, _pycons_sync_is_same_map)
-            if current_account_is_party_leader:
-                _same_line(10)
-                if PyImGui.small_button("Followers##pycons_sync_accounts_followers"):
-                    _replace_pycons_sync_account_selection(active_accounts, _pycons_sync_is_follower)
-            _same_line(10)
-            if PyImGui.small_button("Clear##pycons_sync_accounts_clear"):
-                _replace_pycons_sync_account_selection(active_accounts, lambda _acc: False)
-        else:
-            PyImGui.text_disabled("No other active multibox accounts were detected.")
-
-        child_height = min(180, 40 + (26 * max(1, len(active_accounts))))
-        if active_accounts:
-            if PyImGui.begin_child("pycons_sync_accounts_child", (0, child_height), True, PyImGui.WindowFlags.NoFlag):
-                if PyImGui.begin_table(
-                    "pycons_sync_accounts_table",
-                    4,
-                    PyImGui.TableFlags.RowBg | PyImGui.TableFlags.BordersInnerV,
-                ):
-                    PyImGui.table_setup_column("Use", PyImGui.TableColumnFlags.WidthFixed, 48.0)
-                    PyImGui.table_setup_column("Account", PyImGui.TableColumnFlags.WidthStretch)
-                    PyImGui.table_setup_column("Context", PyImGui.TableColumnFlags.WidthFixed, 180.0)
-                    PyImGui.table_setup_column("Status", PyImGui.TableColumnFlags.WidthStretch)
-                    for acc in active_accounts:
-                        raw_email = str(_acc_email(acc) or "").strip()
-                        normalized_email = _normalize_sync_account_email(raw_email)
-                        if not raw_email or not normalized_email:
-                            continue
-                        display_name = _pycons_sync_account_display_name(acc)
-                        status = _rt.sync_statuses.get(normalized_email)
-
-                        PyImGui.table_next_row()
-                        PyImGui.table_set_column_index(0)
-                        is_selected = bool(_rt.sync_selected_accounts.get(normalized_email, False))
-                        new_selected = PyImGui.checkbox(f"##pycons_sync_select_{raw_email}", is_selected)
-                        if new_selected != is_selected:
-                            _set_pycons_sync_account_selected(normalized_email, bool(new_selected))
-
-                        PyImGui.table_set_column_index(1)
-                        PyImGui.text(display_name)
-                        if raw_email and raw_email != display_name:
-                            _text_meta(raw_email)
-
-                        PyImGui.table_set_column_index(2)
-                        context_parts = [
-                            "Same Map" if _pycons_sync_is_same_map(acc) else "Other Map",
-                            "Party" if _pycons_sync_is_same_party(acc) else "No Party",
-                        ]
-                        _text_meta(" | ".join(context_parts))
-
-                        PyImGui.table_set_column_index(3)
-                        if status is None:
-                            _text_meta("Idle")
-                        else:
-                            PyImGui.text(str(status.get("status_label", "Idle") or "Idle"))
-                            summary = str(status.get("summary", "") or "").strip()
-                            if summary:
-                                _text_meta(summary)
-                            detail = str(status.get("detail", "") or "").strip()
-                            if detail:
-                                if hasattr(PyImGui, "text_wrapped"):
-                                    PyImGui.text_wrapped(detail)
-                                else:
-                                    PyImGui.text(detail)
-                    PyImGui.end_table()
-            PyImGui.end_child()
-
-        selected_accounts = _get_selected_pycons_sync_account_emails()
-        selected_accounts_key = _selected_pycons_sync_accounts_key(selected_accounts)
-
-        PyImGui.separator()
         _section_text("Settings copy:", "settings_other_accounts")
-        _text_secondary("Copy only the checked settings groups to the selected accounts.")
-        _text_secondary("Use this for small setting changes. Use profiles below for a full setup.")
+        _text_secondary("Copy one settings group to other accounts. Loaded accounts apply it right away;")
+        _text_secondary("offline accounts get it on their next login. Window layout, presets, and filters stay local.")
         PyImGui.dummy((0, 4))
-
-        if PyImGui.small_button("Select All Categories##pycons_sync_categories_all"):
-            for category_key, _label in PYCONS_SYNC_CATEGORY_DEFS:
-                _rt.sync_selected_categories[str(category_key)] = True
-        _same_line(10)
-        if PyImGui.small_button("Clear Categories##pycons_sync_categories_clear"):
-            for category_key, _label in PYCONS_SYNC_CATEGORY_DEFS:
-                _rt.sync_selected_categories[str(category_key)] = False
-
         for category_key, label in PYCONS_SYNC_CATEGORY_DEFS:
-            changed, value = ui_checkbox(
-                f"{label}##pycons_sync_category_{category_key}",
-                bool(_rt.sync_selected_categories.get(str(category_key), False)),
-            )
-            if changed:
-                _rt.sync_selected_categories[str(category_key)] = bool(value)
+            _control_label(str(label))
             if str(category_key) == PYCONS_SYNC_CATEGORY_SELECTION:
                 _same_line(10)
                 changed, include_enabled = ui_checkbox(
@@ -9585,50 +6871,27 @@ try:
                 _tooltip_if_hovered(
                     "When checked, this also copies the sender's current ON/OFF state for the selected main-window items."
                 )
-
-        selected_categories = _get_selected_pycons_sync_categories()
-        copy_disabled = (len(selected_categories) == 0 or len(selected_accounts) == 0)
-        mode = _begin_disabled(copy_disabled)
-        if PyImGui.button("Copy Selected Settings Categories##pycons_sync_settings_button"):
-            _pycons_start_settings_sync()
-        _end_disabled(mode)
+            draw_copy_header(f"pycons.{category_key}")
 
         PyImGui.separator()
         _section_text("Profile loading:", "settings_other_accounts")
-        if selected_profile_id:
-            _control_label(f"Source profile: {selected_profile_name}")
-            if selected_profile_summary:
-                _text_secondary(selected_profile_summary)
-            if not selected_profile_matches_live:
+        profiles = _list_pycons_profiles()
+        selected_profile = _get_selected_profile_entry(profiles)
+        selected_profile_context = _selected_profile_ui_context(selected_profile)
+        if selected_profile_context is not None:
+            selected_profile = selected_profile_context
+        if selected_profile:
+            _control_label(f"Source profile: {str(selected_profile.get('name', '') or '')}")
+            summary = str(selected_profile.get("summary_text", "") or "")
+            if summary:
+                _text_secondary(summary)
+            if not bool(selected_profile.get("matches_live", True)):
                 _text_meta("This uses the selected saved profile, not your current unsaved changes.")
+            _text_secondary("Loads the full selected profile on the chosen accounts, team settings included.")
+            draw_copy_header("pycons.profile")
         else:
             PyImGui.text_disabled("No saved profile selected. Select one in Profiles.")
-        _text_secondary("Loads the full selected profile on the selected accounts and asks them to reload Pycons.")
-        _text_secondary("Includes team settings such as team calls and follower responses.")
 
-        remote_apply_disabled = (not bool(selected_profile_id) or len(selected_accounts) == 0)
-        remote_apply_confirm_required = bool(
-            selected_profile_id
-            and selected_accounts_key
-            and selected_profile_id == str(getattr(_rt, "sync_pending_profile_apply_id", "") or "")
-            and selected_accounts_key == str(getattr(_rt, "sync_pending_profile_apply_targets_key", "") or "")
-        )
-        remote_apply_label = (
-            "Click Again to Load Selected Profile on Selected Accounts##pycons_sync_apply_profile_button"
-            if remote_apply_confirm_required
-            else "Load Selected Profile on Selected Accounts##pycons_sync_apply_profile_button"
-        )
-        mode = _begin_disabled(remote_apply_disabled)
-        if PyImGui.button(remote_apply_label):
-            if remote_apply_confirm_required:
-                _pycons_start_profile_apply_to_accounts(selected_profile_id)
-                _clear_remote_profile_apply_confirmation()
-            else:
-                _rt.sync_pending_profile_apply_id = str(selected_profile_id or "")
-                _rt.sync_pending_profile_apply_targets_key = str(selected_accounts_key or "")
-        _end_disabled(mode)
-
-        _text_secondary(str(getattr(_rt, "sync_summary_text", "") or "No other-accounts action run yet."))
 
     def _draw_inline_stock_text(model_id: int, spacing: float = 10.0, align_y=None):
         stock_text = _stock_text_for_model_id(int(model_id or 0))
@@ -9773,9 +7036,6 @@ try:
         if mid <= 0:
             return False
         known, cnt = _stock_status_for_model_id(mid)
-        if not known:
-            _refresh_inventory_cache(False)
-            known, cnt = _stock_status_for_model_id(mid)
         return bool(known and int(cnt) > 0)
 
     def _draw_blocked_actions_section():
@@ -9807,11 +7067,6 @@ try:
         shortages = 0
         excess = 0
         seen_models = set()
-
-        try:
-            _refresh_inventory_cache(False)
-        except Exception:
-            pass
 
         for key, spec in _all_normal_restock_specs() + _special_restock_specs():
             if not _restock_candidate_enabled(key):
@@ -10047,13 +7302,13 @@ try:
         except Exception:
             pass
 
-        window_expanded, window_open = _begin_persistent_window_with_close_state(INI_KEY_MAIN, BOT_NAME)
+        window_expanded, window_open = _begin_persistent_window_with_close_state(WINDOW_KEY_MAIN, BOT_NAME)
         _set_main_window_visible(bool(window_open), persist=True, expand_on_show=False)
         if not window_open:
-            ImGui.End(INI_KEY_MAIN)
+            ImGui.End(WINDOW_KEY_MAIN)
             return
         if not window_expanded:
-            ImGui.End(INI_KEY_MAIN)
+            ImGui.End(WINDOW_KEY_MAIN)
             return
 
         if PyImGui.button("Settings##pycons_settings"):
@@ -10476,7 +7731,7 @@ try:
                             _draw_main_regular_row(k, c["label"], "pycons_party", int(c.get("model_id", 0)))
                     PyImGui.end_child()
 
-        ImGui.End(INI_KEY_MAIN)
+        ImGui.End(WINDOW_KEY_MAIN)
 
     # -------------------------
     # Settings Window
@@ -10921,15 +8176,15 @@ try:
         # AlwaysAutoResize flag. Users can now expand/collapse and resize
         # the settings window to their preference.
         window_expanded, window_open = _begin_persistent_window_with_close_state(
-            INI_KEY_SETTINGS,
+            WINDOW_KEY_SETTINGS,
             "Pycons - Settings##PyconsSettings",
         )
         if not window_open:
             show_settings[0] = False
-            ImGui.End(INI_KEY_SETTINGS)
+            ImGui.End(WINDOW_KEY_SETTINGS)
             return
         if not window_expanded:
-            ImGui.End(INI_KEY_SETTINGS)
+            ImGui.End(WINDOW_KEY_SETTINGS)
             return
 
         _section_text("General behavior:", "settings_select")
@@ -10955,19 +8210,6 @@ try:
                 _debug(f"Failed to write team_broadcast: {e}", Console.MessageType.Warning)
         _show_setting_tooltip("team_broadcast")
 
-        changed, v = ui_checkbox("Opt in to team broadcasts (consume when others broadcast)##pycons_team_optin", bool(cfg.team_consume_opt_in))
-        if changed:
-            cfg.team_consume_opt_in = bool(v)
-            _mark_mbdp_preset_custom()
-            cfg.mark_dirty()
-            # Immediately write opt-in setting (don't wait for throttle)
-            try:
-                cfg_store = _pycons_settings()
-                cfg_store.set(INI_SECTION, "team_consume_opt_in", str(bool(v)))
-                _log(f"Team call response setting changed to: {bool(v)}.", Console.MessageType.Info)
-            except Exception as e:
-                _debug(f"Failed to write team_consume_opt_in: {e}", Console.MessageType.Warning)
-        _show_setting_tooltip("team_consume_opt_in")
 
         changed, v = ui_checkbox("Show per-item timing controls##pycons_advint", bool(cfg.show_advanced_intervals))
         if changed:
@@ -10984,14 +8226,6 @@ try:
             cfg.mark_dirty()
         _show_setting_tooltip("persist_main_runtime_toggles")
 
-        if PyImGui.button("Set all other party accounts: Opt-in ON##pycons_preset_set_other_optin"):
-            _set_other_party_accounts_opt_in()
-        _show_setting_tooltip("preset_set_others_optin")
-
-        if PyImGui.button("Set all other party accounts: Opt-in OFF##pycons_preset_set_other_optout"):
-            _set_other_party_accounts_opt_out()
-        _show_setting_tooltip("preset_set_others_optout")
-        _control_label(f"Last team-call change: {str(cfg.last_party_opt_toggle_summary or 'None')}")
 
         PyImGui.separator()
         presets_section_open = _styled_collapsing_header(
@@ -11287,9 +8521,6 @@ try:
 
             only_available_settings = bool(cfg.only_show_available_inventory)
             only_selected_settings = bool(cfg.only_show_selected_items)
-            if only_available_settings:
-                _refresh_inventory_cache(False)
-
             current_explorable_force = False if collapse_now else (True if explorable_has_match else (False if search_active else None))
             current_summoning_force = False if collapse_now else (True if summoning_has_match else (False if search_active else None))
             current_outpost_force = False if collapse_now else (True if outpost_has_match else (False if search_active else None))
@@ -11394,9 +8625,6 @@ try:
 
             only_available_settings = bool(cfg.only_show_available_inventory)
             only_selected_settings = bool(cfg.only_show_selected_items)
-            if only_available_settings:
-                _refresh_inventory_cache(False)
-
             if pending_expand_all:
                 explorable_force = True
                 summoning_force = True
@@ -11537,79 +8765,76 @@ try:
             cfg.settings_ui_resurrection_scroll_open = bool(resurrection_section_open)
             cfg.mark_dirty()
         if resurrection_section_open:
+            # The scroll is the library's (HeroAI's resurrection_scroll): these controls edit
+            # this account's options there, which HeroAI's scroll panel shows too.
+            res_opts = resurrection_scroll.get_local_options()
             changed, v = ui_checkbox(
                 "Auto-use Scroll of Resurrection##pycons_resurrection_scroll_enabled",
-                bool(getattr(cfg, "resurrection_scroll_enabled", False)),
+                bool(res_opts.enabled),
             )
             if changed:
-                cfg.resurrection_scroll_enabled = bool(v)
-                cfg.mark_dirty()
+                resurrection_scroll.set_local_options(enabled=bool(v))
             _show_setting_tooltip("resurrection_scroll_enabled")
 
             _control_label_for_next_item("Scroll use mode:")
+            res_mode = _res_scroll_mode_of(res_opts)
             changed, mode_idx = ui_combo_fixed(
                 "##pycons_resurrection_scroll_mode",
-                _resurrection_scroll_mode(),
+                res_mode,
                 RESURRECTION_SCROLL_MODE_OPTIONS,
                 width=190.0,
             )
             if changed:
-                cfg.resurrection_scroll_mode = int(
-                    max(RESURRECTION_SCROLL_MODE_CAREFUL, min(RESURRECTION_SCROLL_MODE_FAST, int(mode_idx)))
+                res_mode = int(max(RESURRECTION_SCROLL_MODE_CAREFUL, min(RESURRECTION_SCROLL_MODE_FAST, int(mode_idx))))
+                resurrection_scroll.set_local_options(
+                    skip_if_res_available=res_mode != RESURRECTION_SCROLL_MODE_FAST,
+                    ready_res_only=res_mode == RESURRECTION_SCROLL_MODE_CAREFUL,
+                    wait_if_unknown=res_mode == RESURRECTION_SCROLL_MODE_CAREFUL,
                 )
-                cfg.mark_dirty()
             _show_setting_tooltip("resurrection_scroll_mode")
-            _text_meta_wrapped(
-                _resurrection_scroll_mode_help(
-                    int(getattr(cfg, "resurrection_scroll_mode", DEFAULT_RESURRECTION_SCROLL_MODE))
-                )
-            )
+            _text_meta_wrapped(RESURRECTION_SCROLL_MODE_HELP[res_mode])
 
             _control_label_for_next_item("Wait before using scroll (s):")
             changed, wait_value = ui_input_int_fixed(
                 "##pycons_resurrection_scroll_wait_sec",
-                int(getattr(cfg, "resurrection_scroll_wait_sec", DEFAULT_RESURRECTION_SCROLL_WAIT_SEC)),
+                int(res_opts.wait_seconds),
                 width=90.0,
             )
             if changed:
-                cfg.resurrection_scroll_wait_sec = int(
-                    max(MIN_RESURRECTION_SCROLL_WAIT_SEC, min(MAX_RESURRECTION_SCROLL_WAIT_SEC, int(wait_value)))
+                resurrection_scroll.set_local_options(
+                    wait_seconds=int(max(0, min(MAX_RESURRECTION_SCROLL_WAIT_SEC, int(wait_value))))
                 )
-                cfg.mark_dirty()
             _show_setting_tooltip("resurrection_scroll_wait_sec")
 
             changed, v = ui_checkbox(
                 "Shorten wait under Frozen Soil##pycons_resurrection_scroll_short_frozen_soil_wait",
-                bool(getattr(cfg, "resurrection_scroll_short_frozen_soil_wait", True)),
+                int(res_opts.frozen_soil_wait_seconds) > 0,
             )
             if changed:
-                cfg.resurrection_scroll_short_frozen_soil_wait = bool(v)
-                cfg.mark_dirty()
+                resurrection_scroll.set_local_options(
+                    frozen_soil_wait_seconds=int(DEFAULT_RESURRECTION_SCROLL_FROZEN_SOIL_WAIT_SEC) if bool(v) else 0
+                )
             _show_setting_tooltip("resurrection_scroll_short_frozen_soil_wait")
 
-            _control_label_for_next_item("Frozen Soil wait (s):")
-            changed, frozen_wait_value = ui_input_int_fixed(
-                "##pycons_resurrection_scroll_frozen_soil_wait_sec",
-                int(
-                    getattr(
-                        cfg,
-                        "resurrection_scroll_frozen_soil_wait_sec",
-                        DEFAULT_RESURRECTION_SCROLL_FROZEN_SOIL_WAIT_SEC,
-                    )
-                ),
-                width=90.0,
-            )
-            if changed:
-                cfg.resurrection_scroll_frozen_soil_wait_sec = int(
-                    max(
-                        MIN_RESURRECTION_SCROLL_FROZEN_SOIL_WAIT_SEC,
-                        min(MAX_RESURRECTION_SCROLL_FROZEN_SOIL_WAIT_SEC, int(frozen_wait_value)),
-                    )
+            if int(res_opts.frozen_soil_wait_seconds) > 0:
+                _control_label_for_next_item("Frozen Soil wait (s):")
+                changed, frozen_wait_value = ui_input_int_fixed(
+                    "##pycons_resurrection_scroll_frozen_soil_wait_sec",
+                    int(res_opts.frozen_soil_wait_seconds),
+                    width=90.0,
                 )
-                cfg.mark_dirty()
-            _show_setting_tooltip("resurrection_scroll_frozen_soil_wait_sec")
+                if changed:
+                    resurrection_scroll.set_local_options(
+                        frozen_soil_wait_seconds=int(
+                            max(
+                                MIN_RESURRECTION_SCROLL_FROZEN_SOIL_WAIT_SEC,
+                                min(MAX_RESURRECTION_SCROLL_FROZEN_SOIL_WAIT_SEC, int(frozen_wait_value)),
+                            )
+                        )
+                    )
+                _show_setting_tooltip("resurrection_scroll_frozen_soil_wait_sec")
 
-            _text_meta(f"Status: {str(_res_scroll_status or 'Idle')}")
+            _text_meta(f"Status: {resurrection_scroll.status_text() or 'Idle'}")
             PyImGui.separator()
 
         mbdp_section_open = _styled_collapsing_header(
@@ -11639,12 +8864,6 @@ try:
                 _mark_mbdp_preset_custom()
             _show_setting_tooltip("mbdp_allow_partywide_in_human_parties")
 
-            changed, v = ui_checkbox("Followers only use items enabled on that account##pycons_mbdp_receiver_require_enabled", bool(cfg.mbdp_receiver_require_enabled))
-            if changed:
-                cfg.mbdp_receiver_require_enabled = bool(v)
-                cfg.mark_dirty()
-                _mark_mbdp_preset_custom()
-            _show_setting_tooltip("mbdp_receiver_require_enabled")
 
             _control_label_for_next_item("Members needed before party-wide MB/DP:")
             changed, val = ui_input_int_fixed("##pycons_mbdp_party_members", int(cfg.mbdp_party_min_members))
@@ -11684,9 +8903,9 @@ try:
                 cfg.mark_dirty()
                 _mark_mbdp_preset_custom()
             _show_setting_tooltip("mbdp_self_morale_target_effective")
-            _same_line(10)
-            if PyImGui.button("Apply target to party##pycons_mbdp_self_target_apply_party"):
-                _pycons_start_apply_self_target_to_party()
+            from Py4GWCoreLib.py4gwcorelib_src.system_settings.account_copy import draw_copy_header
+
+            draw_copy_header("pycons.mbdp_self_target")
             _show_setting_tooltip("mbdp_apply_self_target_to_party")
 
             _control_label_for_next_item(
@@ -12325,7 +9544,6 @@ try:
                 selected_non_conset_specs = [pair for pair in selected_visible_specs if str(pair[0]) not in CONSET_KEYS]
                 configured_only_specs = [] if restock_flt else list(unselected_visible_specs)
                 search_only_specs = list(unselected_visible_specs) if restock_flt else []
-                _refresh_inventory_cache(False)
 
                 if PyImGui.begin_table("pycons_restock_targets_table", 3):
                     PyImGui.table_setup_column("Item", PyImGui.TableColumnFlags.WidthStretch)
@@ -12420,7 +9638,7 @@ try:
             _show_setting_tooltip("tooltip_show_why")
             PyImGui.separator()
 
-        ImGui.End(INI_KEY_SETTINGS)
+        ImGui.End(WINDOW_KEY_SETTINGS)
 
     def configure():
         pass
@@ -12442,16 +9660,11 @@ try:
         if _first_main_call:
             _first_main_call = False
             try:
-                _refresh_inventory_cache(force=True)
-            except Exception:
-                pass
+                _register_pycons_copy_specs()
+            except Exception as exc:
+                _log(f"Settings copy unavailable: {exc}", Console.MessageType.Warning)
 
-        if _local_team_flags_refresh_timer.IsStopped() or _local_team_flags_refresh_timer.HasElapsed(1000):
-            _local_team_flags_refresh_timer.Start()
-            _refresh_local_team_flags_from_ini()
 
-        _drain_scheduled_refresh_queue()
-        _update_movement_tracker()
 
         floating_button = _ensure_floating_ui()
         floating_button.draw(INI_KEY_FLOATING_UI)
@@ -12472,11 +9685,12 @@ try:
             restock_tick_timer.Start()
             _tick_vault_restock()
 
+        # The library's scroll throttles itself; HeroAI ticks the same module when it runs.
+        resurrection_scroll.tick()
+
         if tick_timer.HasElapsed(int(max(MIN_INTERVAL_MS, cfg.interval_ms))):
             tick_timer.Start()
             used = _tick_morale_dp()
-            if not used:
-                used = _tick_resurrection_scroll()
             if not used:
                 used = _tick_consume()
             if not used and not bool(getattr(cfg, "alcohol_fast_spending", False)):
