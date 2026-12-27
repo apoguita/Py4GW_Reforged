@@ -4541,8 +4541,6 @@ try:
     _inv_ready_ts = 0
     _pending_refresh_due_ms = []
     _first_main_call = True
-    _vault_deposit_dest_cooldown_until = {}
-    _vault_last_confirmed_storage_bag_id = 0
     _vault_pending_state = {}
     _vault_action_cooldown_until = {}
     def _now_ms() -> int:
@@ -4887,24 +4885,6 @@ try:
         clean_label = str(label or category_label).strip() or category_label
         _record_blocked_action(f"movement_required_{category_key}", f"{category_label}: waiting for movement")
         _debug(f"Skipping {clean_label}: movement required.", Console.MessageType.Debug)
-
-    def _deposit_dest_key(model_id: int, bag_id: int, slot: int) -> tuple[int, int, int]:
-        return int(model_id), int(bag_id), int(slot)
-
-    def _is_deposit_dest_on_cooldown(model_id: int, bag_id: int, slot: int, now_ms: int | None = None) -> bool:
-        now = int(_now_ms() if now_ms is None else now_ms)
-        k = _deposit_dest_key(model_id, bag_id, slot)
-        until = int(_vault_deposit_dest_cooldown_until.get(k, 0) or 0)
-        if until <= now:
-            if k in _vault_deposit_dest_cooldown_until:
-                del _vault_deposit_dest_cooldown_until[k]
-            return False
-        return True
-
-    def _mark_deposit_dest_cooldown(model_id: int, bag_id: int, slot: int, cooldown_ms: int = 6000):
-        now = int(_now_ms())
-        k = _deposit_dest_key(model_id, bag_id, slot)
-        _vault_deposit_dest_cooldown_until[k] = int(now + max(250, int(cooldown_ms)))
 
     def _vault_action_key(action: str, model_id: int) -> tuple[str, int]:
         return str(action or ""), int(model_id or 0)
@@ -5620,152 +5600,6 @@ try:
                 continue
         return 0
 
-    def _inventory_contains_item_id(item_id: int) -> bool:
-        item_id = int(item_id or 0)
-        if item_id <= 0:
-            return False
-
-        for _bag_enum, _bag, _size, items in _get_inventory_bag_handles():
-            for it in items:
-                try:
-                    if int(getattr(it, "item_id", 0) or 0) == int(item_id):
-                        return True
-                except Exception:
-                    continue
-        return False
-
-    def _storage_contains_item_id(item_id: int) -> bool:
-        item_id = int(item_id or 0)
-        if item_id <= 0:
-            return False
-
-        for _bag_enum, _bag, _size, items in _get_storage_bag_handles():
-            for it in items:
-                try:
-                    if int(getattr(it, "item_id", 0) or 0) == int(item_id):
-                        return True
-                except Exception:
-                    continue
-        return False
-
-    def _confirm_deposit_move(
-        model_id: int,
-        source_item_id: int,
-        source_qty_before: int,
-        before_count: int,
-        expected_move: int,
-    ) -> tuple[int, int]:
-        moved_qty_actual = 0
-        after_count = int(before_count)
-        after_known = False
-        expected_move = int(max(1, int(expected_move or 1)))
-        source_qty_before = int(max(1, int(source_qty_before or 1)))
-
-        # Probe a few times because inventory snapshots can lag after MoveItem is accepted.
-        for probe in range(5):
-            _refresh_inventory_cache(force=True)
-            known, count = _stock_status_for_model_id(model_id)
-            if known:
-                after_known = True
-                after_count = int(count)
-                moved_qty_actual = max(
-                    int(moved_qty_actual),
-                    int(max(0, int(before_count) - int(after_count))),
-                )
-
-            source_qty_after = -1
-            try:
-                source_qty_after = int(Item.Properties.GetQuantity(int(source_item_id)) or 0)
-            except Exception:
-                source_qty_after = -1
-
-            if source_qty_after > 0:
-                moved_qty_actual = max(
-                    int(moved_qty_actual),
-                    int(max(0, int(source_qty_before) - int(source_qty_after))),
-                )
-            elif source_qty_after == 0 and not _inventory_contains_item_id(int(source_item_id)):
-                # Source stack vanished from inventory; treat as moved from that stack.
-                moved_qty_actual = max(
-                    int(moved_qty_actual),
-                    int(min(int(source_qty_before), int(expected_move))),
-                )
-
-            moved_qty_actual = int(max(0, min(int(expected_move), int(moved_qty_actual))))
-            if moved_qty_actual > 0:
-                break
-
-            if probe < 4:
-                try:
-                    threading.Event().wait(0.06)
-                except Exception:
-                    pass
-
-        effective_after_count = int(after_count)
-        if moved_qty_actual > 0 and (not after_known or int(effective_after_count) >= int(before_count)):
-            effective_after_count = int(max(0, int(before_count) - int(moved_qty_actual)))
-
-        return int(moved_qty_actual), int(effective_after_count)
-
-    def _confirm_withdraw_move(
-        model_id: int,
-        source_item_id: int,
-        source_qty_before: int,
-        before_count: int,
-        expected_move: int,
-    ) -> tuple[int, int]:
-        moved_qty_actual = 0
-        after_count = int(before_count)
-        after_known = False
-        expected_move = int(max(1, int(expected_move or 1)))
-        source_qty_before = int(max(1, int(source_qty_before or 1)))
-
-        # Probe a few times because inventory snapshots can lag after MoveItem is accepted.
-        for probe in range(5):
-            _refresh_inventory_cache(force=True)
-            known, count = _stock_status_for_model_id(model_id)
-            if known:
-                after_known = True
-                after_count = int(count)
-                moved_qty_actual = max(
-                    int(moved_qty_actual),
-                    int(max(0, int(after_count) - int(before_count))),
-                )
-
-            source_qty_after = -1
-            try:
-                source_qty_after = int(Item.Properties.GetQuantity(int(source_item_id)) or 0)
-            except Exception:
-                source_qty_after = -1
-
-            if source_qty_after > 0:
-                moved_qty_actual = max(
-                    int(moved_qty_actual),
-                    int(max(0, int(source_qty_before) - int(source_qty_after))),
-                )
-            elif source_qty_after == 0 and not _storage_contains_item_id(int(source_item_id)):
-                # Source stack vanished from storage; treat as moved from that stack.
-                moved_qty_actual = max(
-                    int(moved_qty_actual),
-                    int(min(int(source_qty_before), int(expected_move))),
-                )
-
-            moved_qty_actual = int(max(0, min(int(expected_move), int(moved_qty_actual))))
-            if moved_qty_actual > 0:
-                break
-
-            if probe < 4:
-                try:
-                    threading.Event().wait(0.06)
-                except Exception:
-                    pass
-
-        effective_after_count = int(after_count)
-        if moved_qty_actual > 0 and (not after_known or int(effective_after_count) <= int(before_count)):
-            effective_after_count = int(before_count) + int(moved_qty_actual)
-
-        return int(moved_qty_actual), int(effective_after_count)
-
     def _restock_should_keep_target_on_deselect() -> bool:
         try:
             return bool(getattr(cfg, "restock_keep_target_on_deselect", True))
@@ -5987,43 +5821,10 @@ try:
                 continue
 
             excess = int(min(max(0, -int(live_delta)), int(move_cap_per_cycle)))
-            if excess <= 0:
-                continue
-
-            source_item_id = _find_item_id_by_model_id(int(model_id))
-            source_is_stackable = True
-            if source_item_id > 0:
-                try:
-                    source_is_stackable = bool(Item.Properties.IsStackable(int(source_item_id)))
-                except Exception:
-                    source_is_stackable = True
-
-            probe_destinations = _storage_deposit_destinations(int(model_id), 1, bool(source_is_stackable))
-            if probe_destinations:
+            if excess > 0:
                 return True
 
         return False
-
-    def _get_storage_bag_handles():
-        candidates = [
-            Bags.Storage1, Bags.Storage2, Bags.Storage3, Bags.Storage4,
-            Bags.Storage5, Bags.Storage6, Bags.Storage7, Bags.Storage8,
-            Bags.Storage9, Bags.Storage10, Bags.Storage11, Bags.Storage12,
-            Bags.Storage13, Bags.Storage14,
-        ]
-        out = []
-        for bag_enum in candidates:
-            try:
-                bag = PyInventory.Bag(bag_enum.value, bag_enum.name)
-                size = int(bag.GetSize() or 0)
-                if size <= 0:
-                    continue
-                items = list(bag.GetItems() or [])
-                out.append((bag_enum, bag, size, items))
-            except Exception:
-                continue
-        out.sort(key=lambda entry: int(entry[0].value))
-        return out
 
     def _get_inventory_bag_handles():
         candidates = [Bags.Backpack, Bags.BeltPouch, Bags.Bag1, Bags.Bag2]
@@ -6041,452 +5842,16 @@ try:
         out.sort(key=lambda entry: int(entry[0].value))
         return out
 
-    def _storage_stack_entries(model_id: int) -> list[tuple[int, int, int, int]]:
-        model_id = int(model_id or 0)
-        if model_id <= 0:
-            return []
-        out = []
-        for bag_enum, _bag, _size, items in _get_storage_bag_handles():
-            for it in items:
-                try:
-                    if int(getattr(it, "model_id", 0) or 0) != model_id:
-                        continue
-                    item_id = int(getattr(it, "item_id", 0) or 0)
-                    if item_id <= 0:
-                        continue
-                    qty = int(getattr(it, "quantity", 0) or 0)
-                    if qty <= 0:
-                        try:
-                            qty = int(Item.Properties.GetQuantity(item_id) or 0)
-                        except Exception:
-                            qty = 0
-                    if qty <= 0:
-                        continue
-                    slot = int(getattr(it, "slot", 0) or 0)
-                    out.append((item_id, qty, int(bag_enum.value), slot))
-                except Exception:
-                    continue
-        return out
-
-    def _storage_slot_item_info(bag_id: int, slot: int) -> tuple[int, int]:
-        bag_id = int(bag_id or 0)
-        slot = int(slot)
-        if bag_id <= 0:
-            return 0, 0
-        for bag_enum, _bag, _size, items in _get_storage_bag_handles():
-            if int(bag_enum.value) != int(bag_id):
-                continue
-            for it in items:
-                try:
-                    if int(getattr(it, "slot", -99999) or -99999) != int(slot):
-                        continue
-                    item_id = int(getattr(it, "item_id", 0) or 0)
-                    model_id = int(getattr(it, "model_id", 0) or 0)
-                    return int(item_id), int(model_id)
-                except Exception:
-                    continue
-            return 0, 0
-        return 0, 0
-
-    def _allow_slot_edge_candidates(size: int, occupied: set[int]) -> tuple[bool, bool]:
-        size = int(size or 0)
-        has_zero = 0 in occupied
-        has_size = int(size) in occupied
-        allow_zero = bool(has_zero and (not has_size))
-        allow_size = bool(has_size and (not has_zero))
-        if bool(getattr(cfg, "debug_logging", False)) and (bool(allow_zero) or bool(allow_size)):
+    def _vault_note_move(action: str, model_id: int, live_count: int, label: str) -> None:
+        """Wait before retrying a move that keeps leaving the count unchanged."""
+        repeats = int(_record_vault_pending(action, int(model_id), int(live_count)))
+        if repeats >= 4:
+            _mark_vault_action_cooldown(action, int(model_id), 15000)
+            _clear_vault_pending(action, int(model_id))
             _debug(
-                f"Vault restock: slot edge candidates enabled (size={int(size)}, "
-                f"allow_zero={bool(allow_zero)}, allow_size={bool(allow_size)}).",
-                Console.MessageType.Debug,
+                f"Vault restock: {action} of {label} is not changing the count; waiting before the next try.",
+                Console.MessageType.Warning,
             )
-        return bool(allow_zero), bool(allow_size)
-
-    def _empty_slot_candidates(size: int, occupied_slots: set[int]) -> list[int]:
-        size = int(size or 0)
-        if size <= 0:
-            return []
-
-        occupied = set()
-        for raw_slot in list(occupied_slots or []):
-            try:
-                occupied.add(int(raw_slot))
-            except Exception:
-                continue
-
-        # Prefer interior slots valid in both 0-based and 1-based schemes.
-        # Only use edge slots (0 or size) when indexing evidence is unambiguous.
-        shared = [slot for slot in range(1, int(size)) if slot not in occupied]
-        allow_zero_edge, allow_size_edge = _allow_slot_edge_candidates(int(size), occupied)
-
-        out = []
-        for slot in shared:
-            slot = int(slot)
-            if slot in occupied:
-                continue
-            if slot not in out:
-                out.append(int(slot))
-        if bool(allow_zero_edge) and 0 not in occupied and 0 not in out:
-            out.append(0)
-        if bool(allow_size_edge) and int(size) not in occupied and int(size) not in out:
-            out.append(int(size))
-        return out
-
-    def _find_inventory_withdraw_destination(model_id: int, max_quantity: int, is_stackable: bool):
-        if int(max_quantity) <= 0:
-            return None
-        bag_handles = _get_inventory_bag_handles()
-        if not bag_handles:
-            return None
-
-        if bool(is_stackable):
-            for bag_enum, _bag, _size, items in bag_handles:
-                for it in items:
-                    try:
-                        if int(getattr(it, "model_id", 0) or 0) != int(model_id):
-                            continue
-                        cur_qty = int(getattr(it, "quantity", 0) or 0)
-                        if cur_qty >= 250:
-                            continue
-                        room = max(0, 250 - cur_qty)
-                        if room <= 0:
-                            continue
-                        move_qty = min(int(max_quantity), int(room))
-                        if move_qty > 0:
-                            return int(bag_enum.value), int(getattr(it, "slot", 0) or 0), int(move_qty)
-                    except Exception:
-                        continue
-
-        for bag_enum, _bag, size, items in bag_handles:
-            if int(len(items)) >= int(max(0, int(size))):
-                continue
-            occupied = set()
-            for it in items:
-                try:
-                    occupied.add(int(getattr(it, "slot", -1) or -1))
-                except Exception:
-                    continue
-            slot_candidates = _empty_slot_candidates(int(size), occupied)
-            for slot in slot_candidates:
-                if slot in occupied:
-                    continue
-                if bool(is_stackable):
-                    move_qty = min(int(max_quantity), 250)
-                else:
-                    move_qty = 1
-                if move_qty > 0:
-                    return int(bag_enum.value), int(slot), int(move_qty)
-        return None
-
-    def _storage_deposit_destinations(model_id: int, max_quantity: int, is_stackable: bool):
-        if int(max_quantity) <= 0:
-            return []
-        bag_handles = _get_storage_bag_handles()
-        if not bag_handles:
-            return []
-
-        partials = []
-        empties = []
-
-        if bool(is_stackable):
-            for bag_enum, _bag, _size, items in bag_handles:
-                for it in items:
-                    try:
-                        if int(getattr(it, "model_id", 0) or 0) != int(model_id):
-                            continue
-                        cur_qty = int(getattr(it, "quantity", 0) or 0)
-                        if cur_qty >= 250:
-                            continue
-                        room = max(0, 250 - cur_qty)
-                        if room <= 0:
-                            continue
-                        move_qty = min(int(max_quantity), int(room))
-                        if move_qty > 0:
-                            partials.append(
-                                (
-                                    int(bag_enum.value),
-                                    int(getattr(it, "slot", 0) or 0),
-                                    int(move_qty),
-                                    True,
-                                    int(cur_qty),
-                                )
-                            )
-                    except Exception:
-                        continue
-
-        for bag_enum, _bag, size, items in bag_handles:
-            if int(len(items)) >= int(max(0, int(size))):
-                continue
-            occupied = set()
-            for it in items:
-                try:
-                    occupied.add(int(getattr(it, "slot", -1) or -1))
-                except Exception:
-                    continue
-            slot_candidates = _empty_slot_candidates(int(size), occupied)
-            for slot in slot_candidates:
-                if slot in occupied:
-                    continue
-                if bool(is_stackable):
-                    move_qty = min(int(max_quantity), 250)
-                else:
-                    move_qty = 1
-                if move_qty > 0:
-                    empties.append((int(bag_enum.value), int(slot), int(move_qty), False))
-
-        # Deposit preference: highest existing partial stack first, then safe empty
-        # slots in generated priority order (do not re-sort empties by slot).
-        partials.sort(key=lambda d: (-int(d[4]), int(d[0]), int(d[1])))
-        merged = [(d[0], d[1], d[2], d[3]) for d in partials] + empties
-
-        # When a previous deposit succeeded, prefer staying on that storage bag/tab.
-        # This avoids repeatedly targeting stale/inaccessible destinations across bags.
-        preferred_bag = int(_vault_last_confirmed_storage_bag_id or 0)
-        if preferred_bag > 0:
-            preferred = [d for d in merged if int(d[0]) == int(preferred_bag)]
-            if preferred:
-                others = [d for d in merged if int(d[0]) != int(preferred_bag)]
-                merged = preferred + others
-        return merged
-
-    def _withdraw_model_amount(model_id: int, amount: int) -> tuple[bool, int]:
-        amount = int(amount or 0)
-        if amount <= 0:
-            return False, 0
-        model_id = int(model_id or 0)
-        if model_id <= 0:
-            return False, 0
-
-        before_known, before_count = _stock_status_for_model_id(model_id)
-        if not before_known:
-            _refresh_inventory_cache(force=True)
-            before_known, before_count = _stock_status_for_model_id(model_id)
-        if not before_known:
-            return False, 0
-
-        remaining = int(amount)
-        moved_total = 0
-        attempts = 0
-
-        while remaining > 0 and attempts < 64:
-            attempts += 1
-            # Withdrawal preference: consume lowest vault stack first.
-            sources = _storage_stack_entries(model_id)
-            if not sources:
-                break
-            sources.sort(key=lambda entry: (int(entry[1]), int(entry[2]), int(entry[3]), int(entry[0])))
-
-            moved_this_pass = 0
-            pending_move = False
-            for source_item_id, source_qty, _src_bag_id, _src_slot in sources:
-                source_item_id = int(source_item_id or 0)
-                source_qty = int(source_qty or 0)
-                if source_item_id <= 0 or source_qty <= 0:
-                    continue
-
-                try:
-                    is_stackable = bool(Item.Properties.IsStackable(int(source_item_id)))
-                except Exception:
-                    is_stackable = True
-
-                max_move = min(int(remaining), int(source_qty))
-                if not is_stackable:
-                    max_move = 1
-                if max_move <= 0:
-                    continue
-
-                dest = _find_inventory_withdraw_destination(model_id, int(max_move), bool(is_stackable))
-                if not dest:
-                    continue
-
-                bag_id, slot, move_qty = dest
-                move_qty = int(max(1, min(int(move_qty), int(max_move))))
-
-                moved_ok = False
-                try:
-                    _debug(
-                        f"Vault restock: withdraw attempt "
-                        f"(model_id={int(model_id)}, item_id={int(source_item_id)}, "
-                        f"src={int(_src_bag_id)}:{int(_src_slot)}, dest={int(bag_id)}:{int(slot)}, "
-                        f"requested={int(move_qty)}, inventory_count={int(before_count)}).",
-                        Console.MessageType.Debug,
-                    )
-                    moved_ok = bool(PyInventory.PyInventory().MoveItem(int(source_item_id), int(bag_id), int(slot), int(move_qty)))
-                except Exception:
-                    moved_ok = False
-                if not moved_ok:
-                    continue
-
-                moved_qty_actual, after_count = _confirm_withdraw_move(
-                    int(model_id),
-                    int(source_item_id),
-                    int(source_qty),
-                    int(before_count),
-                    int(move_qty),
-                )
-                if moved_qty_actual <= 0:
-                    # MoveItem may report success before movement is visible.
-                    # Treat this as pending and retry on next tick instead of issuing
-                    # a burst of additional move commands.
-                    pending_move = True
-                    break
-
-                moved_this_pass = int(moved_qty_actual)
-                moved_total += int(moved_this_pass)
-                remaining -= int(moved_this_pass)
-                before_count = int(after_count)
-                break
-
-            if pending_move:
-                return False, -1
-            if moved_this_pass <= 0:
-                break
-
-        return bool(moved_total > 0), int(moved_total)
-
-    def _deposit_model_amount(inv, model_id: int, amount: int) -> tuple[bool, int]:
-        global _vault_last_confirmed_storage_bag_id
-        amount = int(amount or 0)
-        if amount <= 0:
-            return False, 0
-        model_id = int(model_id or 0)
-        if model_id <= 0:
-            return False, 0
-
-        before_known, before_count = _stock_status_for_model_id(model_id)
-        if not before_known:
-            _refresh_inventory_cache(force=True)
-            before_known, before_count = _stock_status_for_model_id(model_id)
-        if not before_known:
-            return False, 0
-
-        remaining = int(amount)
-        moved_total = 0
-        attempts = 0
-
-        while remaining > 0 and attempts < 64:
-            attempts += 1
-            source_item_id = _find_item_id_by_model_id(model_id)
-            if source_item_id <= 0:
-                break
-
-            try:
-                source_qty = int(Item.Properties.GetQuantity(int(source_item_id)) or 0)
-            except Exception:
-                source_qty = 0
-            if source_qty <= 0:
-                source_qty = 1
-
-            try:
-                is_stackable = bool(Item.Properties.IsStackable(int(source_item_id)))
-            except Exception:
-                is_stackable = True
-
-            max_move = min(int(remaining), int(source_qty))
-            if not is_stackable:
-                max_move = 1
-            if max_move <= 0:
-                break
-
-            # Deposit exact excess amount only (withdraw-like behavior). Avoid helper
-            # paths that may move full stacks when depositing into empty slots.
-            destinations = _storage_deposit_destinations(model_id, int(max_move), bool(is_stackable))
-            if not destinations:
-                break
-
-            now_ms = _now_ms()
-            destinations = [
-                d for d in destinations
-                if not _is_deposit_dest_on_cooldown(int(model_id), int(d[0]), int(d[1]), int(now_ms))
-            ]
-            if not destinations:
-                break
-
-            moved_this_pass = 0
-            blocked_dest_this_pass = False
-            for bag_id, slot, move_qty, _into_existing_stack in destinations:
-                move_qty = int(max(1, min(int(move_qty), int(max_move))))
-                try:
-                    # Re-validate destination occupancy immediately before MoveItem.
-                    # This prevents swaps when a candidate no longer points at a truly
-                    # empty slot (or expected same-model partial stack).
-                    dst_item_id, dst_model_id = _storage_slot_item_info(int(bag_id), int(slot))
-                    if bool(_into_existing_stack):
-                        if int(dst_item_id) <= 0 or int(dst_model_id) != int(model_id):
-                            if bool(getattr(cfg, "debug_logging", False)):
-                                _debug(
-                                    f"Vault restock: skipping deposit destination (model_id={int(model_id)}, "
-                                    f"dest={int(bag_id)}:{int(slot)}, into_existing=True, "
-                                    f"dst_item_id={int(dst_item_id)}, dst_model_id={int(dst_model_id)}).",
-                                    Console.MessageType.Debug,
-                                )
-                            _mark_deposit_dest_cooldown(int(model_id), int(bag_id), int(slot), 3000)
-                            continue
-                    else:
-                        if int(dst_item_id) > 0:
-                            if bool(getattr(cfg, "debug_logging", False)):
-                                _debug(
-                                    f"Vault restock: skipping deposit destination (model_id={int(model_id)}, "
-                                    f"dest={int(bag_id)}:{int(slot)}, into_existing=False, "
-                                    f"dst_item_id={int(dst_item_id)}, dst_model_id={int(dst_model_id)}).",
-                                    Console.MessageType.Debug,
-                                )
-                            _mark_deposit_dest_cooldown(int(model_id), int(bag_id), int(slot), 3000)
-                            continue
-
-                    # Prefer direct MoveItem result for storage actions; queued wrappers can
-                    # report optimistic success without confirming an actual move.
-                    moved_ok = False
-                    try:
-                        _debug(
-                            f"Vault restock: deposit attempt "
-                            f"(model_id={int(model_id)}, item_id={int(source_item_id)}, "
-                            f"dest={int(bag_id)}:{int(slot)}, requested={int(move_qty)}, "
-                            f"into_existing={bool(_into_existing_stack)}, inventory_count={int(before_count)}).",
-                            Console.MessageType.Debug,
-                        )
-                        moved_ok = bool(PyInventory.PyInventory().MoveItem(int(source_item_id), int(bag_id), int(slot), int(move_qty)))
-                    except Exception:
-                        moved_ok = False
-
-                    if moved_ok:
-                        moved_qty_actual, after_count = _confirm_deposit_move(
-                            int(model_id),
-                            int(source_item_id),
-                            int(source_qty),
-                            int(before_count),
-                            int(move_qty),
-                        )
-                        if moved_qty_actual <= 0:
-                            # If a destination repeatedly reports MoveItem success but never
-                            # changes inventory counts, treat that destination as blocked for
-                            # a short window and retry restock on a different destination.
-                            _mark_deposit_dest_cooldown(int(model_id), int(bag_id), int(slot))
-                            _debug(
-                                f"Vault restock: deposit unconfirmed; cooling destination "
-                                f"(model_id={int(model_id)}, item_id={int(source_item_id)}, "
-                                f"dest={int(bag_id)}:{int(slot)}, requested={int(move_qty)}, "
-                                f"inventory_count={int(before_count)}).",
-                                Console.MessageType.Debug,
-                            )
-                            blocked_dest_this_pass = True
-                            break
-
-                        moved_this_pass = int(min(int(max_move), int(moved_qty_actual)))
-                        moved_total += int(moved_this_pass)
-                        remaining -= int(moved_this_pass)
-                        before_count = int(after_count)
-                        _vault_last_confirmed_storage_bag_id = int(bag_id)
-                        break
-                except Exception:
-                    continue
-
-            if blocked_dest_this_pass:
-                return False, -1
-            if moved_this_pass <= 0:
-                break
-
-        return bool(moved_total > 0), int(moved_total)
 
     def _tick_vault_restock() -> bool:
         if cfg is None or not bool(getattr(cfg, "auto_vault_restock", False)):
@@ -6571,25 +5936,15 @@ try:
 
                 to_withdraw = max(1, min(int(live_delta), int(in_storage), int(move_cap_per_cycle)))
                 try:
-                    ok, moved_qty = _withdraw_model_amount(int(model_id), int(to_withdraw))
+                    ok = bool(inv.WithdrawItemFromStorageByModelID(int(model_id), int(to_withdraw)))
                 except Exception as e:
-                    ok, moved_qty = False, 0
+                    ok = False
                     _debug(f"Vault restock: withdraw failed for {label}: {e}", Console.MessageType.Warning)
 
                 restock_timer.Start()
-                if int(moved_qty) < 0:
-                    repeats = int(_record_vault_pending("withdraw", int(model_id), int(live_count)))
-                    if repeats >= 4:
-                        _mark_vault_action_cooldown("withdraw", int(model_id), 15000)
-                        _clear_vault_pending("withdraw", int(model_id))
-                        _debug(f"Vault restock: withdraw pending repeated for {label}; cooling withdraw attempts.", Console.MessageType.Warning)
-                    _refresh_inventory_cache(force=True)
-                    _schedule_refresh(250)
-                    return True
-
-                if ok and int(moved_qty) > 0:
-                    _clear_vault_pending("withdraw", int(model_id))
-                    _debug(f"Vault restock: withdrew {moved_qty}x {label} ({live_count}->{min(int(live_count) + int(moved_qty), int(live_target))}/{live_target}).")
+                if ok:
+                    _vault_note_move("withdraw", int(model_id), int(live_count), label)
+                    _debug(f"Vault restock: withdrawing {to_withdraw}x {label} ({live_count}/{live_target}).")
                     _refresh_inventory_cache(force=True)
                     _schedule_refresh(250)
                     _schedule_refresh(700)
@@ -6613,36 +5968,15 @@ try:
             if excess <= 0:
                 continue
 
-            source_item_id = _find_item_id_by_model_id(int(model_id))
-            source_is_stackable = True
-            if source_item_id > 0:
-                try:
-                    source_is_stackable = bool(Item.Properties.IsStackable(int(source_item_id)))
-                except Exception:
-                    source_is_stackable = True
-            probe_destinations = _storage_deposit_destinations(int(model_id), 1, bool(source_is_stackable))
-            if not probe_destinations:
-                wt = _warn_timer_for(f"vault_restock_storage_full_{key}")
-                if wt.IsStopped() or wt.HasElapsed(15000):
-                    wt.Start()
-                    _record_blocked_action(f"vault_restock_storage_full_{key}", f"{label}: storage full")
-                    _debug(f"Vault restock: storage appears full for {label}; no deposit destination.", Console.MessageType.Warning)
-                continue
-
-            ok, moved_qty = _deposit_model_amount(inv, int(model_id), int(excess))
+            try:
+                ok = bool(inv.DepositItemToStorageByModelID(int(model_id), ammount=int(excess)))
+            except Exception as e:
+                ok = False
+                _debug(f"Vault restock: deposit failed for {label}: {e}", Console.MessageType.Warning)
             restock_timer.Start()
-            if int(moved_qty) < 0:
-                repeats = int(_record_vault_pending("deposit", int(model_id), int(live_count)))
-                if repeats >= 4:
-                    _mark_vault_action_cooldown("deposit", int(model_id), 15000)
-                    _clear_vault_pending("deposit", int(model_id))
-                    _debug(f"Vault restock: deposit pending repeated for {label}; cooling deposit attempts.", Console.MessageType.Warning)
-                _refresh_inventory_cache(force=True)
-                _schedule_refresh(250)
-                return True
-            if ok and int(moved_qty) > 0:
-                _clear_vault_pending("deposit", int(model_id))
-                _debug(f"Vault restock: deposited {moved_qty}x {label} ({live_count}->{max(0, int(live_count) - int(moved_qty))}/{live_target}).")
+            if ok:
+                _vault_note_move("deposit", int(model_id), int(live_count), label)
+                _debug(f"Vault restock: depositing {excess}x {label} ({live_count}/{live_target}).")
                 _refresh_inventory_cache(force=True)
                 _schedule_refresh(250)
                 _schedule_refresh(700)
@@ -6653,7 +5987,8 @@ try:
             wt = _warn_timer_for(f"vault_restock_deposit_failed_{key}")
             if wt.IsStopped() or wt.HasElapsed(10000):
                 wt.Start()
-                _debug(f"Vault restock: deposit failed for {label}.", Console.MessageType.Warning)
+                _record_blocked_action(f"vault_restock_deposit_failed_{key}", f"{label}: deposit failed (storage full?)")
+                _debug(f"Vault restock: deposit failed for {label} (storage may be full).", Console.MessageType.Warning)
             _refresh_inventory_cache(force=True)
             _schedule_refresh(250)
             return True
