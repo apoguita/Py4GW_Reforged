@@ -3387,11 +3387,6 @@ try:
     PARTY_ITEMS_BY_KEY = {c["key"]: c for c in PARTY_ITEMS}
     MB_DP_BY_KEY = {c["key"]: c for c in MB_DP_ITEMS}
     CONSET_KEYS = {"armor_of_salvation", "essence_of_celerity", "grail_of_might"}
-    CONSET_MODEL_IDS = frozenset(
-        int(ALL_BY_KEY[key].get("model_id", 0) or 0)
-        for key in CONSET_KEYS
-        if key in ALL_BY_KEY and int(ALL_BY_KEY[key].get("model_id", 0) or 0) > 0
-    )
     MBDP_PARTY_KEYS = frozenset({
         "elixir_of_valor",
         "four_leaf_clover",
@@ -4621,10 +4616,6 @@ try:
     _local_team_flags_refresh_timer.Start()
     _local_team_flags_refresh_timer.Stop()
 
-    # Alcohol estimate fallback
-    _alcohol_last_drink_ms = 0
-    _alcohol_level_base = 0
-
     # Inventory caching + stock counts
     _inv_cache_items = None
     _inv_cache_ts = 0
@@ -5420,13 +5411,6 @@ try:
             return bool(Effects.EffectExists(pid, int(effect_id)) or Effects.BuffExists(pid, int(effect_id)))
         except Exception:
             return False
-
-    def _fallback_active(key: str, spec: dict) -> bool:
-        dur = int(spec.get("fallback_duration_ms", 0) or 0)
-        if dur <= 0:
-            return False
-        last = int(_last_used_ms.get(key, 0) or 0)
-        return last > 0 and (_now_ms() - last) < dur
 
     def _in_explorable() -> bool:
         try:
@@ -6778,48 +6762,13 @@ try:
             return False
 
     # -------------------------
-    # Alcohol "real" drunk level (best-effort)
+    # Alcohol level (the game's own drunk level, 0-5)
     # -------------------------
-    def _alcohol_real_level():
+    def _alcohol_current_level(now_ms: int = 0) -> int:
         try:
-            for nm in ("GetDrunkLevel", "DrunkLevel", "GetAlcoholLevel", "GetDrunkenness", "GetDrunkness"):
-                fn = getattr(Player, nm, None)
-                if callable(fn):
-                    v = fn()
-                    try:
-                        v = cast(Any, v)
-                        v = int(v)
-                    except Exception:
-                        continue
-                    return int(max(0, min(5, v)))
+            return int(max(0, min(5, int(Effects.GetAlcoholLevel() or 0))))
         except Exception:
-            pass
-        return None
-
-    # -------------------------
-    # Alcohol estimate fallback (time-based)
-    # -------------------------
-    def _alcohol_current_level_estimate(now_ms: int) -> int:
-        global _alcohol_last_drink_ms, _alcohol_level_base
-        if _alcohol_last_drink_ms <= 0:
             return 0
-        elapsed = int(now_ms - _alcohol_last_drink_ms)
-        if elapsed <= 60000:
-            return int(max(0, min(5, _alcohol_level_base)))
-        decays = int((elapsed - 60000) // 60000) + 1
-        return int(max(0, min(5, _alcohol_level_base - decays)))
-
-    def _alcohol_current_level(now_ms: int) -> int:
-        real = _alcohol_real_level()
-        if real is not None:
-            return int(real)
-        return int(_alcohol_current_level_estimate(now_ms))
-
-    def _alcohol_apply_drink(drunk_add: int, now_ms: int):
-        global _alcohol_last_drink_ms, _alcohol_level_base
-        cur = _alcohol_current_level(now_ms)
-        _alcohol_level_base = int(min(5, cur + int(drunk_add)))
-        _alcohol_last_drink_ms = int(now_ms)
 
     def _tick_disable_alcohol_effect() -> bool:
         if cfg is None or not bool(getattr(cfg, "alcohol_disable_effect", False)):
@@ -6864,12 +6813,6 @@ try:
     # -------------------------
     def _is_conset_key(key: str) -> bool:
         return str(key or "") in CONSET_KEYS
-
-    def _is_conset_model_id(model_id: int) -> bool:
-        try:
-            return int(model_id or 0) in CONSET_MODEL_IDS
-        except Exception:
-            return False
 
     def _get_team_broadcast_recipients():
         sender = str(Player.GetAccountEmail() or "")
@@ -7367,50 +7310,6 @@ try:
             _rt.mbdp_control_last_lease_check_ms = int(now)
             _mbdp_control_refresh_lease()
         _mbdp_control_broadcast_tick()
-
-    def _broadcast_use(model_id: int, repeat: int = 1, effect_id: int = 0, recipients=None):
-        try:
-            if not bool(cfg.team_broadcast):
-                return
-            sender = str(Player.GetAccountEmail() or "")
-            if not sender:
-                return
-            if _is_conset_model_id(int(model_id or 0)):
-                _debug(
-                    f"UseItem broadcast skip model={int(model_id)}; "
-                    "consets are sent to one account at a time."
-                )
-                return
-
-            if recipients is None:
-                selected_recipients, reason = _get_team_broadcast_recipients()
-            else:
-                selected_recipients = [str(x) for x in recipients if str(x or "")]
-                selected_recipients = [x for x in list(dict.fromkeys(selected_recipients)) if x != sender]
-                reason = "explicit_recipients"
-
-            if not selected_recipients:
-                _debug(
-                    f"UseItem broadcast skip model={int(model_id)} repeat={int(repeat)} effect={int(effect_id)}; no recipients ({reason})."
-                )
-                return
-
-            _debug(
-                f"UseItem broadcast model={int(model_id)} repeat={int(repeat)} effect={int(effect_id)} "
-                f"recipients={len(selected_recipients)} reason={reason} -> {', '.join(selected_recipients)}"
-            )
-            for to_email in selected_recipients:
-                try:
-                    GLOBAL_CACHE.ShMem.SendMessage(
-                        sender,
-                        to_email,
-                        SharedCommandType.UseItem,
-                        (float(model_id), float(repeat), float(effect_id), 0.0),
-                    )
-                except Exception as e:
-                    _debug(f"UseItem broadcast send failed to {to_email}: {e}", Console.MessageType.Warning)
-        except Exception as e:
-            _debug(f"UseItem broadcast failed: {e}", Console.MessageType.Warning)
 
     def _ordered_alcohol_candidates(cur_level: int, target_level: int, pool_keys: list) -> list[dict]:
         if not pool_keys:
@@ -10485,6 +10384,10 @@ try:
         if not ok:
             return False
 
+        own_email = str(Player.GetAccountEmail() or "")
+        if not own_email:
+            return False
+
         for key in keys:
             spec = PARTY_ITEMS_BY_KEY.get(key)
             if not spec:
@@ -10498,15 +10401,7 @@ try:
                 _record_party_item_block(key, str(spec.get("label", key) or key), party_block_reason)
                 continue
 
-            if _fallback_active(key, spec):
-                continue
-
-            t = _timer_for(key)
-            cd = _cooldown_for_key(key, spec)
-            if not (t.IsStopped() or t.HasElapsed(int(cd))):
-                continue
-
-            model_id = int(spec.get("model_id", 0))
+            model_id = int(spec.get("model_id", 0) or 0)
             if model_id <= 0:
                 wt = _warn_timer_for(f"consume_modelid_missing_{key}")
                 if wt.IsStopped() or wt.HasElapsed(15000):
@@ -10518,17 +10413,15 @@ try:
                     _debug(f"Skipping {spec.get('label','(unknown)')}: model_id is 0 (missing ModelID entry?).", Console.MessageType.Warning)
                 continue
 
-            item_id = _find_item_id_by_model_id(model_id)
-            if item_id <= 0:
-                continue
-
-            _log(f"Using {spec['label']}.", Console.MessageType.Debug)
-            if _use_item_id(item_id, key):
-                t.Start()
-                aftercast_timer.Start()
-                _last_used_ms[key] = _now_ms()
-                _refresh_inventory_cache(force=True)
-                return True
+            check_interval_ms = int(_cooldown_for_key(key, spec))
+            _library_tree(
+                ("upkeep", model_id, (own_email,), check_interval_ms),
+                lambda model_id=model_id, check_interval_ms=check_interval_ms: BTConsumables.Upkeep(
+                    model_id,
+                    only_emails=(own_email,),
+                    check_interval_ms=check_interval_ms,
+                ),
+            ).tick()
 
         return False
 
@@ -10633,20 +10526,29 @@ try:
 
             if fast_spending:
                 _log(f"Fast drinking {pick.get('label','Alcohol')}.", Console.MessageType.Debug)
-            else:
-                _log(f"Drinking {pick.get('label','Alcohol')} (target {target}).", Console.MessageType.Debug)
-            if _use_item_id(item_id, pick.get("key", "alcohol")):
-                _alcohol_apply_drink(int(pick.get("drunk_add", 1) or 1), now)
-                t.Start()
-                aftercast_timer.Start()
-                try:
-                    _broadcast_use(model_id, 1, 0)
-                except Exception:
-                    pass
-                # Force refresh inventory cache to show accurate count after consumption
-                _refresh_inventory_cache(force=True)
-                return True
-            failed_use.append(label)
+                if _use_item_id(item_id, pick.get("key", "alcohol")):
+                    t.Start()
+                    if bool(cfg.team_broadcast):
+                        BTConsumables.send_consumable_to_accounts(model_id, 0)
+                    _refresh_inventory_cache(force=True)
+                    return True
+                failed_use.append(label)
+                continue
+
+            own_email = str(Player.GetAccountEmail() or "")
+            if not own_email:
+                return False
+            upkeep_emails = _same_party_account_emails() if bool(cfg.team_broadcast) else (own_email,)
+            _library_tree(
+                ("alcohol", model_id, int(target), upkeep_emails, int(interval_ms)),
+                lambda model_id=model_id: BTConsumables.Upkeep(
+                    model_id,
+                    target_alcohol_level=int(target),
+                    only_emails=upkeep_emails,
+                    check_interval_ms=int(interval_ms),
+                ),
+            ).tick()
+            return False
 
         _record_no_usable_alcohol(missing_inventory, missing_model, failed_use)
 
