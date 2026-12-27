@@ -767,22 +767,24 @@ def _find_rune_salvage_kit() -> int:
     return expert
 
 
-def _salvage_with_kit(item_id: int, kit_id: int):
-    """Salvage item_id with a specific kit_id, accepting the salvage-materials
-    confirmation window if the game shows one (purple/gold items only).
+def _salvage_rune(item_id: int, timeout_ms: int = 15000):
+    """Extract the upgrade from item_id through System Settings explicit salvage.
 
-    Bypasses Routines.Yield.Items.SalvageItems()'s automatic (lesser-kit-
-    preferring) kit selection -- see _find_rune_salvage_kit().
+    The Salvage system picks the upgrade slot (suffix -- where an armor rune sits --
+    before prefix) and the kit, runs the dialogs, and keeps its item lease; this
+    bot only names the item. _find_rune_salvage_kit() is still used to make sure
+    an Expert/Perfect kit is on hand first.
     """
-    from Py4GWCoreLib.Inventory import Inventory
-    Inventory.SalvageItem(item_id, kit_id)
-    yield from Routines.Yield.wait(750)
-    _, rarity = Item.Rarity.GetRarity(item_id)
-    if rarity in ("Purple", "Gold"):
-        found_confirm = yield from Routines.Yield.Items._wait_for_salvage_materials_window()
-        if found_confirm:
-            Inventory.AcceptSalvageMaterialsWindow()
-            yield from Routines.Yield.wait(750)
+    from Py4GWCoreLib.py4gwcorelib_src.system_settings.salvage import get_controller
+
+    controller = get_controller()
+    if not controller.request_salvage(item_id, "upgrades"):
+        if BotSettings.DEBUG:
+            print(f"[DEBUG] Rune salvage of item {item_id} not started: {controller.status()}")
+        return
+    deadline = time.time() + timeout_ms / 1000
+    while controller.is_active() and time.time() < deadline:
+        yield from Routines.Yield.wait(100)
 
 
 def _resolve_item_name(item_id: int, timeout_ms: int = 1500) -> str:
@@ -916,50 +918,15 @@ def _deposit_all(item_ids: list[int], per_item_timeout_ms: int = 3000):
                        PySystem.Console.MessageType.Error)
 
 
-def _identify_all(bot: Botting, item_ids: list[int], per_item_timeout_ms: int = 3000):
-    """Identify each item one at a time, confirming success before moving on.
+def _identify_all(bot: Botting, item_ids: list[int]):
+    """Identify item_ids through the System Settings Identification pass.
 
-    Routines.Yield.Items.IdentifyItems() queues the whole batch at once --
-    tried that (plus waiting, plus retrying the batch across multiple passes,
-    re-topping the ID kit each time) and it consistently only got a small
-    fraction of a large unidentified batch to actually flip to identified, no
-    matter how many passes were allowed; the rest never went through even
-    though the queue reported itself drained. Firing them one at a time and
-    confirming each individually is slower but doesn't rely on however many
-    of a big batch the client silently drops.
-
-    Each item is wrapped in its own try/except -- see _sell_all() for why:
-    one bad item id used to be able to silently abandon the whole triage
-    (and send the bot off toward the mission) without a trace.
+    The player's Identification rules decide which of them are identified; this
+    bot only makes sure an ID kit is in stock first.
     """
-    from Py4GWCoreLib.Inventory import Inventory
-    total = len(item_ids)
-    for i, item_id in enumerate(item_ids, 1):
-        try:
-            if Item.Usage.IsIdentified(item_id):
-                continue
-            id_kit = GLOBAL_CACHE.Inventory.GetFirstIDKit()
-            if id_kit == 0:
-                yield from _ensure_id_kit_stock(bot)
-                id_kit = GLOBAL_CACHE.Inventory.GetFirstIDKit()
-                if id_kit == 0:
-                    if BotSettings.DEBUG:
-                        print(f"[DEBUG] No ID kit available -- can't identify item {item_id} ({i}/{total})")
-                    continue
-            Inventory.IdentifyItem(item_id, id_kit)
-            deadline = time.time() + per_item_timeout_ms / 1000
-            while time.time() < deadline:
-                if Item.Usage.IsIdentified(item_id):
-                    if BotSettings.DEBUG:
-                        print(f"[DEBUG] Identified item {item_id} ({i}/{total})")
-                    break
-                yield from Routines.Yield.wait(150)
-            else:
-                if BotSettings.DEBUG:
-                    print(f"[DEBUG] Item {item_id} did not confirm identified within {per_item_timeout_ms}ms ({i}/{total})")
-        except Exception as e:
-            ConsoleLog(MODULE_NAME, f"[Identify] Exception on item {item_id} ({i}/{total}): {e}",
-                       PySystem.Console.MessageType.Error)
+    if GLOBAL_CACHE.Inventory.GetFirstIDKit() == 0:
+        yield from _ensure_id_kit_stock(bot)
+    yield from Routines.Yield.Items.IdentifyItems(item_ids)
 
 
 def _triage_and_sell_inventory(bot: Botting):
@@ -1048,7 +1015,7 @@ def _triage_and_sell_inventory(bot: Botting):
             kit_id = _find_rune_salvage_kit()
         if kit_id:
             for item_id in to_salvage_for_rune:
-                yield from _salvage_with_kit(item_id, kit_id)
+                yield from _salvage_rune(item_id)
             # Sweep for whatever's sitting loose now (the freshly-extracted
             # rune(s), and the salvaged husk item if it still exists) and
             # fold it into the deposit pass below.

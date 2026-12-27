@@ -461,3 +461,56 @@ class Settings:
         if ini_handler is None:
             return
         ini_handler.set("ResurrectionScroll", "SkipIfResAvailable", str(bool(enabled)))
+
+    # Scroll options beyond on/off and skip: all default off, so the plain behaviour stays.
+    #   WaitSeconds: how long allies must stay dead before the scroll is used.
+    #   ReadyResOnly: with skip on, a res-skill holder only counts while a res skill can be cast now.
+    #   WaitIfUnknown: with skip on, wait while an alive party member's skillbar cannot be read.
+    #   FrozenSoilWaitSeconds: shorter wait when Frozen Soil is near (0 = use WaitSeconds).
+    def get_account_resurrection_scroll_wait_seconds(self) -> int:
+        ini_handler = self._get_account_settings_handler()
+        if ini_handler is None:
+            return 0
+        return max(0, ini_handler.get_int("ResurrectionScroll", "WaitSeconds", 0))
+
+    def set_account_resurrection_scroll_wait_seconds(self, seconds: int) -> None:
+        ini_handler = self._get_account_settings_handler()
+        if ini_handler is None:
+            return
+        ini_handler.set("ResurrectionScroll", "WaitSeconds", str(max(0, int(seconds))))
+
+    def get_account_resurrection_scroll_ready_res_only(self) -> bool:
+        ini_handler = self._get_account_settings_handler()
+        if ini_handler is None:
+            return False
+        return ini_handler.get_bool("ResurrectionScroll", "ReadyResOnly", False)
+
+    def set_account_resurrection_scroll_ready_res_only(self, enabled: bool) -> None:
+        ini_handler = self._get_account_settings_handler()
+        if ini_handler is None:
+            return
+        ini_handler.set("ResurrectionScroll", "ReadyResOnly", str(bool(enabled)))
+
+    def get_account_resurrection_scroll_wait_if_unknown(self) -> bool:
+        ini_handler = self._get_account_settings_handler()
+        if ini_handler is None:
+            return False
+        return ini_handler.get_bool("ResurrectionScroll", "WaitIfUnknown", False)
+
+    def set_account_resurrection_scroll_wait_if_unknown(self, enabled: bool) -> None:
+        ini_handler = self._get_account_settings_handler()
+        if ini_handler is None:
+            return
+        ini_handler.set("ResurrectionScroll", "WaitIfUnknown", str(bool(enabled)))
+
+    def get_account_resurrection_scroll_frozen_soil_wait_seconds(self) -> int:
+        ini_handler = self._get_account_settings_handler()
+        if ini_handler is None:
+            return 0
+        return max(0, ini_handler.get_int("ResurrectionScroll", "FrozenSoilWaitSeconds", 0))
+
+    def set_account_resurrection_scroll_frozen_soil_wait_seconds(self, seconds: int) -> None:
+        ini_handler = self._get_account_settings_handler()
+        if ini_handler is None:
+            return
+        ini_handler.set("ResurrectionScroll", "FrozenSoilWaitSeconds", str(max(0, int(seconds))))

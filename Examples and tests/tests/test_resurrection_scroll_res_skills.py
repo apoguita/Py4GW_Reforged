@@ -101,9 +101,48 @@ class ResurrectionScrollResSkillTests(unittest.TestCase):
 
         mod._build_res_cache()
 
-        self.assertEqual(mod._res_cache, [(10, "agent 10", "skill 2")])
-        self.assertEqual(mod._lease_res_cache, [(50, "agent 50", "skill 306")])
+        self.assertEqual(mod._res_cache, [(10, "agent 10", "skill 2", (2,))])
+        self.assertEqual(mod._lease_res_cache, [(50, "agent 50", "skill 306", (306,))])
         self.assertTrue(mod._cache_built)
+
+    def _holders_setup(self, recharge: float, energy: float, spirits: list[tuple[float, float]]) -> Any:
+        mod = self.mod
+        mod._res_cache = [(20, "ally", "skill 2", (2,))]
+        mod._lease_res_cache = []
+        shared = SimpleNamespace(
+            AgentData=SimpleNamespace(
+                AgentID=20,
+                Skillbar=SimpleNamespace(CastingSkillID=0, Skills=[SimpleNamespace(Id=2, Recharge=recharge)]),
+                Energy=SimpleNamespace(Current=energy, Max=50),
+            )
+        )
+        mod.GLOBAL_CACHE = SimpleNamespace(ShMem=SimpleNamespace(GetAllActiveSlotsData=lambda: [shared]))
+        mod.Player = SimpleNamespace(GetAgentID=lambda: 10)
+        mod.Agent = SimpleNamespace(
+            IsValid=lambda _a: True,
+            IsDead=lambda _a: False,
+            IsAlive=lambda _a: True,
+            GetXY=lambda agent_id: (0.0, 0.0),
+            GetPlayerNumber=lambda _a: 7,
+        )
+        mod.SpiritModelID = SimpleNamespace(FROZEN_SOIL=SimpleNamespace(value=7))
+        mod.AgentArray = SimpleNamespace(GetSpiritPetArray=lambda: [99] * len(spirits))
+        mod.Range = SimpleNamespace(Spirit=SimpleNamespace(value=2500.0))
+        mod.Skill = SimpleNamespace(Data=SimpleNamespace(GetEnergyCost=lambda _s: 10))
+        return mod
+
+    def test_ready_only_skips_a_recharging_or_drained_holder(self) -> None:
+        mod = self._holders_setup(recharge=5.0, energy=1.0, spirits=[])
+        self.assertTrue(mod._alive_party_member_has_res_skill(), "any alive holder counts without ready-only")
+        self.assertFalse(mod._alive_party_member_has_res_skill(ready_only=True), "recharging: cannot res now")
+        mod = self._holders_setup(recharge=0.0, energy=0.1, spirits=[])
+        self.assertFalse(mod._alive_party_member_has_res_skill(ready_only=True), "5 energy < 10 cost")
+        mod = self._holders_setup(recharge=0.0, energy=1.0, spirits=[])
+        self.assertTrue(mod._alive_party_member_has_res_skill(ready_only=True), "recharged with energy: can res")
+
+    def test_holder_inside_frozen_soil_never_counts(self) -> None:
+        mod = self._holders_setup(recharge=0.0, energy=1.0, spirits=[(0.0, 0.0)])
+        self.assertFalse(mod._alive_party_member_has_res_skill(), "Frozen Soil blocks res skills")
 
 
 if __name__ == "__main__":

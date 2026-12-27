@@ -1,9 +1,8 @@
 """Runtime owner for System Settings inventory features and explicit item operations."""
 
 from dataclasses import dataclass
-import time
 from collections.abc import Iterable
-from typing import Optional
+from typing import Any, Optional
 
 from Py4GWCoreLib.py4gwcorelib_src.Color import Color
 
@@ -27,7 +26,7 @@ _SALVAGE_OPERATION_OWNER = "system_settings_inventory_salvage"
 class _IdentifyRun:
     pending_item_ids: list[int]
     active_item_id: int = 0
-    active_started_at: float = 0.0
+    active_node: Any = None
     identified_count: int = 0
     skipped_count: int = 0
 
@@ -534,30 +533,12 @@ class InventorySettingsController:
         run = self._identify_run
         if run is None:
             return
-        now = time.monotonic()
         lease = get_item_operation_lease()
         if run.active_item_id > 0:
             if not lease.acquire(_IDENTIFY_OPERATION_OWNER):
                 self._action_status = "Identify batch is waiting for another item operation to finish."
                 return
-            try:
-                from Py4GWCoreLib.Item import Item
-
-                if Item.Usage.IsIdentified(run.active_item_id):
-                    run.identified_count += 1
-                    run.active_item_id = 0
-                    run.active_started_at = 0.0
-                    lease.release(_IDENTIFY_OPERATION_OWNER)
-                elif now - run.active_started_at >= _IDENTIFY_TIMEOUT_SECONDS:
-                    run.skipped_count += 1
-                    run.active_item_id = 0
-                    run.active_started_at = 0.0
-                    lease.release(_IDENTIFY_OPERATION_OWNER)
-            except Exception:
-                run.skipped_count += 1
-                run.active_item_id = 0
-                run.active_started_at = 0.0
-                lease.release(_IDENTIFY_OPERATION_OWNER)
+            self._tick_identify_node(run)
             return
 
         if not run.pending_item_ids:
@@ -588,13 +569,14 @@ class InventorySettingsController:
                 self._action_status = "Identify batch stopped after %d item(s): no usable ID kit." % run.identified_count
                 self._identify_run = None
                 return
-            import PyInventory
+            from Py4GWCoreLib.routines_src.behaviourtrees_src.items import BTItems
 
-            PyInventory.PyInventory().IdentifyItem(kit_id, item_id)
+            run.active_node = BTItems.IdentifyItem(
+                item_id, id_kit_id=kit_id, timeout_ms=int(_IDENTIFY_TIMEOUT_SECONDS * 1000)
+            )
             run.active_item_id = item_id
-            run.active_started_at = now
-            keep_lease = True
             self._action_status = "Identifying item %d (%d remaining)." % (item_id, len(run.pending_item_ids))
+            keep_lease = self._tick_identify_node(run)
         except Exception as exc:
             run.skipped_count += 1
             self._action_status = "Identify request failed for item %d: %s" % (item_id, exc)
@@ -602,6 +584,26 @@ class InventorySettingsController:
         finally:
             if not keep_lease:
                 lease.release(_IDENTIFY_OPERATION_OWNER)
+
+    def _tick_identify_node(self, run: _IdentifyRun) -> bool:
+        """Tick the active BT.Items.IdentifyItem node; True while it still owns the lease."""
+        from Py4GWCoreLib.py4gwcorelib_src.BehaviorTree import BehaviorTree
+
+        try:
+            state = run.active_node.tick() if run.active_node is not None else BehaviorTree.NodeState.FAILURE
+        except Exception as exc:
+            _log("Identify request failed for item %d: %s" % (run.active_item_id, exc), error=True)
+            state = BehaviorTree.NodeState.FAILURE
+        if state == BehaviorTree.NodeState.RUNNING:
+            return True
+        if state == BehaviorTree.NodeState.SUCCESS:
+            run.identified_count += 1
+        else:
+            run.skipped_count += 1
+        run.active_item_id = 0
+        run.active_node = None
+        get_item_operation_lease().release(_IDENTIFY_OPERATION_OWNER)
+        return False
 
     def _process_salvage_run(self) -> None:
         run = self._salvage_run

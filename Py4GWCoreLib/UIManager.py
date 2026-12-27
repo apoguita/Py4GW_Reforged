@@ -1164,6 +1164,7 @@ class SalvageConfirmationPopup:
         
         frame = Frame(FrameId.SalvageWindow.OptionsWindowConfirmMaterialsWindow.Confirm)
         frame.click()
+        frame.mouse_action(8)
         return True
 
 class LesserSalvageWindow:
@@ -1200,6 +1201,7 @@ class LesserSalvageWindow:
         
         frame = Frame(FrameId.ScreenFrame.C6.LesserSalvageWindow.SalvageWithLesserKitConfirm)
         frame.click()
+        frame.mouse_action(8)
         return True
 
 class ExpertSalvageUnidentifiedWindow:
@@ -1240,9 +1242,47 @@ class ExpertSalvageUnidentifiedWindow:
         frame.click()
         return True
 
+class SalvageMaterialsDialog:
+    '''
+    Utility class to check for and interact with the "salvage for materials?" question dialog.
+    '''
+
+    @staticmethod
+    @frame_cache(category="SalvageMaterialsDialog", source_lib="IsOpen")
+    def IsOpen() -> bool:
+        '''
+        Return True if the salvage materials question dialog is open.
+        '''
+        return Frame(FrameId.ScreenFrame.C6.SalvageMaterialsDialog.YesButton).exists
+
+    @staticmethod
+    def Cancel() -> bool:
+        '''
+        Answer No on the salvage materials question dialog. Returns True if the button was found and clicked, False otherwise.
+        '''
+        if not SalvageMaterialsDialog.IsOpen():
+            return False
+
+        frame = Frame(FrameId.ScreenFrame.C6.SalvageMaterialsDialog.NoButton)
+        frame.click()
+        return True
+
+    @staticmethod
+    def Confirm() -> bool:
+        '''
+        Answer Yes on the salvage materials question dialog. Returns True if the button was found and clicked, False otherwise.
+        '''
+        if not SalvageMaterialsDialog.IsOpen():
+            return False
+
+        frame = Frame(FrameId.ScreenFrame.C6.SalvageMaterialsDialog.YesButton)
+        frame.click()
+        frame.mouse_action(8)
+        return True
+
 class AnySalvageWindow:
     '''
-    Utility class to check for and interact with any salvage-related window, including SalvageOptionsWindow, SalvageConfirmationPopup, LesserSalvageWindow, and ExpertSalvageUnidentifiedWindow.
+    Utility class to check for and interact with any salvage-related window, including SalvageOptionsWindow, SalvageConfirmationPopup, SalvageMaterialsDialog, LesserSalvageWindow, and ExpertSalvageUnidentifiedWindow.
     '''
     
     @staticmethod
@@ -1254,6 +1294,7 @@ class AnySalvageWindow:
         
         return (
             SalvageConfirmationPopup.IsOpen()
+            or SalvageMaterialsDialog.IsOpen()
             or SalvageOptionsWindow.IsOpen()
             or LesserSalvageWindow.IsOpen()
             or ExpertSalvageUnidentifiedWindow.IsOpen()
@@ -1277,6 +1318,9 @@ class AnySalvageWindow:
         if SalvageConfirmationPopup.IsOpen():
             return SalvageConfirmationPopup.Cancel()
 
+        if SalvageMaterialsDialog.IsOpen():
+            return SalvageMaterialsDialog.Cancel()
+
         return False
 
 
@@ -1289,6 +1333,9 @@ class AnySalvageWindow:
         '''
         if SalvageConfirmationPopup.IsOpen():
             return SalvageConfirmationPopup.Confirm()
+
+        if SalvageMaterialsDialog.IsOpen():
+            return SalvageMaterialsDialog.Confirm()
 
         if SalvageOptionsWindow.IsOpen():
             return SalvageOptionsWindow.Confirm()

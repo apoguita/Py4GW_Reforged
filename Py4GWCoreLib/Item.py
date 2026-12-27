@@ -804,7 +804,8 @@ def is_active_summoning_stone_ally(
         # Spirit/Pet and therefore return True from IsPet().
         if npc_flags == 0x0D:
             return False
-
+        if npc_flags & 0x80:
+            return False
         # Native spirit / minion categories.
         if npc_flags & 0x4000:
             return False

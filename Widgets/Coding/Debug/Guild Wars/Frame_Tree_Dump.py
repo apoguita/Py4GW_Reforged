@@ -358,13 +358,19 @@ def print_salvage_diagnostics() -> None:
         print("generic salvage probe failed: %s" % exc)
 
     try:
-        from Sources.frenkeyLib.ItemHandling.UIManagerExtensions import UIManagerExtensions
+        from Py4GWCoreLib.UIManager import SalvageOptionsWindow
+        from Py4GWCoreLib.enums_src.Item_enums import SalvageMode
 
-        print("legacy IsSalvageWindowOpen=%s" % UIManagerExtensions.IsSalvageWindowOpen())
-        legacy_options = UIManagerExtensions.GetSalvageOptions()
-        print("legacy option mappings=%s" % {
-            getattr(mode, "name", str(mode)): int(frame.frame_id)
-            for mode, frame in legacy_options.items()
+        print("SalvageOptionsWindow.IsOpen=%s" % SalvageOptionsWindow.IsOpen())
+        option_frames = {
+            mode.name: SalvageOptionsWindow.GetSalvageOptionFrame(mode)
+            for mode in SalvageMode
+            if mode != SalvageMode.NONE
+        }
+        print("option mappings=%s" % {
+            name: int(frame.frame_id)
+            for name, frame in option_frames.items()
+            if frame is not None and frame.exists
         })
         for label, frame_key in (
             ("Option1 / Prefix", FrameId.SalvageWindow.Options.Option1),

@@ -35,7 +35,7 @@ from .enums_src.Map_enums import (
     InstanceType,
     InstanceTypeName,
 )
-from .enums_src.Model_enums import AgentModelID, ModelID, PetModelID, SPIRIT_BUFF_MAP, SpiritModelID
+from .enums_src.Model_enums import AgentModelID, GadgetModelID, ModelID, PetModelID, SPIRIT_BUFF_MAP, SpiritModelID
 from .enums_src.Multiboxing_enums import CombatPrepSkillsType, SharedCommandType
 from .enums_src.Player_enums import PlayerStatus
 from .enums_src.Packet_enums import CTO_OPCODES, CTO_OPCODES_BY_NAME, get_opcode_header, get_opcode_name
@@ -180,6 +180,7 @@ __all__ = [
 
     # Model_enums
     "AgentModelID",
+    "GadgetModelID",
     "ModelID",
     "PetModelID",
     "SPIRIT_BUFF_MAP",

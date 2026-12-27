@@ -16,9 +16,7 @@ from Py4GWCoreLib.botting_tree_src.account_config import BottingTreeAccountConfi
 from Py4GWCoreLib.BuildMgr import BuildMgr
 from Py4GWCoreLib.Builds.Assassin.A_Me.SF_Ass_vaettir import SF_Ass_vaettir
 from Py4GWCoreLib.Builds.Mesmer.Me_A.SF_Mes_vaettir import SF_Mes_vaettir
-from Py4GWCoreLib.Item import Item
 from Py4GWCoreLib.enums import Range, TitleID
-from Py4GWCoreLib.py4gwcorelib_src.AutoInventoryHandler import AutoInventoryHandler
 from Py4GWCoreLib.py4gwcorelib_src.BehaviorTree import BehaviorTree
 from Py4GWCoreLib.py4gwcorelib_src.Settings import Settings
 from Py4GWCoreLib.py4gwcorelib_src.system_settings.loot_filters import LootFilters
@@ -700,49 +698,6 @@ def _assign_build() -> bool:
         f"ProcessSkillCasting={implementation.__qualname__}."
     )
     return True
-
-
-def _inventory_pass() -> Generator[Any, Any, None]:
-    from Sources.frenkeyLib.ItemHandling.Items.item_snapshot import ItemSnapshot
-
-    handler = AutoInventoryHandler()
-    previous_active = handler.module_active
-    handler.module_active = False
-    try:
-        identify_rarities = {
-            rarity
-            for enabled, rarity in (
-                (handler.id_whites, "White"),
-                (handler.id_blues, "Blue"),
-                (handler.id_purples, "Purple"),
-                (handler.id_golds, "Gold"),
-                (handler.id_greens, "Green"),
-            )
-            if enabled
-        }
-        live_ids = GLOBAL_CACHE.Inventory.GetAllInventoryItemIds()
-        item_ids = []
-        for item_id in live_ids:
-            if Item.Usage.IsIdentified(item_id):
-                continue
-            _, rarity = Item.Rarity.GetRarity(item_id)
-            if rarity in identify_rarities and Item.GetModelID(item_id) not in handler.id_model_blacklist:
-                item_ids.append(item_id)
-        if item_ids:
-            yield from Routines.Yield.Items.IdentifyItemsAndVerify(item_ids, log=False)
-        salvage_ids = [
-            item.id
-            for item_id in GLOBAL_CACHE.Inventory.GetAllInventoryItemIds()
-            if (item := ItemSnapshot.from_item_id(item_id)) is not None
-            if handler._get_salvage_skip_reason(item, set()) is None
-        ]
-        if salvage_ids:
-            yield from Routines.Yield.Items.SalvageItemsAndVerify(salvage_ids, log=False)
-        # The old AutoInventoryHandler identify/salvage/deposit generators are
-        # disabled in this Ap0 revision. Use the live item generators for the
-        # configured identify/salvage choices; leave deposit policy untouched.
-    finally:
-        handler.module_active = previous_active
 
 
 def _mark_prepared() -> None:
@@ -1590,7 +1545,7 @@ def get_execution_steps() -> list[tuple[str, Callable[[], BehaviorTree]]]:
         ("Clear 16 - Position Against Wall", _press_against_kill_wall),
         ("Clear 17 - Kill Vaettirs", _kill_ball),
         ("Clear 18 - Loot Drops", lambda: _generator_step("Loot Jaga drops", _loot_jaga)),
-        ("Clear 19 - Identify and Salvage", lambda: _generator_step("Process field loot", _inventory_pass)),
+        ("Clear 19 - Identify and Salvage", lambda: RoutinesBT.Items.IdentifyAndSalvageBySettings()),
         ("Clear 20 - Record Statistics", lambda: _action("Record Jaga run", _finish_run)),
         ("Exit Jaga Moraine", _leave_jaga),
     ])

@@ -140,9 +140,14 @@ _specs: dict[str, AccountCopySpec] = {}
 _defaults_installed = False
 
 
-def register_spec(spec: AccountCopySpec) -> None:
+def register_spec(spec: AccountCopySpec, *, replace: bool = False) -> None:
+    """Register one copyable setting.
+
+    replace=True lets an owner that is reloaded at runtime (a widget) register its spec again:
+    the new spec carries the reloaded module's callables.
+    """
     existing = _specs.get(spec.setting_id)
-    if existing is not None and existing != spec:
+    if existing is not None and existing != spec and not replace:
         raise ValueError("Duplicate account-copy setting id: %s" % spec.setting_id)
     _specs[spec.setting_id] = spec
 
@@ -153,12 +158,17 @@ def ensure_default_specs() -> None:
         return
     from . import copy_catalog
 
+    # Specs registered before the defaults (by widgets) are kept; only the catalog is rolled back.
+    registered_before = dict(_specs)
     _specs.clear()
     try:
         copy_catalog.register_default_specs()
     except Exception:
         _specs.clear()
+        _specs.update(registered_before)
         raise
+    for setting_id, spec in registered_before.items():
+        _specs.setdefault(setting_id, spec)
     _defaults_installed = True
 
 

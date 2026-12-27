@@ -4,9 +4,16 @@ from typing import TYPE_CHECKING
 
 from ..py4gwcorelib_src.BehaviorTree import BehaviorTree
 from ..routines_src.BehaviourTrees import BT as RoutinesBT
+from ..enums_src.Model_enums import ModelID
 
 if TYPE_CHECKING:
     from ..BottingTree import BottingTree
+
+_CLASSIC_CONSET: tuple[int, ...] = (
+    int(ModelID.Essence_Of_Celerity.value),
+    int(ModelID.Grail_Of_Might.value),
+    int(ModelID.Armor_Of_Salvation.value),
+)
 
 class _BottingTreeConfig:
     def __init__(self, parent: 'BottingTree'):
@@ -265,6 +272,30 @@ class _BottingTreeConfig:
             )
         ]
 
+    @staticmethod
+    def _trifecta_conset_steps() -> list[tuple[str, object]]:
+        # Heroes' Trifecta first; each conset item waits while a Trifecta is in the inventory.
+        # One party copy at a time, from whichever account carries it.
+        trifecta = int(ModelID.Heroes_Trifecta.value)
+        steps: list[tuple[str, object]] = [
+            (
+                f'ConsumableUpkeep:{trifecta}',
+                lambda: RoutinesBT.Consumables.Upkeep(trifecta, single_carrier=True),
+            )
+        ]
+        for model_id in _CLASSIC_CONSET:
+            steps.append(
+                (
+                    f'ConsumableUpkeep:{model_id}',
+                    lambda model_id=model_id: RoutinesBT.Consumables.Upkeep(
+                        model_id,
+                        defer_to_model_ids=[trifecta],
+                        single_carrier=True,
+                    ),
+                )
+            )
+        return steps
+
     def ConfigureUpkeep(
         self,
         *,
@@ -279,6 +310,7 @@ class _BottingTreeConfig:
         enable_outpost_imp_service: bool = False,
         enable_explorable_imp_service: bool = False,
         consumable_upkeeps: list[int] | tuple[int, ...] | None = None,
+        prefer_heroes_trifecta: bool = False,
         enable_party_member_recovery: bool = False,
         party_member_recovery_distance: float = 500.0,
         party_member_recovery_log: bool = True,
@@ -334,7 +366,13 @@ class _BottingTreeConfig:
                 )
             )
 
-        for consumable_spec in consumable_upkeeps or ():
+        configured_consumables = tuple(int(model) for model in (consumable_upkeeps or ()))
+        if prefer_heroes_trifecta and set(_CLASSIC_CONSET).issubset(configured_consumables):
+            upkeep_steps.extend(self._trifecta_conset_steps())
+            configured_consumables = tuple(
+                model for model in configured_consumables if model not in _CLASSIC_CONSET
+            )
+        for consumable_spec in configured_consumables:
             upkeep_steps.extend(self._consumable_upkeep_steps(consumable_spec))
 
         self.parent.SetUpkeepTrees(upkeep_steps)
@@ -379,6 +417,7 @@ class _BottingTreeConfig:
         enable_outpost_imp_service: bool = True,
         enable_explorable_imp_service: bool = True,
         consumable_upkeeps: list[int] | tuple[int, ...] | None = None,
+        prefer_heroes_trifecta: bool = False,
         enable_party_member_recovery: bool = True,
         party_member_recovery_distance: float = 500.0,
         party_member_recovery_log: bool = True,
@@ -405,6 +444,7 @@ class _BottingTreeConfig:
                 enable_outpost_imp_service=enable_outpost_imp_service,
                 enable_explorable_imp_service=enable_explorable_imp_service,
                 consumable_upkeeps=consumable_upkeeps,
+                prefer_heroes_trifecta=prefer_heroes_trifecta,
                 enable_party_member_recovery=enable_party_member_recovery,
                 party_member_recovery_distance=party_member_recovery_distance,
                 party_member_recovery_log=party_member_recovery_log,
