@@ -640,6 +640,12 @@ class BTConsumables:
             "use_where": "both",
             "target_alcohol_level": 2,
         },
+        "battle_isle_iced_tea": {
+            "rule": "alcohol",
+            "model_id": ModelID.Battle_Isle_Iced_Tea.value,
+            "use_where": "both",
+            "target_alcohol_level": 2,
+        },
         "bottle_rocket": {
             "rule": "party_item",
             "model_id": ModelID.Bottle_Rocket.value,
