@@ -26,8 +26,6 @@ PYCONS_SYNC_OPCODE_SET_TEAM_OPT_IN = 5
 PYCONS_SYNC_OPCODE_SET_MBDP_CONTROL_POLICY = 6
 PYCONS_SYNC_SELECTION_ENABLED_STATE_ONCE_KEY = "sync_selection_enabled_state_once"
 
-_PYCONS_CONFIG_DIR = os.path.normpath(os.path.join("Widgets", "Config", "Pycons"))
-_LEGACY_CONFIG_DIR = os.path.normpath(os.path.join("Widgets", "Config"))
 
 
 def _hash_account_email(account_email: str) -> str:
@@ -35,40 +33,6 @@ def _hash_account_email(account_email: str) -> str:
     if not email:
         return ""
     return hashlib.md5(email.encode()).hexdigest()[:8]
-
-
-def get_pycons_generic_ini_candidates() -> tuple[str, str]:
-    canonical = os.path.normpath(os.path.join(_PYCONS_CONFIG_DIR, "Pycons.ini"))
-    legacy = os.path.normpath(os.path.join(_LEGACY_CONFIG_DIR, "Pycons.ini"))
-    return canonical, legacy
-
-
-def get_pycons_account_ini_candidates(account_email: str) -> tuple[str, str]:
-    email_hash = _hash_account_email(account_email)
-    if not email_hash:
-        return get_pycons_generic_ini_candidates()
-
-    canonical = os.path.normpath(os.path.join(_PYCONS_CONFIG_DIR, f"Pycons_{email_hash}.ini"))
-    legacy = os.path.normpath(os.path.join(_LEGACY_CONFIG_DIR, f"Pycons_{email_hash}.ini"))
-    return canonical, legacy
-
-
-def resolve_pycons_generic_ini_path() -> str:
-    canonical, legacy = get_pycons_generic_ini_candidates()
-    if os.path.exists(canonical):
-        return canonical
-    if os.path.exists(legacy):
-        return legacy
-    return canonical
-
-
-def resolve_pycons_account_ini_path(account_email: str) -> str:
-    canonical, legacy = get_pycons_account_ini_candidates(account_email)
-    if os.path.exists(canonical):
-        return canonical
-    if os.path.exists(legacy):
-        return legacy
-    return canonical
 
 
 def _pycons_mbdp_model_key_map() -> dict:
@@ -134,114 +98,6 @@ import os
 # resolves to settings/<email>/Widgets/Pycons/Pycons.Config.ini and is also the
 # target the cross-account copy API writes into.
 _PYCONS_ACCOUNT_CONFIG_NAME = "Widgets/Pycons/Pycons.Config.ini"
-
-
-class _SettingsBackedIni:
-    """IniHandler-compatible facade over the native ``Settings`` document.
-
-    Lets Pycons' existing ``_get_ini_handler().read_*/write_key`` sites (and the
-    ``config = reload(); config.set(...); save(config)`` pattern) run on native
-    ``Settings``, which owns throttling, dirty tracking and autosave. Used for the
-    per-account MAIN config (account/global scope) - configparser is gone entirely.
-    The shared PROFILE store lives in a global ``JsonFactory`` document instead.
-    """
-
-    def __init__(self, name, scope="account"):
-        from Py4GWCoreLib.py4gwcorelib_src.Settings import Settings
-        self._settings = Settings(name, scope)
-
-    # --- IniHandler read/write surface ---
-    def read_key(self, section, key, default_value=""):
-        return self._settings.get_str(section, key, str(default_value))
-
-    def read_int(self, section, key, default_value=0):
-        return self._settings.get_int(section, key, int(default_value))
-
-    def read_float(self, section, key, default_value=0.0):
-        return self._settings.get_float(section, key, float(default_value))
-
-    def read_bool(self, section, key, default_value=False):
-        return self._settings.get_bool(section, key, bool(default_value))
-
-    def write_key(self, section, key, value):
-        self._settings.set(section, key, value)
-
-    def delete_key(self, section, key):
-        return self._settings.delete(section, key)
-
-    def delete_section(self, section):
-        return self._settings.delete_section(section)
-
-    def list_sections(self):
-        return self._settings.sections()
-
-    def list_keys(self, section):
-        return dict(self._settings.items(section))
-
-    def has_key(self, section, key):
-        return self._settings.has(section, key)
-
-    # --- configparser-shaped shims (native owns persistence, so no file dance) ---
-    def reload(self):
-        self._settings.reload()
-        return self
-
-    def save(self, config=None):
-        self._settings.save()
-
-    def has_section(self, section):
-        return bool(self._settings.keys(section))
-
-    def add_section(self, section):
-        pass  # native creates a section on first set
-
-    def set(self, section, key, value):
-        self._settings.set(section, key, str(value))
-
-    def get(self, section, key, fallback=""):
-        return self._settings.get_str(section, key, fallback)
-
-    def getboolean(self, section, key, fallback=False):
-        return self._settings.get_bool(section, key, bool(fallback))
-
-    def getint(self, section, key, fallback=0):
-        return self._settings.get_int(section, key, int(fallback))
-
-    def getfloat(self, section, key, fallback=0.0):
-        return self._settings.get_float(section, key, float(fallback))
-
-    def items(self, section):
-        return list(self._settings.items(section).items())
-
-    def has_option(self, section, key):
-        return self._settings.has(section, key)
-
-    def remove_option(self, section, key):
-        return self._settings.delete(section, key)
-
-    def remove_section(self, section):
-        return self._settings.delete_section(section)
-
-    def sections(self):
-        return self._settings.sections()
-
-
-class _DictSection:
-    """Minimal configparser-shaped sink. ``_apply_profile_payload_to_live_config`` calls
-    only ``has_section``/``add_section``/``set`` on its config argument, so this harvests
-    the produced key/values into a plain ``values`` dict - no configparser needed."""
-
-    def __init__(self):
-        self.values = {}
-
-    def has_section(self, section):
-        return True
-
-    def add_section(self, section):
-        pass
-
-    def set(self, section, key, value):
-        self.values[str(key)] = str(value)
 
 
 try:
@@ -1907,9 +1763,6 @@ try:
     def _default_pycons_sync_category_selection() -> dict[str, bool]:
         return {str(key): False for key, _label in PYCONS_SYNC_CATEGORY_DEFS}
 
-    def _save_ini_config(ini_handler, config):
-        ini_handler.save(config)
-
     # The shared Pycons profile library now lives in ONE global JsonFactory document
     # (json/Global/Widgets/Pycons/Profiles.json). Global scope already takes a
     # cross-process lock + journal-merge on every write, so the old hand-rolled O_EXCL
@@ -1932,23 +1785,23 @@ try:
         return f"profiles/{safe_profile_id}" if safe_profile_id else ""
 
     class _DictBackedProfileReader:
-        """Adapts a stored profile payload dict to the ini_handler read surface used by
+        """Adapts a stored profile payload dict to the cfg_store read surface used by
         ``_read_profile_payload_from_ini``, so JSON-stored profiles get the identical
         clamping/defaults/gating the account-local INI path applies."""
 
         def __init__(self, values):
             self._values = dict(values or {})
 
-        def has_key(self, section, key):
+        def has(self, section, key):
             return key in self._values
 
-        def read_int(self, section, key, default_value=0):
+        def get_int(self, section, key, default_value=0):
             try:
                 return int(self._values.get(key, default_value))
             except (TypeError, ValueError):
                 return int(default_value)
 
-        def read_bool(self, section, key, default_value=False):
+        def get_bool(self, section, key, default_value=False):
             val = self._values.get(key, default_value)
             if isinstance(val, bool):
                 return val
@@ -1959,7 +1812,7 @@ try:
             except (TypeError, ValueError):
                 return bool(default_value)
 
-        def read_key(self, section, key, default_value=""):
+        def get_str(self, section, key, default_value=""):
             return str(self._values.get(key, default_value))
 
     def _profile_section_name(profile_id: str) -> str:
@@ -2095,16 +1948,16 @@ try:
             value = value - 100
         return max(-60, min(10, int(value)))
 
-    def _read_profile_payload_from_ini(ini_handler, section: str, *, prefix: str = "", fallback_payload: dict[str, Any] | None = None) -> dict[str, Any]:
+    def _read_profile_payload_from_ini(cfg_store, section: str, *, prefix: str = "", fallback_payload: dict[str, Any] | None = None) -> dict[str, Any]:
         payload = dict(fallback_payload or _profile_default_payload())
 
         for key in PROFILE_SCALAR_KEYS:
             default_value = payload.get(key, _profile_default_scalar_value(key))
             full_key = f"{prefix}{key}"
             if key in PROFILE_BOOL_KEYS:
-                payload[key] = bool(ini_handler.read_bool(section, full_key, bool(default_value)))
+                payload[key] = bool(cfg_store.get_bool(section, full_key, bool(default_value)))
             else:
-                payload[key] = int(ini_handler.read_int(section, full_key, int(default_value)))
+                payload[key] = int(cfg_store.get_int(section, full_key, int(default_value)))
 
         payload["restock_interval_ms"] = max(MIN_RESTOCK_INTERVAL_MS, int(payload.get("restock_interval_ms", DEFAULT_RESTOCK_INTERVAL_MS)))
         payload["restock_mode"] = max(
@@ -2186,7 +2039,7 @@ try:
             if not item_key:
                 continue
             min_key = f"min_interval_{item_key}"
-            payload[min_key] = max(0, int(ini_handler.read_int(section, f"{prefix}{min_key}", int(payload.get(min_key, 0) or 0))))
+            payload[min_key] = max(0, int(cfg_store.get_int(section, f"{prefix}{min_key}", int(payload.get(min_key, 0) or 0))))
 
         for spec in ALL_CONSUMABLES:
             item_key = str(spec.get("key", "") or "")
@@ -2196,16 +2049,16 @@ try:
             enabled_key = f"enabled_{item_key}"
             restock_enabled_key = f"restock_enabled_{item_key}"
             restock_target_key = f"restock_target_{item_key}"
-            selected_value = bool(ini_handler.read_bool(section, f"{prefix}{selected_key}", bool(payload.get(selected_key, False))))
-            enabled_value = bool(ini_handler.read_bool(section, f"{prefix}{enabled_key}", bool(payload.get(enabled_key, False))))
-            restock_enabled_value = bool(ini_handler.read_bool(section, f"{prefix}{restock_enabled_key}", bool(payload.get(restock_enabled_key, False))))
+            selected_value = bool(cfg_store.get_bool(section, f"{prefix}{selected_key}", bool(payload.get(selected_key, False))))
+            enabled_value = bool(cfg_store.get_bool(section, f"{prefix}{enabled_key}", bool(payload.get(enabled_key, False))))
+            restock_enabled_value = bool(cfg_store.get_bool(section, f"{prefix}{restock_enabled_key}", bool(payload.get(restock_enabled_key, False))))
             default_target = int(payload.get(restock_target_key, 0) or 0)
-            if (not bool(ini_handler.has_key(section, f"{prefix}{restock_target_key}"))) and selected_value and restock_enabled_value and default_target <= 0:
+            if (not bool(cfg_store.has(section, f"{prefix}{restock_target_key}"))) and selected_value and restock_enabled_value and default_target <= 0:
                 default_target = int(VAULT_RESTOCK_TARGET_QTY)
             payload[selected_key] = bool(selected_value)
             payload[enabled_key] = bool(enabled_value) if bool(selected_value) else False
             payload[restock_enabled_key] = bool(restock_enabled_value)
-            payload[restock_target_key] = max(0, min(2500, int(ini_handler.read_int(section, f"{prefix}{restock_target_key}", default_target))))
+            payload[restock_target_key] = max(0, min(2500, int(cfg_store.get_int(section, f"{prefix}{restock_target_key}", default_target))))
 
         for spec in ALCOHOL_ITEMS:
             item_key = str(spec.get("key", "") or "")
@@ -2215,16 +2068,16 @@ try:
             enabled_key = f"alcohol_enabled_{item_key}"
             restock_enabled_key = f"restock_enabled_{item_key}"
             restock_target_key = f"restock_target_{item_key}"
-            selected_value = bool(ini_handler.read_bool(section, f"{prefix}{selected_key}", bool(payload.get(selected_key, False))))
-            enabled_value = bool(ini_handler.read_bool(section, f"{prefix}{enabled_key}", bool(payload.get(enabled_key, False))))
-            restock_enabled_value = bool(ini_handler.read_bool(section, f"{prefix}{restock_enabled_key}", bool(payload.get(restock_enabled_key, False))))
+            selected_value = bool(cfg_store.get_bool(section, f"{prefix}{selected_key}", bool(payload.get(selected_key, False))))
+            enabled_value = bool(cfg_store.get_bool(section, f"{prefix}{enabled_key}", bool(payload.get(enabled_key, False))))
+            restock_enabled_value = bool(cfg_store.get_bool(section, f"{prefix}{restock_enabled_key}", bool(payload.get(restock_enabled_key, False))))
             default_target = int(payload.get(restock_target_key, 0) or 0)
-            if (not bool(ini_handler.has_key(section, f"{prefix}{restock_target_key}"))) and selected_value and restock_enabled_value and default_target <= 0:
+            if (not bool(cfg_store.has(section, f"{prefix}{restock_target_key}"))) and selected_value and restock_enabled_value and default_target <= 0:
                 default_target = int(VAULT_RESTOCK_TARGET_QTY)
             payload[selected_key] = bool(selected_value)
             payload[enabled_key] = bool(enabled_value) if bool(selected_value) else False
             payload[restock_enabled_key] = bool(restock_enabled_value)
-            payload[restock_target_key] = max(0, min(2500, int(ini_handler.read_int(section, f"{prefix}{restock_target_key}", default_target))))
+            payload[restock_target_key] = max(0, min(2500, int(cfg_store.get_int(section, f"{prefix}{restock_target_key}", default_target))))
 
         for spec in SPECIAL_RESTOCK_ITEMS:
             item_key = str(spec.get("key", "") or "")
@@ -2233,20 +2086,20 @@ try:
             restock_enabled_key = f"restock_enabled_{item_key}"
             restock_target_key = f"restock_target_{item_key}"
             restock_enabled_value = bool(
-                ini_handler.read_bool(
+                cfg_store.get_bool(
                     section,
                     f"{prefix}{restock_enabled_key}",
                     bool(payload.get(restock_enabled_key, False)),
                 )
             )
             default_target = int(payload.get(restock_target_key, 0) or 0)
-            target_missing = not bool(ini_handler.has_key(section, f"{prefix}{restock_target_key}"))
+            target_missing = not bool(cfg_store.has(section, f"{prefix}{restock_target_key}"))
             if target_missing and restock_enabled_value and default_target <= 0:
                 default_target = int(VAULT_RESTOCK_TARGET_QTY)
             payload[restock_enabled_key] = bool(restock_enabled_value)
             payload[restock_target_key] = max(
                 0,
-                min(2500, int(ini_handler.read_int(section, f"{prefix}{restock_target_key}", default_target))),
+                min(2500, int(cfg_store.get_int(section, f"{prefix}{restock_target_key}", default_target))),
             )
 
         return payload
@@ -2443,12 +2296,12 @@ try:
         # this write, replacing the old hand-rolled O_EXCL lock. Autosaved.
         _get_pycons_profiles_doc().set_json(doc_path, stored)
 
-    def _apply_profile_payload_to_live_config(config, payload: dict[str, Any], *, profile_name: str):
-        if not config.has_section(INI_SECTION):
-            config.add_section(INI_SECTION)
+    def _profile_payload_live_values(payload: dict[str, Any], *, profile_name: str) -> dict[str, str]:
+        """The live-config keys and values a profile sets, as stored text."""
+        values: dict[str, str] = {}
 
         def set_live_key(key: str, value):
-            config.set(INI_SECTION, str(key), str(value))
+            values[str(key)] = str(value)
 
         for key in PROFILE_SCALAR_KEYS:
             set_live_key(key, payload.get(key, _profile_default_scalar_value(key)))
@@ -2491,6 +2344,7 @@ try:
             set_live_key(restock_enabled_key, bool(payload.get(restock_enabled_key, False)))
             set_live_key(restock_target_key, int(max(0, min(2500, int(payload.get(restock_target_key, 0) or 0)))))
         set_live_key("last_applied_preset", _profile_display_name(profile_name))
+        return values
 
     def _stored_profile_to_record(
         profile_id: str,
@@ -2539,8 +2393,8 @@ try:
             fallback_payload=fallback_payload,
         )
 
-    def _list_pycons_profiles(ini_handler = None, *, include_payload: bool = False, fallback_payload: dict[str, Any] | None = None) -> list[dict[str, Any]]:
-        del ini_handler
+    def _list_pycons_profiles(cfg_store = None, *, include_payload: bool = False, fallback_payload: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+        del cfg_store
         doc = _get_pycons_profiles_doc()
 
         profiles = []
@@ -2619,9 +2473,9 @@ try:
         )
         return detail
 
-    def _profile_existing_name_norms(ini_handler = None, *, exclude_profile_id: str = "") -> set[str]:
+    def _profile_existing_name_norms(cfg_store = None, *, exclude_profile_id: str = "") -> set[str]:
         existing = set()
-        for profile in _list_pycons_profiles(ini_handler):
+        for profile in _list_pycons_profiles(cfg_store):
             profile_id = str(profile.get("id", "") or "")
             if exclude_profile_id and profile_id == str(exclude_profile_id):
                 continue
@@ -2681,7 +2535,7 @@ try:
         return True, "", clean_name
 
     def _profiles_available_for_current_ini() -> bool:
-        return not _is_generic_ini_path(_get_ini_path())
+        return _account_config_bound()
 
     def _generate_profile_id(display_name: str = "") -> str:
         doc = _get_pycons_profiles_doc()
@@ -2694,8 +2548,8 @@ try:
             seed = f"{seed}|{os.urandom(4).hex()}"
             candidate = hashlib.md5(seed.encode()).hexdigest()[:12]
 
-    def _profile_migration_source_suffix(ini_handler = None) -> str:
-        del ini_handler
+    def _profile_migration_source_suffix(cfg_store = None) -> str:
+        del cfg_store
         try:
             account_email = str(Player.GetAccountEmail() or "").strip()
         except Exception:
@@ -2704,20 +2558,16 @@ try:
         if account_hash:
             return f"acct-{account_hash}"
 
-        match = re.search(r"pycons_([0-9a-f]{8})\.ini$", os.path.basename(str(_get_ini_path() or "")), re.IGNORECASE)
-        if match:
-            return f"acct-{str(match.group(1) or '').lower()}"
         return "account"
 
-    def _list_account_local_dynamic_profiles(ini_handler, *, fallback_payload: dict[str, Any] | None = None) -> list[dict[str, Any]]:
-        config = ini_handler.reload()
+    def _list_account_local_dynamic_profiles(cfg_store, *, fallback_payload: dict[str, Any] | None = None) -> list[dict[str, Any]]:
         profiles: list[dict[str, Any]] = []
-        for section in config.sections():
+        for section in cfg_store.sections():
             profile_id = _profile_id_from_section(section)
             if not profile_id:
                 continue
             payload = _read_profile_payload_from_ini(
-                ini_handler,
+                cfg_store,
                 section,
                 fallback_payload=fallback_payload,
             )
@@ -2725,9 +2575,9 @@ try:
                 {
                     "id": str(profile_id),
                     "section": str(section),
-                    "name": _profile_display_name(ini_handler.read_key(section, "name", ""), profile_id),
-                    "created_at": str(ini_handler.read_key(section, "created_at", "") or ""),
-                    "updated_at": str(ini_handler.read_key(section, "updated_at", "") or ""),
+                    "name": _profile_display_name(cfg_store.get_str(section, "name", ""), profile_id),
+                    "created_at": str(cfg_store.get_str(section, "created_at", "") or ""),
+                    "updated_at": str(cfg_store.get_str(section, "updated_at", "") or ""),
                     "payload": payload,
                     "payload_signature": _profile_payload_signature(payload),
                 }
@@ -2811,15 +2661,14 @@ try:
         )
         return True, renamed, False
 
-    def _migrate_account_local_profiles_to_shared_library_if_needed(ini_handler = None) -> int:
-        handler = ini_handler or _get_ini_handler()
-        if _is_generic_ini_path(_get_ini_path()):
+    def _migrate_account_local_profiles_to_shared_library_if_needed(cfg_store = None) -> int:
+        handler = cfg_store or _pycons_settings()
+        if not _account_config_bound():
             return 0
 
-        config = handler.reload()
-        if not config.has_section(INI_SECTION):
+        if not handler.keys(INI_SECTION):
             return 0
-        if bool(handler.read_bool(INI_SECTION, PYCONS_SHARED_PROFILE_MIGRATION_FLAG_KEY, False)):
+        if bool(handler.get_bool(INI_SECTION, PYCONS_SHARED_PROFILE_MIGRATION_FLAG_KEY, False)):
             return 0
 
         live_payload = _read_profile_payload_from_ini(handler, INI_SECTION)
@@ -2854,10 +2703,7 @@ try:
         # journal-merge), so no library-wide lock wrapper is needed.
         imported_count, renamed_count, skipped_duplicate_count = _run_migration_locked()
 
-        if not config.has_section(INI_SECTION):
-            config.add_section(INI_SECTION)
-        config.set(INI_SECTION, PYCONS_SHARED_PROFILE_MIGRATION_FLAG_KEY, "True")
-        _save_ini_config(handler, config)
+        handler.set(INI_SECTION, PYCONS_SHARED_PROFILE_MIGRATION_FLAG_KEY, "True")
 
         if imported_count > 0 or skipped_duplicate_count > 0:
             source_text = "account-local Pycons saved profile(s)"
@@ -2966,12 +2812,7 @@ try:
                     live_applied_name = _profile_display_name(clean_name_locked, profile_id_str)
                     if cfg is not None:
                         cfg.last_applied_preset = live_applied_name
-                    ini_handler = _get_ini_handler()
-                    config = ini_handler.reload()
-                    if not config.has_section(INI_SECTION):
-                        config.add_section(INI_SECTION)
-                    config.set(INI_SECTION, "last_applied_preset", live_applied_name)
-                    _save_ini_config(ini_handler, config)
+                    _pycons_settings().set(INI_SECTION, "last_applied_preset", live_applied_name)
                 return True, f"Renamed profile to '{clean_name_locked}'.", clean_name_locked
 
             return _rename_locked()
@@ -3038,9 +2879,8 @@ try:
             return False, "Saved profiles are unavailable until Pycons knows which account settings file to use."
 
         try:
-            ini_handler = _get_ini_handler()
-            config = ini_handler.reload()
-            live_payload = _read_profile_payload_from_ini(ini_handler, INI_SECTION)
+            cfg_store = _pycons_settings()
+            live_payload = _read_profile_payload_from_ini(cfg_store, INI_SECTION)
             profile_entry = _read_profile_record(
                 profile_id,
                 include_payload=True,
@@ -3051,8 +2891,8 @@ try:
 
             display_name = _profile_display_name(profile_entry.get("name", ""), profile_id)
             payload = dict(profile_entry.get("payload") or live_payload)
-            _apply_profile_payload_to_live_config(config, payload, profile_name=display_name)
-            _save_ini_config(ini_handler, config)
+            for live_key, live_value in _profile_payload_live_values(payload, profile_name=display_name).items():
+                cfg_store.set(INI_SECTION, live_key, live_value)
 
             _last_mbdp_party_ms = 0
             reload_ok, reload_detail = pycons_reload_config_from_disk(reason=f"profile load: {display_name}")
@@ -3286,9 +3126,9 @@ try:
 
     def _refresh_local_team_flags_from_ini():
         try:
-            ini = _get_ini_handler()
-            new_broadcast = bool(ini.read_bool(INI_SECTION, "team_broadcast", bool(cfg.team_broadcast)))
-            new_optin = bool(ini.read_bool(INI_SECTION, "team_consume_opt_in", bool(cfg.team_consume_opt_in)))
+            cfg_store = _pycons_settings()
+            new_broadcast = bool(cfg_store.get_bool(INI_SECTION, "team_broadcast", bool(cfg.team_broadcast)))
+            new_optin = bool(cfg_store.get_bool(INI_SECTION, "team_consume_opt_in", bool(cfg.team_consume_opt_in)))
             team_flags_changed = (
                 bool(cfg.team_broadcast) != bool(new_broadcast)
                 or bool(cfg.team_consume_opt_in) != bool(new_optin)
@@ -4096,101 +3936,40 @@ try:
     # -------------------------
     # Config (dirty-save throttled)
     # -------------------------
-    # Lazy INI handler creation to ensure account email is available
-    _ini_handler_cache = None
-    _ini_path_cache: str | None = None
-    _ini_generic_fallback_logged = False
-    _ini_generic_cached_with_email_logged = False
-    _GENERIC_INI_PATH, _LEGACY_GENERIC_INI_PATH = get_pycons_generic_ini_candidates()
-    _PYCONS_CONFIG_DIR = os.path.dirname(_GENERIC_INI_PATH)
-    _LEGACY_CONFIG_DIR = os.path.dirname(_LEGACY_GENERIC_INI_PATH)
+    # The account config is one native Settings document. Account scope keeps values in
+    # memory until the account is known and then binds by itself; Settings saves on its own
+    # timer. _bound_account_email is the account Config was read for ("" = not known yet),
+    # so Config is read again once the account becomes known.
+    _bound_account_email: str | None = None
 
-    def _norm_path_lower(path: str | None) -> str:
+    def _current_account_email() -> str:
         try:
-            return os.path.normpath(str(path or "")).replace("\\", "/").lower()
+            return str(Player.GetAccountEmail() or "").strip()
         except Exception:
-            return str(path or "").replace("\\", "/").lower()
+            return ""
 
-    def _is_generic_ini_path(path: str | None) -> bool:
-        try:
-            p = _norm_path_lower(path)
-            return p == _norm_path_lower(_GENERIC_INI_PATH) or p == _norm_path_lower(_LEGACY_GENERIC_INI_PATH)
-        except Exception:
-            return False
+    def _pycons_settings() -> Settings:
+        global _bound_account_email
+        if _bound_account_email is None:
+            _bound_account_email = _current_account_email()
+        return Settings(_PYCONS_ACCOUNT_CONFIG_NAME, "account")
 
+    def _account_config_bound() -> bool:
+        _pycons_settings()
+        return bool(_bound_account_email)
 
-    def _resolve_account_ini_path(account_email: str, migrate_legacy: bool = True, log_migration: bool = False) -> str:
-        # The real config lives in native Settings (see _get_ini_handler); this path is
-        # only a label used for generic-vs-account branching and display. START CLEAN:
-        # no legacy-file copy/exists/makedirs - the account doc self-seeds under settings/.
-        email = str(account_email or "").strip()
-        if not email:
-            return _resolve_generic_ini_path(migrate_legacy=migrate_legacy, log_migration=log_migration)
-        canonical, _legacy = get_pycons_account_ini_candidates(email)
-        return canonical
-
-    def _resolve_generic_ini_path(migrate_legacy: bool = True, log_migration: bool = False) -> str:
-        canonical, _legacy = get_pycons_generic_ini_candidates()
-        return canonical
-    
-    def _get_ini_handler():
-        global _ini_handler_cache, _ini_path_cache
-        if _ini_handler_cache is not None:
-            return _ini_handler_cache
-
-        # The MAIN config now lives in native Settings (account scope: staged in
-        # memory before the account anchor resolves, then bound automatically -
-        # native owns throttling/dirty/autosave). We still resolve the ini path
-        # because other code branches on it (generic-vs-account detection, rebind).
-        try:
-            account_email = str(Player.GetAccountEmail() or "")
-        except Exception:
-            account_email = ""
-        if account_email:
-            _ini_path_cache = _resolve_account_ini_path(account_email, migrate_legacy=True, log_migration=False)
-        else:
-            _ini_path_cache = _resolve_generic_ini_path(migrate_legacy=True, log_migration=False)
-
-        handler = _SettingsBackedIni(_PYCONS_ACCOUNT_CONFIG_NAME, "account")
-        # START CLEAN: no legacy-file import. Reading an out-of-jail root-scoped file to
-        # seed the account config was itself a jail bypass (and root scope now raises);
-        # the account config self-seeds from defaults under settings/.
-        _ini_handler_cache = handler
-        return _ini_handler_cache
-    
-    def _get_ini_path():
-        global _ini_path_cache
-        if _ini_path_cache is None:
-            _get_ini_handler()  # Initialize if needed
-        return _ini_path_cache
-
-    def _maybe_rebind_cfg_from_generic_ini() -> bool:
-        global cfg, _ini_handler_cache, _ini_path_cache, _ini_generic_cached_with_email_logged
-        if cfg is None or _ini_handler_cache is None:
-            return False
-        if not _is_generic_ini_path(_ini_path_cache):
+    def _maybe_rebind_cfg_to_account() -> bool:
+        global cfg, _bound_account_email
+        if cfg is None or _bound_account_email is None or _bound_account_email:
             return False
         if bool(getattr(cfg, "_dirty", False)):
             return False
 
-        try:
-            account_email = str(Player.GetAccountEmail() or "").strip()
-        except Exception:
-            account_email = ""
+        account_email = _current_account_email()
         if not account_email:
             return False
 
-        old_path = str(_ini_path_cache or "")
-        new_path = _resolve_account_ini_path(account_email, migrate_legacy=True, log_migration=True)
-        if _norm_path_lower(new_path) == _norm_path_lower(old_path):
-            return False
-
-        # START CLEAN: the real config is native Settings (account scope); rebinding just
-        # recreates the handler for the new account. No legacy-file copy, no makedirs.
-        _ini_path_cache = new_path
-        _ini_handler_cache = _SettingsBackedIni(_PYCONS_ACCOUNT_CONFIG_NAME, "account")
-        _ini_generic_cached_with_email_logged = False
-
+        _bound_account_email = account_email
         cfg = Config()
         _runtime_sync_from_cfg_full()
         _clear_one_shot_synced_enabled_defaults_if_needed()
@@ -4200,82 +3979,75 @@ try:
             _local_team_flags_refresh_timer.Stop()
         except Exception:
             pass
-        ConsoleLog(BOT_NAME, f"Rebound config file: {old_path} -> {new_path} (account: {account_email})", Console.MessageType.Info)
+        ConsoleLog(BOT_NAME, f"Config bound to account {account_email}.", Console.MessageType.Info)
         return True
 
-    def _ini_key_exists(ini_handler, section: str, key: str) -> bool:
-        try:
-            val = ini_handler.read_key(section, key, None)
-            if val is None:
-                return False
-            txt = str(val)
-            return txt != ""
-        except Exception:
-            return False
+    def _ini_key_exists(cfg_store: Settings, section: str, key: str) -> bool:
+        return cfg_store.has(section, key) and cfg_store.get_str(section, key, "") != ""
 
     class Config:
         def __init__(self):
-            ini_handler = _get_ini_handler()
-            self.debug_logging = ini_handler.read_bool(INI_SECTION, "debug_logging", False)
-            self.interval_ms = ini_handler.read_int(INI_SECTION, "interval_ms", 1500)
+            cfg_store = _pycons_settings()
+            self.debug_logging = cfg_store.get_bool(INI_SECTION, "debug_logging", False)
+            self.interval_ms = cfg_store.get_int(INI_SECTION, "interval_ms", 1500)
             self.party_item_interval_ms = max(
                 MIN_PARTY_ITEM_INTERVAL_MS,
-                min(MAX_PARTY_ITEM_INTERVAL_MS, int(ini_handler.read_int(INI_SECTION, "party_item_interval_ms", DEFAULT_PARTY_ITEM_INTERVAL_MS))),
+                min(MAX_PARTY_ITEM_INTERVAL_MS, int(cfg_store.get_int(INI_SECTION, "party_item_interval_ms", DEFAULT_PARTY_ITEM_INTERVAL_MS))),
             )
-            self.restock_interval_ms = max(MIN_RESTOCK_INTERVAL_MS, int(ini_handler.read_int(INI_SECTION, "restock_interval_ms", DEFAULT_RESTOCK_INTERVAL_MS)))
+            self.restock_interval_ms = max(MIN_RESTOCK_INTERVAL_MS, int(cfg_store.get_int(INI_SECTION, "restock_interval_ms", DEFAULT_RESTOCK_INTERVAL_MS)))
             self.restock_mode = max(
                 RESTOCK_MODE_BALANCED,
-                min(RESTOCK_MODE_DEPOSIT_ONLY, int(ini_handler.read_int(INI_SECTION, "restock_mode", DEFAULT_RESTOCK_MODE))),
+                min(RESTOCK_MODE_DEPOSIT_ONLY, int(cfg_store.get_int(INI_SECTION, "restock_mode", DEFAULT_RESTOCK_MODE))),
             )
             self.restock_scope_mode = max(
                 RESTOCK_SCOPE_ACCOUNT_WIDE,
-                min(RESTOCK_SCOPE_BLOCK_LIST, int(ini_handler.read_int(INI_SECTION, "restock_scope_mode", DEFAULT_RESTOCK_SCOPE_MODE))),
+                min(RESTOCK_SCOPE_BLOCK_LIST, int(cfg_store.get_int(INI_SECTION, "restock_scope_mode", DEFAULT_RESTOCK_SCOPE_MODE))),
             )
-            self.restock_allowed_characters = str(ini_handler.read_key(INI_SECTION, "restock_allowed_characters", "") or "").strip()
-            self.restock_blocked_characters = str(ini_handler.read_key(INI_SECTION, "restock_blocked_characters", "") or "").strip()
+            self.restock_allowed_characters = str(cfg_store.get_str(INI_SECTION, "restock_allowed_characters", "") or "").strip()
+            self.restock_blocked_characters = str(cfg_store.get_str(INI_SECTION, "restock_blocked_characters", "") or "").strip()
             self.restock_move_cap_per_cycle = max(
                 MIN_RESTOCK_MOVE_CAP_PER_CYCLE,
-                min(MAX_RESTOCK_MOVE_CAP_PER_CYCLE, int(ini_handler.read_int(INI_SECTION, "restock_move_cap_per_cycle", DEFAULT_RESTOCK_MOVE_CAP_PER_CYCLE))),
+                min(MAX_RESTOCK_MOVE_CAP_PER_CYCLE, int(cfg_store.get_int(INI_SECTION, "restock_move_cap_per_cycle", DEFAULT_RESTOCK_MOVE_CAP_PER_CYCLE))),
             )
-            self.show_selected_list = ini_handler.read_bool(INI_SECTION, "show_selected_list", True)
-            self.only_show_available_inventory = ini_handler.read_bool(INI_SECTION, "only_show_available_inventory", False)
-            self.only_show_selected_items = ini_handler.read_bool(INI_SECTION, "only_show_selected_items", False)
-            self.auto_vault_restock = ini_handler.read_bool(INI_SECTION, "auto_vault_restock", False)
-            self.restock_keep_target_on_deselect = ini_handler.read_bool(INI_SECTION, "restock_keep_target_on_deselect", True)
-            self.tooltip_visibility = max(0, min(2, int(ini_handler.read_int(INI_SECTION, "tooltip_visibility", 1))))
-            self.tooltip_length = max(0, min(1, int(ini_handler.read_int(INI_SECTION, "tooltip_length", 1))))
-            self.tooltip_show_why = ini_handler.read_bool(INI_SECTION, "tooltip_show_why", True)
-            self.last_applied_preset = str(ini_handler.read_key(INI_SECTION, "last_applied_preset", "None") or "None")
-            self.last_party_opt_toggle_summary = str(ini_handler.read_key(INI_SECTION, "last_party_opt_toggle_summary", "None") or "None")
-            self.sync_selection_include_enabled_state = ini_handler.read_bool(INI_SECTION, "sync_selection_include_enabled_state", False)
-            self._sync_selection_enabled_state_once = ini_handler.read_bool(INI_SECTION, PYCONS_SYNC_SELECTION_ENABLED_STATE_ONCE_KEY, False)
+            self.show_selected_list = cfg_store.get_bool(INI_SECTION, "show_selected_list", True)
+            self.only_show_available_inventory = cfg_store.get_bool(INI_SECTION, "only_show_available_inventory", False)
+            self.only_show_selected_items = cfg_store.get_bool(INI_SECTION, "only_show_selected_items", False)
+            self.auto_vault_restock = cfg_store.get_bool(INI_SECTION, "auto_vault_restock", False)
+            self.restock_keep_target_on_deselect = cfg_store.get_bool(INI_SECTION, "restock_keep_target_on_deselect", True)
+            self.tooltip_visibility = max(0, min(2, int(cfg_store.get_int(INI_SECTION, "tooltip_visibility", 1))))
+            self.tooltip_length = max(0, min(1, int(cfg_store.get_int(INI_SECTION, "tooltip_length", 1))))
+            self.tooltip_show_why = cfg_store.get_bool(INI_SECTION, "tooltip_show_why", True)
+            self.last_applied_preset = str(cfg_store.get_str(INI_SECTION, "last_applied_preset", "None") or "None")
+            self.last_party_opt_toggle_summary = str(cfg_store.get_str(INI_SECTION, "last_party_opt_toggle_summary", "None") or "None")
+            self.sync_selection_include_enabled_state = cfg_store.get_bool(INI_SECTION, "sync_selection_include_enabled_state", False)
+            self._sync_selection_enabled_state_once = cfg_store.get_bool(INI_SECTION, PYCONS_SYNC_SELECTION_ENABLED_STATE_ONCE_KEY, False)
 
             # Optional per-item min intervals
-            self.show_advanced_intervals = ini_handler.read_bool(INI_SECTION, "show_advanced_intervals", False)
-            self.persist_main_runtime_toggles = ini_handler.read_bool(INI_SECTION, "persist_main_runtime_toggles", False)
+            self.show_advanced_intervals = cfg_store.get_bool(INI_SECTION, "show_advanced_intervals", False)
+            self.persist_main_runtime_toggles = cfg_store.get_bool(INI_SECTION, "persist_main_runtime_toggles", False)
             self.min_interval_ms = {}
             for c in CONSUMABLES:
                 k = c["key"]
-                self.min_interval_ms[k] = max(0, int(ini_handler.read_int(INI_SECTION, f"min_interval_{k}", 0)))
+                self.min_interval_ms[k] = max(0, int(cfg_store.get_int(INI_SECTION, f"min_interval_{k}", 0)))
 
             # Alcohol
-            self.alcohol_enabled = ini_handler.read_bool(INI_SECTION, "alcohol_enabled", False)
-            self.alcohol_disable_effect = ini_handler.read_bool(INI_SECTION, "alcohol_disable_effect", False)
-            self.alcohol_fast_spending = ini_handler.read_bool(INI_SECTION, "alcohol_fast_spending", False)
+            self.alcohol_enabled = cfg_store.get_bool(INI_SECTION, "alcohol_enabled", False)
+            self.alcohol_disable_effect = cfg_store.get_bool(INI_SECTION, "alcohol_disable_effect", False)
+            self.alcohol_fast_spending = cfg_store.get_bool(INI_SECTION, "alcohol_fast_spending", False)
             self.alcohol_fast_interval_ms = max(
                 MIN_ALCOHOL_FAST_INTERVAL_MS,
-                min(MAX_ALCOHOL_FAST_INTERVAL_MS, int(ini_handler.read_int(INI_SECTION, "alcohol_fast_interval_ms", DEFAULT_ALCOHOL_FAST_INTERVAL_MS))),
+                min(MAX_ALCOHOL_FAST_INTERVAL_MS, int(cfg_store.get_int(INI_SECTION, "alcohol_fast_interval_ms", DEFAULT_ALCOHOL_FAST_INTERVAL_MS))),
             )
-            self.sweets_fast_spending = ini_handler.read_bool(INI_SECTION, "sweets_fast_spending", False)
+            self.sweets_fast_spending = cfg_store.get_bool(INI_SECTION, "sweets_fast_spending", False)
             self.sweets_fast_interval_ms = max(
                 MIN_SWEETS_FAST_INTERVAL_MS,
-                min(MAX_SWEETS_FAST_INTERVAL_MS, int(ini_handler.read_int(INI_SECTION, "sweets_fast_interval_ms", DEFAULT_SWEETS_FAST_INTERVAL_MS))),
+                min(MAX_SWEETS_FAST_INTERVAL_MS, int(cfg_store.get_int(INI_SECTION, "sweets_fast_interval_ms", DEFAULT_SWEETS_FAST_INTERVAL_MS))),
             )
             self.movement_safety_window_ms = max(
                 MIN_MOVEMENT_SAFETY_WINDOW_MS,
                 min(
                     MAX_MOVEMENT_SAFETY_WINDOW_MS,
-                    int(ini_handler.read_int(INI_SECTION, "movement_safety_window_ms", DEFAULT_MOVEMENT_SAFETY_WINDOW_MS)),
+                    int(cfg_store.get_int(INI_SECTION, "movement_safety_window_ms", DEFAULT_MOVEMENT_SAFETY_WINDOW_MS)),
                 ),
             )
             self.movement_party_items_fast_threshold_ms = max(
@@ -4283,7 +4055,7 @@ try:
                 min(
                     MAX_PARTY_ITEM_INTERVAL_MS,
                     int(
-                        ini_handler.read_int(
+                        cfg_store.get_int(
                             INI_SECTION,
                             "movement_party_items_fast_threshold_ms",
                             DEFAULT_MOVEMENT_PARTY_ITEMS_FAST_THRESHOLD_MS,
@@ -4291,22 +4063,22 @@ try:
                     ),
                 ),
             )
-            self.movement_require_explorable = ini_handler.read_bool(INI_SECTION, "movement_require_explorable", False)
-            self.movement_require_summoning = ini_handler.read_bool(INI_SECTION, "movement_require_summoning", False)
-            self.movement_require_mbdp = ini_handler.read_bool(INI_SECTION, "movement_require_mbdp", False)
-            self.movement_require_alcohol = ini_handler.read_bool(INI_SECTION, "movement_require_alcohol", False)
-            self.movement_require_party_items = ini_handler.read_bool(INI_SECTION, "movement_require_party_items", False)
-            self.movement_require_sweets = ini_handler.read_bool(INI_SECTION, "movement_require_sweets", False)
-            self.movement_alcohol_fast_only = ini_handler.read_bool(INI_SECTION, "movement_alcohol_fast_only", False)
-            self.movement_party_items_speed_only = ini_handler.read_bool(INI_SECTION, "movement_party_items_speed_only", False)
-            self.movement_sweets_fast_only = ini_handler.read_bool(INI_SECTION, "movement_sweets_fast_only", False)
-            self.resurrection_scroll_enabled = ini_handler.read_bool(INI_SECTION, "resurrection_scroll_enabled", False)
+            self.movement_require_explorable = cfg_store.get_bool(INI_SECTION, "movement_require_explorable", False)
+            self.movement_require_summoning = cfg_store.get_bool(INI_SECTION, "movement_require_summoning", False)
+            self.movement_require_mbdp = cfg_store.get_bool(INI_SECTION, "movement_require_mbdp", False)
+            self.movement_require_alcohol = cfg_store.get_bool(INI_SECTION, "movement_require_alcohol", False)
+            self.movement_require_party_items = cfg_store.get_bool(INI_SECTION, "movement_require_party_items", False)
+            self.movement_require_sweets = cfg_store.get_bool(INI_SECTION, "movement_require_sweets", False)
+            self.movement_alcohol_fast_only = cfg_store.get_bool(INI_SECTION, "movement_alcohol_fast_only", False)
+            self.movement_party_items_speed_only = cfg_store.get_bool(INI_SECTION, "movement_party_items_speed_only", False)
+            self.movement_sweets_fast_only = cfg_store.get_bool(INI_SECTION, "movement_sweets_fast_only", False)
+            self.resurrection_scroll_enabled = cfg_store.get_bool(INI_SECTION, "resurrection_scroll_enabled", False)
             self.resurrection_scroll_mode = max(
                 RESURRECTION_SCROLL_MODE_CAREFUL,
                 min(
                     RESURRECTION_SCROLL_MODE_FAST,
                     int(
-                        ini_handler.read_int(
+                        cfg_store.get_int(
                             INI_SECTION,
                             "resurrection_scroll_mode",
                             DEFAULT_RESURRECTION_SCROLL_MODE,
@@ -4319,7 +4091,7 @@ try:
                 min(
                     MAX_RESURRECTION_SCROLL_WAIT_SEC,
                     int(
-                        ini_handler.read_int(
+                        cfg_store.get_int(
                             INI_SECTION,
                             "resurrection_scroll_wait_sec",
                             DEFAULT_RESURRECTION_SCROLL_WAIT_SEC,
@@ -4327,7 +4099,7 @@ try:
                     ),
                 ),
             )
-            self.resurrection_scroll_short_frozen_soil_wait = ini_handler.read_bool(
+            self.resurrection_scroll_short_frozen_soil_wait = cfg_store.get_bool(
                 INI_SECTION,
                 "resurrection_scroll_short_frozen_soil_wait",
                 True,
@@ -4337,7 +4109,7 @@ try:
                 min(
                     MAX_RESURRECTION_SCROLL_FROZEN_SOIL_WAIT_SEC,
                     int(
-                        ini_handler.read_int(
+                        cfg_store.get_int(
                             INI_SECTION,
                             "resurrection_scroll_frozen_soil_wait_sec",
                             DEFAULT_RESURRECTION_SCROLL_FROZEN_SOIL_WAIT_SEC,
@@ -4345,13 +4117,13 @@ try:
                     ),
                 ),
             )
-            self.alcohol_target_level = max(0, min(5, int(ini_handler.read_int(INI_SECTION, "alcohol_target_level", 3))))
+            self.alcohol_target_level = max(0, min(5, int(cfg_store.get_int(INI_SECTION, "alcohol_target_level", 3))))
 
-            self.alcohol_use_explorable = ini_handler.read_bool(INI_SECTION, "alcohol_use_explorable", True)
-            self.alcohol_use_outpost = ini_handler.read_bool(INI_SECTION, "alcohol_use_outpost", True)
+            self.alcohol_use_explorable = cfg_store.get_bool(INI_SECTION, "alcohol_use_explorable", True)
+            self.alcohol_use_outpost = cfg_store.get_bool(INI_SECTION, "alcohol_use_outpost", True)
 
             # 0=smooth, 1=strong-first, 2=weak-first
-            self.alcohol_preference = int(ini_handler.read_int(INI_SECTION, "alcohol_preference", 0))
+            self.alcohol_preference = int(cfg_store.get_int(INI_SECTION, "alcohol_preference", 0))
             if self.alcohol_preference not in (0, 1, 2):
                 self.alcohol_preference = 0
 
@@ -4360,47 +4132,47 @@ try:
             self.restock_enabled_items = {}
             for c in ALL_CONSUMABLES:
                 k = c["key"]
-                self.selected[k] = ini_handler.read_bool(INI_SECTION, f"selected_{k}", False)
-                self.enabled[k] = ini_handler.read_bool(INI_SECTION, f"enabled_{k}", False)
-                self.restock_enabled_items[k] = ini_handler.read_bool(INI_SECTION, f"restock_enabled_{k}", False)
+                self.selected[k] = cfg_store.get_bool(INI_SECTION, f"selected_{k}", False)
+                self.enabled[k] = cfg_store.get_bool(INI_SECTION, f"enabled_{k}", False)
+                self.restock_enabled_items[k] = cfg_store.get_bool(INI_SECTION, f"restock_enabled_{k}", False)
             self.restock_targets = {}
             for c in ALL_CONSUMABLES:
                 k = c["key"]
                 default_target = int(VAULT_RESTOCK_TARGET_QTY) if bool(self.selected.get(k, False)) and bool(self.restock_enabled_items.get(k, False)) else 0
-                raw_target = int(ini_handler.read_int(INI_SECTION, f"restock_target_{k}", default_target))
+                raw_target = int(cfg_store.get_int(INI_SECTION, f"restock_target_{k}", default_target))
                 self.restock_targets[k] = max(0, min(2500, raw_target))
 
             # Settings-window consumables group open/closed state
-            self.settings_explorable_open = ini_handler.read_bool(INI_SECTION, "settings_explorable_open", False)
-            self.settings_summoning_open = ini_handler.read_bool(INI_SECTION, "settings_summoning_open", False)
-            self.settings_outpost_open = ini_handler.read_bool(INI_SECTION, "settings_outpost_open", False)
-            self.settings_mbdp_open = ini_handler.read_bool(INI_SECTION, "settings_mbdp_open", False)
-            self.settings_alcohol_open = ini_handler.read_bool(INI_SECTION, "settings_alcohol_open", False)
-            self.settings_party_items_open = ini_handler.read_bool(INI_SECTION, "settings_party_items_open", False)
+            self.settings_explorable_open = cfg_store.get_bool(INI_SECTION, "settings_explorable_open", False)
+            self.settings_summoning_open = cfg_store.get_bool(INI_SECTION, "settings_summoning_open", False)
+            self.settings_outpost_open = cfg_store.get_bool(INI_SECTION, "settings_outpost_open", False)
+            self.settings_mbdp_open = cfg_store.get_bool(INI_SECTION, "settings_mbdp_open", False)
+            self.settings_alcohol_open = cfg_store.get_bool(INI_SECTION, "settings_alcohol_open", False)
+            self.settings_party_items_open = cfg_store.get_bool(INI_SECTION, "settings_party_items_open", False)
             # Settings-window top-level section open/closed state
-            self.settings_ui_tooltip_open = ini_handler.read_bool(INI_SECTION, "settings_ui_tooltip_open", False)
-            self.settings_ui_sync_open = ini_handler.read_bool(INI_SECTION, "settings_ui_sync_open", False)
-            self.settings_ui_alcohol_open = ini_handler.read_bool(INI_SECTION, "settings_ui_alcohol_open", False)
-            self.settings_ui_movement_safety_open = ini_handler.read_bool(INI_SECTION, "settings_ui_movement_safety_open", False)
-            self.settings_ui_mbdp_open = ini_handler.read_bool(INI_SECTION, "settings_ui_mbdp_open", False)
-            self.settings_ui_resurrection_scroll_open = ini_handler.read_bool(
+            self.settings_ui_tooltip_open = cfg_store.get_bool(INI_SECTION, "settings_ui_tooltip_open", False)
+            self.settings_ui_sync_open = cfg_store.get_bool(INI_SECTION, "settings_ui_sync_open", False)
+            self.settings_ui_alcohol_open = cfg_store.get_bool(INI_SECTION, "settings_ui_alcohol_open", False)
+            self.settings_ui_movement_safety_open = cfg_store.get_bool(INI_SECTION, "settings_ui_movement_safety_open", False)
+            self.settings_ui_mbdp_open = cfg_store.get_bool(INI_SECTION, "settings_ui_mbdp_open", False)
+            self.settings_ui_resurrection_scroll_open = cfg_store.get_bool(
                 INI_SECTION,
                 "settings_ui_resurrection_scroll_open",
                 False,
             )
-            self.settings_ui_presets_open = ini_handler.read_bool(INI_SECTION, "settings_ui_presets_open", False)
-            self.settings_ui_restock_open = ini_handler.read_bool(INI_SECTION, "settings_ui_restock_open", False)
+            self.settings_ui_presets_open = cfg_store.get_bool(INI_SECTION, "settings_ui_presets_open", False)
+            self.settings_ui_restock_open = cfg_store.get_bool(INI_SECTION, "settings_ui_restock_open", False)
 
             # Morale boost + DP upkeep settings
-            self.mbdp_enabled = ini_handler.read_bool(INI_SECTION, "mbdp_enabled", bool(MBDP_DEFAULTS["mbdp_enabled"]))
-            self.mbdp_allow_partywide_in_human_parties = ini_handler.read_bool(INI_SECTION, "mbdp_allow_partywide_in_human_parties", bool(MBDP_DEFAULTS["mbdp_allow_partywide_in_human_parties"]))
-            self.mbdp_receiver_require_enabled = ini_handler.read_bool(INI_SECTION, "mbdp_receiver_require_enabled", bool(MBDP_DEFAULTS["mbdp_receiver_require_enabled"]))
-            self.mbdp_team_control_enabled = ini_handler.read_bool(
+            self.mbdp_enabled = cfg_store.get_bool(INI_SECTION, "mbdp_enabled", bool(MBDP_DEFAULTS["mbdp_enabled"]))
+            self.mbdp_allow_partywide_in_human_parties = cfg_store.get_bool(INI_SECTION, "mbdp_allow_partywide_in_human_parties", bool(MBDP_DEFAULTS["mbdp_allow_partywide_in_human_parties"]))
+            self.mbdp_receiver_require_enabled = cfg_store.get_bool(INI_SECTION, "mbdp_receiver_require_enabled", bool(MBDP_DEFAULTS["mbdp_receiver_require_enabled"]))
+            self.mbdp_team_control_enabled = cfg_store.get_bool(
                 INI_SECTION,
                 "mbdp_team_control_enabled",
                 bool(MBDP_DEFAULTS["mbdp_team_control_enabled"]),
             )
-            self.mbdp_team_control_respect_follower_item_enablement = ini_handler.read_bool(
+            self.mbdp_team_control_respect_follower_item_enablement = cfg_store.get_bool(
                 INI_SECTION,
                 "mbdp_team_control_respect_follower_item_enablement",
                 bool(MBDP_DEFAULTS["mbdp_team_control_respect_follower_item_enablement"]),
@@ -4412,8 +4184,8 @@ try:
                     return max(-60, min(0, -iv)), True
                 return max(-60, min(0, iv)), False
 
-            _raw_self_minor = int(ini_handler.read_int(INI_SECTION, "mbdp_self_dp_minor_threshold", abs(int(MBDP_DEFAULTS["mbdp_self_dp_minor_threshold"]))))
-            _raw_self_major = int(ini_handler.read_int(INI_SECTION, "mbdp_self_dp_major_threshold", abs(int(MBDP_DEFAULTS["mbdp_self_dp_major_threshold"]))))
+            _raw_self_minor = int(cfg_store.get_int(INI_SECTION, "mbdp_self_dp_minor_threshold", abs(int(MBDP_DEFAULTS["mbdp_self_dp_minor_threshold"]))))
+            _raw_self_major = int(cfg_store.get_int(INI_SECTION, "mbdp_self_dp_major_threshold", abs(int(MBDP_DEFAULTS["mbdp_self_dp_major_threshold"]))))
             self.mbdp_self_dp_minor_threshold, _m1 = _dp_threshold_to_effective(_raw_self_minor)
             self.mbdp_self_dp_major_threshold, _m2 = _dp_threshold_to_effective(_raw_self_major)
 
@@ -4424,24 +4196,24 @@ try:
                     iv = iv - 100
                 return max(-60, min(10, iv))
 
-            _raw_self_target = int(ini_handler.read_int(INI_SECTION, "mbdp_self_morale_target_effective", int(MBDP_DEFAULTS["mbdp_self_morale_target_effective"])))
-            _raw_party_target = int(ini_handler.read_int(INI_SECTION, "mbdp_party_target_effective", int(MBDP_DEFAULTS["mbdp_party_target_effective"])))
+            _raw_self_target = int(cfg_store.get_int(INI_SECTION, "mbdp_self_morale_target_effective", int(MBDP_DEFAULTS["mbdp_self_morale_target_effective"])))
+            _raw_party_target = int(cfg_store.get_int(INI_SECTION, "mbdp_party_target_effective", int(MBDP_DEFAULTS["mbdp_party_target_effective"])))
             self.mbdp_self_morale_target_effective = _target_to_effective(_raw_self_target)
-            self.mbdp_self_min_morale_gain = max(0, min(10, int(ini_handler.read_int(INI_SECTION, "mbdp_self_min_morale_gain", int(MBDP_DEFAULTS["mbdp_self_min_morale_gain"])))))
+            self.mbdp_self_min_morale_gain = max(0, min(10, int(cfg_store.get_int(INI_SECTION, "mbdp_self_min_morale_gain", int(MBDP_DEFAULTS["mbdp_self_min_morale_gain"])))))
             self.mbdp_party_target_effective = _target_to_effective(_raw_party_target)
-            self.mbdp_strict_party_plus10 = ini_handler.read_bool(INI_SECTION, "mbdp_strict_party_plus10", bool(MBDP_DEFAULTS["mbdp_strict_party_plus10"]))
-            self.mbdp_party_min_members = max(2, min(8, int(ini_handler.read_int(INI_SECTION, "mbdp_party_min_members", int(MBDP_DEFAULTS["mbdp_party_min_members"])))))
-            self.mbdp_party_min_interval_ms = max(1000, int(ini_handler.read_int(INI_SECTION, "mbdp_party_min_interval_ms", int(MBDP_DEFAULTS["mbdp_party_min_interval_ms"]))))
-            self.mbdp_party_min_total_gain_5 = max(0, min(60, int(ini_handler.read_int(INI_SECTION, "mbdp_party_min_total_gain_5", int(MBDP_DEFAULTS["mbdp_party_min_total_gain_5"])))))
-            self.mbdp_party_min_total_gain_10 = max(0, min(120, int(ini_handler.read_int(INI_SECTION, "mbdp_party_min_total_gain_10", int(MBDP_DEFAULTS["mbdp_party_min_total_gain_10"])))))
-            _raw_party_light = int(ini_handler.read_int(INI_SECTION, "mbdp_party_light_dp_threshold", abs(int(MBDP_DEFAULTS["mbdp_party_light_dp_threshold"]))))
-            _raw_party_heavy = int(ini_handler.read_int(INI_SECTION, "mbdp_party_heavy_dp_threshold", abs(int(MBDP_DEFAULTS["mbdp_party_heavy_dp_threshold"]))))
-            _raw_party_emergency = int(ini_handler.read_int(INI_SECTION, "mbdp_powerstone_dp_threshold", abs(int(MBDP_DEFAULTS["mbdp_powerstone_dp_threshold"]))))
+            self.mbdp_strict_party_plus10 = cfg_store.get_bool(INI_SECTION, "mbdp_strict_party_plus10", bool(MBDP_DEFAULTS["mbdp_strict_party_plus10"]))
+            self.mbdp_party_min_members = max(2, min(8, int(cfg_store.get_int(INI_SECTION, "mbdp_party_min_members", int(MBDP_DEFAULTS["mbdp_party_min_members"])))))
+            self.mbdp_party_min_interval_ms = max(1000, int(cfg_store.get_int(INI_SECTION, "mbdp_party_min_interval_ms", int(MBDP_DEFAULTS["mbdp_party_min_interval_ms"]))))
+            self.mbdp_party_min_total_gain_5 = max(0, min(60, int(cfg_store.get_int(INI_SECTION, "mbdp_party_min_total_gain_5", int(MBDP_DEFAULTS["mbdp_party_min_total_gain_5"])))))
+            self.mbdp_party_min_total_gain_10 = max(0, min(120, int(cfg_store.get_int(INI_SECTION, "mbdp_party_min_total_gain_10", int(MBDP_DEFAULTS["mbdp_party_min_total_gain_10"])))))
+            _raw_party_light = int(cfg_store.get_int(INI_SECTION, "mbdp_party_light_dp_threshold", abs(int(MBDP_DEFAULTS["mbdp_party_light_dp_threshold"]))))
+            _raw_party_heavy = int(cfg_store.get_int(INI_SECTION, "mbdp_party_heavy_dp_threshold", abs(int(MBDP_DEFAULTS["mbdp_party_heavy_dp_threshold"]))))
+            _raw_party_emergency = int(cfg_store.get_int(INI_SECTION, "mbdp_powerstone_dp_threshold", abs(int(MBDP_DEFAULTS["mbdp_powerstone_dp_threshold"]))))
             self.mbdp_party_light_dp_threshold, _m3 = _dp_threshold_to_effective(_raw_party_light)
             self.mbdp_party_heavy_dp_threshold, _m4 = _dp_threshold_to_effective(_raw_party_heavy)
             self.mbdp_powerstone_dp_threshold, _m5 = _dp_threshold_to_effective(_raw_party_emergency)
-            self.mbdp_prefer_seal_for_recharge = ini_handler.read_bool(INI_SECTION, "mbdp_prefer_seal_for_recharge", bool(MBDP_DEFAULTS["mbdp_prefer_seal_for_recharge"]))
-            self.force_team_morale_value = max(-60, min(10, int(ini_handler.read_int(INI_SECTION, "force_team_morale_value", int(MBDP_DEFAULTS["force_team_morale_value"])))))
+            self.mbdp_prefer_seal_for_recharge = cfg_store.get_bool(INI_SECTION, "mbdp_prefer_seal_for_recharge", bool(MBDP_DEFAULTS["mbdp_prefer_seal_for_recharge"]))
+            self.force_team_morale_value = max(-60, min(10, int(cfg_store.get_int(INI_SECTION, "force_team_morale_value", int(MBDP_DEFAULTS["force_team_morale_value"])))))
             self._mbdp_targets_migrated = (
                 (_raw_self_target != self.mbdp_self_morale_target_effective)
                 or (_raw_party_target != self.mbdp_party_target_effective)
@@ -4452,31 +4224,31 @@ try:
             self.alcohol_enabled_items = {}
             for a in ALCOHOL_ITEMS:
                 k = a["key"]
-                self.alcohol_selected[k] = ini_handler.read_bool(INI_SECTION, f"alcohol_selected_{k}", False)
-                self.alcohol_enabled_items[k] = ini_handler.read_bool(INI_SECTION, f"alcohol_enabled_{k}", False)
-                self.restock_enabled_items[k] = ini_handler.read_bool(INI_SECTION, f"restock_enabled_{k}", False)
+                self.alcohol_selected[k] = cfg_store.get_bool(INI_SECTION, f"alcohol_selected_{k}", False)
+                self.alcohol_enabled_items[k] = cfg_store.get_bool(INI_SECTION, f"alcohol_enabled_{k}", False)
+                self.restock_enabled_items[k] = cfg_store.get_bool(INI_SECTION, f"restock_enabled_{k}", False)
                 default_target = int(VAULT_RESTOCK_TARGET_QTY) if bool(self.alcohol_selected.get(k, False)) and bool(self.restock_enabled_items.get(k, False)) else 0
-                raw_target = int(ini_handler.read_int(INI_SECTION, f"restock_target_{k}", default_target))
+                raw_target = int(cfg_store.get_int(INI_SECTION, f"restock_target_{k}", default_target))
                 self.restock_targets[k] = max(0, min(2500, raw_target))
 
             for s in SPECIAL_RESTOCK_ITEMS:
                 k = str(s.get("key", "") or "")
                 if not k:
                     continue
-                self.restock_enabled_items[k] = ini_handler.read_bool(INI_SECTION, f"restock_enabled_{k}", False)
+                self.restock_enabled_items[k] = cfg_store.get_bool(INI_SECTION, f"restock_enabled_{k}", False)
                 default_target = int(VAULT_RESTOCK_TARGET_QTY) if bool(self.restock_enabled_items.get(k, False)) else 0
-                raw_target = int(ini_handler.read_int(INI_SECTION, f"restock_target_{k}", default_target))
+                raw_target = int(cfg_store.get_int(INI_SECTION, f"restock_target_{k}", default_target))
                 self.restock_targets[k] = max(0, min(2500, raw_target))
 
             # Team / multibox settings
-            self.team_broadcast = ini_handler.read_bool(INI_SECTION, "team_broadcast", False)
-            self.team_consume_opt_in = ini_handler.read_bool(INI_SECTION, "team_consume_opt_in", False)
-            self.experimental_team_flag_sync = ini_handler.read_bool(
+            self.team_broadcast = cfg_store.get_bool(INI_SECTION, "team_broadcast", False)
+            self.team_consume_opt_in = cfg_store.get_bool(INI_SECTION, "team_consume_opt_in", False)
+            self.experimental_team_flag_sync = cfg_store.get_bool(
                 INI_SECTION,
                 "experimental_team_flag_sync",
                 bool(EXPERIMENTAL_TEAM_FLAG_SYNC_DEFAULT),
             )
-            self.experimental_mainloop_refresh_queue = ini_handler.read_bool(
+            self.experimental_mainloop_refresh_queue = cfg_store.get_bool(
                 INI_SECTION,
                 "experimental_mainloop_refresh_queue",
                 bool(EXPERIMENTAL_MAINLOOP_REFRESH_QUEUE_DEFAULT),
@@ -4485,9 +4257,9 @@ try:
             # Backfill newly introduced experimental flags into existing INIs so
             # users/admins can see explicit values without manual edits.
             _experimental_defaults_backfilled = False
-            if not _ini_key_exists(ini_handler, INI_SECTION, "experimental_team_flag_sync"):
+            if not _ini_key_exists(cfg_store, INI_SECTION, "experimental_team_flag_sync"):
                 _experimental_defaults_backfilled = True
-            if not _ini_key_exists(ini_handler, INI_SECTION, "experimental_mainloop_refresh_queue"):
+            if not _ini_key_exists(cfg_store, INI_SECTION, "experimental_mainloop_refresh_queue"):
                 _experimental_defaults_backfilled = True
 
             self._dirty = bool(getattr(self, "_mbdp_targets_migrated", False))
@@ -4498,7 +4270,7 @@ try:
             self._save_timer.Stop()
 
             try:
-                _migrate_account_local_profiles_to_shared_library_if_needed(ini_handler)
+                _migrate_account_local_profiles_to_shared_library_if_needed(cfg_store)
             except Exception as e:
                 ConsoleLog(BOT_NAME, f"Shared Pycons profile migration failed: {e}", Console.MessageType.Warning)
 
@@ -4512,13 +4284,10 @@ try:
             if not self._dirty:
                 return
 
-            ini_handler = _get_ini_handler()
-            config = ini_handler.reload()
-            if not config.has_section(INI_SECTION):
-                config.add_section(INI_SECTION)
+            cfg_store = _pycons_settings()
 
             def set_key(key: str, value):
-                config.set(INI_SECTION, str(key), str(value))
+                cfg_store.set(INI_SECTION, str(key), str(value))
 
             set_key("debug_logging", bool(self.debug_logging))
             set_key("interval_ms", int(self.interval_ms))
@@ -4692,7 +4461,6 @@ try:
             for k, v in self.enabled.items():
                 set_key(f"enabled_{k}", bool(v))
 
-            ini_handler.save(config)
             self._dirty = False
 
     # Config will be lazy-loaded on first main() call to ensure account email is available
@@ -5296,48 +5064,29 @@ try:
         cfg.save_if_dirty_throttled(0)
 
         try:
-            ini_handler = _get_ini_handler()
-            config = ini_handler.reload()
-            if config.has_section(INI_SECTION):
-                config.set(INI_SECTION, PYCONS_SYNC_SELECTION_ENABLED_STATE_ONCE_KEY, "False")
-                ini_handler.save(config)
+            cfg_store = _pycons_settings()
+            if cfg_store.keys(INI_SECTION):
+                cfg_store.set(INI_SECTION, PYCONS_SYNC_SELECTION_ENABLED_STATE_ONCE_KEY, "False")
         except Exception:
             pass
         return True
 
-    def _force_bind_ini_handler_to_account() -> bool:
-        global _ini_handler_cache, _ini_path_cache, _ini_generic_cached_with_email_logged
-        try:
-            account_email = str(Player.GetAccountEmail() or "").strip()
-        except Exception:
-            account_email = ""
-        if not account_email:
+    def _bind_config_to_current_account() -> bool:
+        global _bound_account_email
+        account_email = _current_account_email()
+        if not account_email or account_email == _bound_account_email:
             return False
-
-        new_path = _resolve_account_ini_path(account_email, migrate_legacy=True, log_migration=False)
-        if _norm_path_lower(new_path) == _norm_path_lower(_ini_path_cache):
-            return False
-
-        try:
-            parent_dir = os.path.dirname(str(new_path or ""))
-            if parent_dir:
-                os.makedirs(parent_dir, exist_ok=True)
-        except Exception:
-            pass
-
-        _ini_path_cache = new_path
-        _ini_handler_cache = _SettingsBackedIni(_PYCONS_ACCOUNT_CONFIG_NAME, "account")
-        _ini_generic_cached_with_email_logged = False
+        _bound_account_email = account_email
         return True
 
     def pycons_reload_config_from_disk(reason: str = "") -> tuple[bool, str]:
         global cfg
         try:
-            _force_bind_ini_handler_to_account()
+            _bind_config_to_current_account()
             # Native Settings is in-memory; force a re-read so a cross-account apply
             # (another client wrote our file) is actually picked up.
             try:
-                _get_ini_handler().reload()
+                _pycons_settings().reload()
             except Exception:
                 pass
             cfg = Config()
@@ -8365,10 +8114,8 @@ try:
     def _pycons_write_profile_to_account(account_email: str, profile_payload: dict[str, Any], profile_name: str) -> str:
         # Build the profile's section values in-memory (no configparser), then apply
         # to the target account's native Settings doc. No raw cross-account file write.
-        sink = _DictSection()
-        _apply_profile_payload_to_live_config(sink, profile_payload, profile_name=profile_name)
-        from Py4GWCoreLib.py4gwcorelib_src.Settings import Settings
-        Settings(_PYCONS_ACCOUNT_CONFIG_NAME, "account").apply_section_to_account(INI_SECTION, sink.values, account_email)
+        values = _profile_payload_live_values(profile_payload, profile_name=profile_name)
+        _pycons_settings().apply_section_to_account(INI_SECTION, values, account_email)
         return account_email
 
     def _pycons_sync_send_reload_request(account_email: str, request_id: str) -> bool:
@@ -12944,8 +12691,8 @@ try:
             cfg.mark_dirty()
             # Immediately write broadcast setting (don't wait for throttle)
             try:
-                ini_handler = _get_ini_handler()
-                ini_handler.write_key(INI_SECTION, "team_broadcast", str(bool(v)))
+                cfg_store = _pycons_settings()
+                cfg_store.set(INI_SECTION, "team_broadcast", str(bool(v)))
                 _log(f"Team broadcast setting changed to: {bool(v)}", Console.MessageType.Info)
             except Exception as e:
                 _debug(f"Failed to write team_broadcast: {e}", Console.MessageType.Warning)
@@ -12961,8 +12708,8 @@ try:
             cfg.mark_dirty()
             # Immediately write opt-in setting (don't wait for throttle)
             try:
-                ini_handler = _get_ini_handler()
-                ini_handler.write_key(INI_SECTION, "team_consume_opt_in", str(bool(v)))
+                cfg_store = _pycons_settings()
+                cfg_store.set(INI_SECTION, "team_consume_opt_in", str(bool(v)))
                 _log(f"Team participation setting changed to: {bool(v)}.", Console.MessageType.Info)
             except Exception as e:
                 _debug(f"Failed to write team_consume_opt_in: {e}", Console.MessageType.Warning)
@@ -14466,7 +14213,7 @@ try:
             _runtime_sync_from_cfg_full()
             _clear_one_shot_synced_enabled_defaults_if_needed()
         else:
-            _maybe_rebind_cfg_from_generic_ini()
+            _maybe_rebind_cfg_to_account()
 
         # Refresh inventory on first load to show quantities immediately
         if _first_main_call:
