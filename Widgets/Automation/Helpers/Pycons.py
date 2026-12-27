@@ -101,7 +101,7 @@ _PYCONS_ACCOUNT_CONFIG_NAME = "Widgets/Pycons/Pycons.Config.ini"
 
 
 try:
-    from typing import Any, NamedTuple, cast
+    from typing import Any, Callable, NamedTuple, cast
     import hashlib
     import re
     import unicodedata
@@ -127,6 +127,7 @@ try:
     )
     from Py4GWCoreLib.py4gwcorelib_src.Settings import Settings  # NEW: persisted windows
     from Py4GWCoreLib.routines_src.behaviourtrees_src.consumables import BTConsumables
+    from Py4GWCoreLib.py4gwcorelib_src.BehaviorTree import BehaviorTree
     import threading
 
     BOT_NAME = "Pycons"
@@ -218,8 +219,6 @@ try:
 
     # Brief cache so multiple "due" items don't rescan bags back-to-back
     INVENTORY_CACHE_MS = 1500
-    BROADCAST_KEEPALIVE_MS = 5000
-    CONSET_REMOTE_EFFECT_WAIT_MS = 1200
     TEAM_SETTINGS_CACHE_MS = 3000
     MBDP_SELF_TARGET_SETTLE_MS = 1200
     MBDP_CONTROL_PROTOCOL_VERSION = 1
@@ -4600,14 +4599,9 @@ try:
     aftercast_timer.Stop()
 
     internal_timers = {}
-    _skill_id_cache = {}
-    _skill_name_cache = {}
-    _skill_retry_timer = {}
     _warn_timer = {}
     _blocked_actions = {}
     _last_used_ms = {}
-    _last_broadcast_ms = {}
-    _conset_remote_fallback_state = {}
     _team_flags_cache = {}
     _resurrection_skill_ids_cache = None
     _resurrection_skill_match_cache = {}
@@ -4660,9 +4654,6 @@ try:
 
     def _timer_for(key: str) -> Timer:
         return _get_or_create_stopped_timer(internal_timers, key)
-
-    def _retry_timer_for(key: str) -> Timer:
-        return _get_or_create_stopped_timer(_skill_retry_timer, key)
 
     def _warn_timer_for(key: str) -> Timer:
         return _get_or_create_stopped_timer(_warn_timer, key)
@@ -5420,37 +5411,6 @@ try:
             add(nm + "_effect")
 
         return out
-
-    def _resolve_effect_id_for(key: str, spec: dict) -> int:
-        explicit_effect_id = int(spec.get("effect_id", 0) or 0)
-        if explicit_effect_id > 0:
-            _skill_id_cache[key] = int(explicit_effect_id)
-            return int(explicit_effect_id)
-
-        cached = int(_skill_id_cache.get(key, 0))
-        if cached > 0:
-            return cached
-
-        rt = _retry_timer_for(key)
-        if not (rt.IsStopped() or rt.HasElapsed(2500)):
-            return 0
-        rt.Start()
-
-        skills = spec.get("skills") or []
-        for base in skills:
-            for cand in _skill_candidates(base):
-                try:
-                    sid = int(GLOBAL_CACHE.Skill.GetID(cand))
-                except Exception:
-                    sid = 0
-                if sid > 0:
-                    _skill_id_cache[key] = sid
-                    _skill_name_cache[key] = str(cand)
-                    return sid
-
-        _skill_id_cache[key] = 0
-        _skill_name_cache[key] = str(skills[0]) if skills else ""
-        return 0
 
     def _has_effect(effect_id: int) -> bool:
         if effect_id <= 0:
@@ -7408,153 +7368,6 @@ try:
             _mbdp_control_refresh_lease()
         _mbdp_control_broadcast_tick()
 
-    def _get_conset_fallback_recipients():
-        recipients, reason = _get_team_broadcast_recipients()
-        if not recipients:
-            return [], reason
-
-        def sort_key(email: str):
-            try:
-                acc = GLOBAL_CACHE.ShMem.GetAccountDataFromEmail(str(email or ""))
-            except Exception:
-                acc = None
-            return (
-                _acc_party_position(acc) if acc is not None else 9999,
-                str(_acc_name(acc) if acc is not None else "").lower(),
-                str(email or "").lower(),
-            )
-
-        return sorted(list(dict.fromkeys(str(email) for email in recipients if str(email or ""))), key=sort_key), reason
-
-    def _clear_conset_remote_fallback_state(key: str):
-        _conset_remote_fallback_state.pop(str(key or ""), None)
-
-    def _send_conset_remote_use(
-        key: str,
-        label: str,
-        model_id: int,
-        effect_id: int,
-        receiver_email: str,
-    ) -> bool:
-        try:
-            sender = str(Player.GetAccountEmail() or "")
-            receiver = str(receiver_email or "")
-            if not sender or not receiver or receiver == sender:
-                return False
-            message_index = GLOBAL_CACHE.ShMem.SendMessage(
-                sender,
-                receiver,
-                SharedCommandType.UseItem,
-                (float(model_id), 1.0, float(effect_id), 0.0),
-            )
-            if int(message_index) == -1:
-                _debug(f"Conset fallback: could not ask {receiver} to use {label}.", Console.MessageType.Warning)
-                return False
-            _debug(f"Conset fallback: asked {receiver} to use {label}; waiting for the party effect.")
-            return True
-        except Exception as e:
-            _debug(f"Conset fallback send failed for {label}: {e}", Console.MessageType.Warning)
-            return False
-
-    def _try_conset_remote_fallback(
-        key: str,
-        spec: dict,
-        model_id: int,
-        effect_id: int,
-        timer: Timer,
-    ) -> bool:
-        key = str(key or "")
-        if not _is_conset_key(key):
-            return False
-
-        label = str(spec.get("label", key) or key)
-        model_id = int(model_id or 0)
-        effect_id = int(effect_id or 0)
-
-        if _has_effect(effect_id):
-            _clear_conset_remote_fallback_state(key)
-            return False
-
-        if not bool(cfg.team_broadcast):
-            _clear_conset_remote_fallback_state(key)
-            return False
-
-        if model_id <= 0:
-            _clear_conset_remote_fallback_state(key)
-            return False
-
-        if effect_id <= 0:
-            _clear_conset_remote_fallback_state(key)
-            wt = _warn_timer_for(f"conset_missing_effect_id_{key}")
-            if wt.IsStopped() or wt.HasElapsed(8000):
-                wt.Start()
-                _record_blocked_action(f"conset_missing_effect_id_{key}", f"{label}: effect id unavailable")
-                _debug(f"Skipping remote fallback for {label}: effect id is unavailable.", Console.MessageType.Warning)
-            return False
-
-        recipients, reason = _get_conset_fallback_recipients()
-        if not recipients:
-            _clear_conset_remote_fallback_state(key)
-            return False
-
-        state = _conset_remote_fallback_state.get(key)
-        if (
-            not isinstance(state, dict)
-            or int(state.get("model_id", 0) or 0) != model_id
-            or int(state.get("effect_id", 0) or 0) != effect_id
-        ):
-            state = {
-                "model_id": int(model_id),
-                "effect_id": int(effect_id),
-                "recipients": list(recipients),
-                "next_index": 0,
-                "waiting_for": "",
-                "sent_ms": 0,
-            }
-            _conset_remote_fallback_state[key] = state
-            _debug(
-                f"Conset fallback: {label} is not in local inventory; "
-                f"trying opted-in accounts one at a time ({reason})."
-            )
-        elif not str(state.get("waiting_for", "") or ""):
-            state["recipients"] = list(recipients)
-            state["next_index"] = min(int(state.get("next_index", 0) or 0), len(recipients))
-
-        now = _now_ms()
-        waiting_for = str(state.get("waiting_for", "") or "")
-        if waiting_for:
-            if _has_effect(effect_id):
-                _debug(f"Conset fallback: {label} effect appeared after trying {waiting_for}; stopping.")
-                _clear_conset_remote_fallback_state(key)
-                return False
-            sent_ms = int(state.get("sent_ms", 0) or 0)
-            if sent_ms > 0 and (now - sent_ms) < int(CONSET_REMOTE_EFFECT_WAIT_MS):
-                return True
-            _debug(f"Conset fallback: no {label} effect after trying {waiting_for}; trying the next account.")
-            state["waiting_for"] = ""
-            state["sent_ms"] = 0
-
-        recipients = list(state.get("recipients", []) or [])
-        next_index = int(state.get("next_index", 0) or 0)
-        while next_index < len(recipients):
-            receiver_email = str(recipients[next_index] or "")
-            state["next_index"] = int(next_index + 1)
-            next_index += 1
-            if not receiver_email:
-                continue
-            if _send_conset_remote_use(key, label, model_id, effect_id, receiver_email):
-                state["waiting_for"] = receiver_email
-                state["sent_ms"] = int(_now_ms())
-                return True
-
-        _debug(f"Conset fallback: no opted-in account produced {label}; stopping this cycle.")
-        _clear_conset_remote_fallback_state(key)
-        try:
-            timer.Start()
-        except Exception:
-            pass
-        return False
-
     def _broadcast_use(model_id: int, repeat: int = 1, effect_id: int = 0, recipients=None):
         try:
             if not bool(cfg.team_broadcast):
@@ -7598,50 +7411,6 @@ try:
                     _debug(f"UseItem broadcast send failed to {to_email}: {e}", Console.MessageType.Warning)
         except Exception as e:
             _debug(f"UseItem broadcast failed: {e}", Console.MessageType.Warning)
-
-    def _broadcast_enabled_request_without_local_item(
-        key: str,
-        spec: dict,
-        model_id: int,
-        effect_id: int,
-        timer: Timer,
-    ) -> bool:
-        if not bool(cfg.team_broadcast):
-            return False
-        if _is_conset_key(key):
-            return False
-        if _is_summoning_spec(spec) or bool(spec.get("suppress_team_broadcast", False)):
-            return False
-        if int(model_id or 0) <= 0:
-            return False
-
-        recipients, reason = _get_team_broadcast_recipients()
-        if not recipients:
-            return False
-
-        label = str(spec.get("label", key) or key)
-        _debug(
-            f"Broadcasting {label} request without local inventory; "
-            f"recipients={len(recipients)} reason={reason}."
-        )
-        _broadcast_use(int(model_id), 1, int(effect_id or 0), recipients=recipients)
-        timer.Start()
-        _last_broadcast_ms[str(key)] = _now_ms()
-        return True
-
-    def _broadcast_keepalive(key: str, model_id: int, effect_id: int):
-        if effect_id <= 0:
-            return
-        if _is_conset_key(key):
-            return
-        if not bool(cfg.team_broadcast):
-            return
-        now = _now_ms()
-        last = int(_last_broadcast_ms.get(key, 0) or 0)
-        if last > 0 and (now - last) < int(BROADCAST_KEEPALIVE_MS):
-            return
-        _last_broadcast_ms[key] = now
-        _broadcast_use(model_id, 1, effect_id)
 
     def _ordered_alcohol_candidates(cur_level: int, target_level: int, pool_keys: list) -> list[dict]:
         if not pool_keys:
@@ -10577,11 +10346,69 @@ try:
     # -------------------------
     # Tick: normal consumables
     # -------------------------
+    # Library trees behind the enabled items, built once per item and settings and ticked
+    # from the Pycons loop (the same pattern HeroAI uses).
+    _library_trees: dict[tuple, BehaviorTree] = {}
+    _summon_model_ids: list[int] = []
+    # Consets and Heroes' Trifecta affect the whole party: one carrier uses one copy.
+    PARTY_WIDE_KEYS = frozenset(CONSET_KEYS | {"heroes_trifecta"})
+
+    def _library_tree(key: tuple, build: Callable[[], BehaviorTree]) -> BehaviorTree:
+        tree = _library_trees.get(key)
+        if tree is None:
+            tree = build()
+            _library_trees[key] = tree
+        return tree
+
+    def _same_party_account_emails() -> tuple[str, ...]:
+        """This account first, then the party accounts on the same map instance."""
+        own_email = str(Player.GetAccountEmail() or "")
+        if not own_email:
+            return ()
+        try:
+            me = GLOBAL_CACHE.ShMem.GetAccountDataFromEmail(own_email)
+            map_data = getattr(getattr(me, "AgentData", None), "Map", None) if me else None
+            party_id = _acc_party_id(me) if me else 0
+            map_id = int(getattr(map_data, "MapID", 0) or 0) if map_data else 0
+            if party_id <= 0 or map_id <= 0:
+                return (own_email,)
+            party_accounts = GLOBAL_CACHE.ShMem.GetPlayersFromParty(
+                party_id,
+                map_id,
+                int(getattr(map_data, "Region", 0) or 0),
+                int(getattr(map_data, "District", 0) or 0),
+                int(getattr(map_data, "Language", 0) or 0),
+            ) or []
+        except Exception:
+            return (own_email,)
+        emails = [own_email] + [str(email) for email in (_acc_email(acc) for acc in party_accounts) if email]
+        return tuple(dict.fromkeys(emails))
+
+    def _summon_tree(own_email: str) -> BehaviorTree:
+        from Py4GWCoreLib.botting_tree_src.services import BottingTreeServicesMixin
+
+        return _library_tree(
+            ("summon", own_email),
+            lambda: BottingTreeServicesMixin.SummoningStonePartyServiceTree(
+                initial_grace_ms=0.0,
+                log=False,
+                only_emails=[own_email],
+                model_ids=lambda: list(_summon_model_ids),
+            ),
+        )
+
     def _tick_consume() -> bool:
         ok, keys, in_explorable = _consume_precheck()
         if not ok:
             return False
 
+        own_email = str(Player.GetAccountEmail() or "")
+        if not own_email:
+            return False
+        team_send = bool(cfg.team_broadcast)
+        upkeep_emails = _same_party_account_emails() if team_send else (own_email,)
+
+        summon_model_ids: list[int] = []
         for key in keys:
             spec = ALL_BY_KEY.get(key)
             if not spec:
@@ -10603,39 +10430,7 @@ try:
                 _record_movement_block(movement_category, str(spec.get("label", key) or key))
                 continue
 
-            if _is_summoning_spec(spec):
-                summon_block_reason = _summoning_block_reason(key, in_explorable)
-                if summon_block_reason:
-                    _record_summoning_block(key, str(spec.get("label", key) or key), summon_block_reason)
-                    continue
-
-            effect_id = _resolve_effect_id_for(key, spec)
-
-            if effect_id and _has_effect(effect_id):
-                if _is_conset_key(key):
-                    _clear_conset_remote_fallback_state(key)
-                    continue
-                model_id = int(spec.get("model_id", 0))
-                if model_id > 0:
-                    _broadcast_keepalive(key, model_id, effect_id)
-                continue
-            if effect_id <= 0 and _fallback_active(key, spec):
-                continue
-
-            if bool(spec.get("require_effect_id", False)) and effect_id <= 0:
-                wt = _warn_timer_for(key)
-                if wt.IsStopped() or wt.HasElapsed(8000):
-                    wt.Start()
-                    nm = _skill_name_cache.get(key, "") or (spec.get("skills") or [""])[0]
-                    _debug(f"Skipping {spec.get('label','(unknown)')}: could not resolve effect id (tried from '{nm}').", Console.MessageType.Warning)
-                continue
-
-            t = _timer_for(key)
-            cd = _cooldown_for_key(key, spec)
-            if not (t.IsStopped() or t.HasElapsed(int(cd))):
-                continue
-
-            model_id = int(spec.get("model_id", 0))
+            model_id = int(spec.get("model_id", 0) or 0)
             if model_id <= 0:
                 wt = _warn_timer_for(f"consume_modelid_missing_{key}")
                 if wt.IsStopped() or wt.HasElapsed(15000):
@@ -10647,39 +10442,38 @@ try:
                     _debug(f"Skipping {spec.get('label','(unknown)')}: model_id is 0 (missing ModelID entry?).", Console.MessageType.Warning)
                 continue
 
-            item_id = _find_item_id_by_model_id(model_id)
-            if _is_conset_key(key) and key in _conset_remote_fallback_state:
-                if _try_conset_remote_fallback(key, spec, model_id, effect_id, t):
-                    return True
-                if effect_id > 0 and _has_effect(effect_id):
+            if _is_summoning_spec(spec):
+                summon_block_reason = _summoning_block_reason(key, in_explorable)
+                if summon_block_reason:
+                    _record_summoning_block(key, str(spec.get("label", key) or key), summon_block_reason)
                     continue
-
-            if item_id <= 0:
-                if _is_conset_key(key):
-                    if _try_conset_remote_fallback(key, spec, model_id, effect_id, t):
-                        return True
-                    continue
-                if _broadcast_enabled_request_without_local_item(key, spec, model_id, effect_id, t):
-                    return True
+                summon_model_ids.append(model_id)
                 continue
 
-            _log(f"Using {spec['label']}.", Console.MessageType.Debug)
-            if _use_item_id(item_id, key):
-                t.Start()
-                aftercast_timer.Start()
-                _last_used_ms[key] = _now_ms()
-                if (
-                    not _is_conset_key(key)
-                    and not _is_summoning_spec(spec)
-                    and not bool(spec.get("suppress_team_broadcast", False))
-                ):
-                    try:
-                        _broadcast_use(model_id, 1, effect_id)
-                    except Exception:
-                        pass
-                # Force refresh inventory cache to show accurate count after consumption
-                _refresh_inventory_cache(force=True)
-                return True
+            check_interval_ms = int(_cooldown_for_key(key, spec))
+            if team_send and key in PARTY_WIDE_KEYS:
+                tree = _library_tree(
+                    ("party", model_id, check_interval_ms),
+                    lambda model_id=model_id, check_interval_ms=check_interval_ms: BTConsumables.Upkeep(
+                        model_id,
+                        single_carrier=True,
+                        check_interval_ms=check_interval_ms,
+                    ),
+                )
+            else:
+                tree = _library_tree(
+                    ("upkeep", model_id, upkeep_emails, check_interval_ms),
+                    lambda model_id=model_id, check_interval_ms=check_interval_ms: BTConsumables.Upkeep(
+                        model_id,
+                        only_emails=upkeep_emails,
+                        check_interval_ms=check_interval_ms,
+                    ),
+                )
+            tree.tick()
+
+        _summon_model_ids[:] = summon_model_ids
+        if summon_model_ids:
+            _summon_tree(own_email).tick()
 
         return False
 
