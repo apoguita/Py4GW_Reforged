@@ -28,7 +28,8 @@ class DervishSkills:
         skill.SkillType = SkillType.Form.value
         skill.TargetAllegiance = Skilltarget.Self.value
         skill.Nature = SkillNature.Buff.value
-        skill.Conditions.IsOutOfCombat = False
+        skill.Conditions.IsOutOfCombat = True
+        skill.Conditions.EnemiesInRange = True
         skill_data[skill.SkillID] = skill
 
         skill = CustomSkill()
@@ -36,7 +37,8 @@ class DervishSkills:
         skill.SkillType = SkillType.Form.value
         skill.TargetAllegiance = Skilltarget.Self.value
         skill.Nature = SkillNature.Buff.value
-        skill.Conditions.IsOutOfCombat = False
+        skill.Conditions.IsOutOfCombat = True
+        skill.Conditions.EnemiesInRange = True
         skill_data[skill.SkillID] = skill
 
         skill = CustomSkill()
@@ -44,7 +46,8 @@ class DervishSkills:
         skill.SkillType = SkillType.Form.value
         skill.TargetAllegiance = Skilltarget.Self.value
         skill.Nature = SkillNature.Buff.value
-        skill.Conditions.IsOutOfCombat = False
+        skill.Conditions.IsOutOfCombat = True
+        skill.Conditions.EnemiesInRange = True
         skill_data[skill.SkillID] = skill
 
         skill = CustomSkill()
@@ -52,7 +55,8 @@ class DervishSkills:
         skill.SkillType = SkillType.Form.value
         skill.TargetAllegiance = Skilltarget.Self.value
         skill.Nature = SkillNature.Buff.value
-        skill.Conditions.IsOutOfCombat = False
+        skill.Conditions.IsOutOfCombat = True
+        skill.Conditions.EnemiesInRange = True
         skill_data[skill.SkillID] = skill
 
         skill = CustomSkill()
@@ -60,7 +64,8 @@ class DervishSkills:
         skill.SkillType = SkillType.Form.value
         skill.TargetAllegiance = Skilltarget.Self.value
         skill.Nature = SkillNature.Buff.value
-        skill.Conditions.IsOutOfCombat = False
+        skill.Conditions.IsOutOfCombat = True
+        skill.Conditions.EnemiesInRange = True
         skill_data[skill.SkillID] = skill
 
         skill = CustomSkill()
@@ -146,7 +151,6 @@ class DervishSkills:
         skill.TargetAllegiance = Skilltarget.Self.value
         skill.Nature = SkillNature.Buff.value
         skill.Conditions.HasEnchantment = True
-        skill.Conditions.IsOutOfCombat = True
         skill_data[skill.SkillID] = skill
 
         skill = CustomSkill()
@@ -215,7 +219,6 @@ class DervishSkills:
         skill.SkillType = SkillType.Enchantment.value
         skill.TargetAllegiance = Skilltarget.Self.value
         skill.Nature = SkillNature.Buff.value
-        skill.Conditions.IsOutOfCombat = True
         skill_data[skill.SkillID] = skill
 
         #region EARTH_PRAYERS
@@ -269,7 +272,7 @@ class DervishSkills:
         skill.SkillID = GLOBAL_CACHE.Skill.GetID("Mirage_Cloak")
         skill.SkillType = SkillType.Enchantment.value
         skill.TargetAllegiance = Skilltarget.Self.value
-        skill.Nature = SkillNature.Buff.value
+        skill.Nature = SkillNature.CustomA.value
         skill_data[skill.SkillID] = skill
 
         skill = CustomSkill()
@@ -348,7 +351,7 @@ class DervishSkills:
         skill.SkillID = GLOBAL_CACHE.Skill.GetID("Vow_of_Strength")
         skill.SkillType = SkillType.Enchantment.value
         skill.TargetAllegiance = Skilltarget.Self.value
-        skill.Nature = SkillNature.Buff.value
+        skill.Nature = SkillNature.CustomA.value
         skill.Conditions.IsOutOfCombat = False
         skill_data[skill.SkillID] = skill
 
@@ -655,6 +658,13 @@ class DervishSkills:
         skill.Nature = SkillNature.Buff.value
         skill_data[skill.SkillID] = skill
 
+        PROTECTED_ENCHANTMENTS = frozenset ({
+            GLOBAL_CACHE.Skill.GetID("Vow_of_Strength"),
+            GLOBAL_CACHE.Skill.GetID("Mirage_Cloak"),
+            GLOBAL_CACHE.Skill.GetID("Aura_of_Holy_Might_kurzick"),
+            GLOBAL_CACHE.Skill.GetID("Aura_of_Holy_Might_luxon")
+        } - {0})
+
         # Bar-wide feeder policy: no fixed profession pair or eight-skill template.
         feeder = GLOBAL_CACHE.Skill.GetID("Pious_Renewal")
         if 0 < feeder < len(skill_data):
@@ -669,4 +679,4 @@ class DervishSkills:
             skill_id = GLOBAL_CACHE.Skill.GetID(name)
             if 0 < skill_id < len(skill_data):
                 skill_data[skill_id].EnchantmentOrder = EnchantmentOrderPolicy(
-                    feeder, "Dervish", require_newest=True, allow_ooc_when_newest=True)
+                    feeder,"Dervish",require_newest=False, allow_ooc_when_newest=True,protected_enchantments=PROTECTED_ENCHANTMENTS)
