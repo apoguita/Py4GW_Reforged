@@ -1076,13 +1076,29 @@ class Checks:
         @staticmethod
         def GetEnchantmentOrderState(policy: "EnchantmentOrderPolicy | None") -> tuple[bool, bool, bool]:
             """Return cast eligibility, recast permission, and OOC permission.
-
-            The configured rule applies only while its feeder skill is equipped.
+            The configured rule applies only while its skill is equipped.
+            Protected-enchantment rules apply independently of feeder availability.
             None preserves the existing behavior without reading native state.
             """
-            if policy is None or policy.effect_skill_id <= 0:
+            if policy is None:
                 return True, False, False
+
             from Py4GWCoreLib import GLOBAL_CACHE, Player
+
+            # Check protected enchantments before feeder validation.
+            if policy.protected_enchantments:
+                newest = Checks.Skills.GetNewestEnchantment(Player.GetAgentID(), policy.profession)
+
+                # Hold skills if enchantment order cannot be determined.
+                if newest is None:
+                    return False, False, False
+
+                if newest in policy.protected_enchantments:
+                    return False, False, False
+
+            if policy.effect_skill_id <= 0:
+                return True, False, False
+
             get_slot = cast(_EnchantmentSkillbarLike, GLOBAL_CACHE.SkillBar).GetSkillIDBySlot
             equipped = any(
                 get_slot(slot) == policy.effect_skill_id

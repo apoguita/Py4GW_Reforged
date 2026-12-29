@@ -157,15 +157,16 @@ class PVESkills:
         skill.SkillID = GLOBAL_CACHE.Skill.GetID("Aura_of_Holy_Might_kurzick")
         skill.SkillType = SkillType.Enchantment.value
         skill.TargetAllegiance = Skilltarget.Self.value
-        skill.Nature = SkillNature.Buff.value
+        skill.Nature = SkillNature.CustomA.value
         skill.Conditions.IsOutOfCombat = False
+        skill.Conditions.CloseToAggro = True
         skill_data[skill.SkillID] = skill
 
         skill = CustomSkill()
         skill.SkillID = GLOBAL_CACHE.Skill.GetID("Aura_of_Holy_Might_luxon")
         skill.SkillType = SkillType.Enchantment.value
         skill.TargetAllegiance = Skilltarget.Self.value
-        skill.Nature = SkillNature.Buff.value
+        skill.Nature = SkillNature.CustomA.value
         skill.Conditions.IsOutOfCombat = False
         skill_data[skill.SkillID] = skill
 

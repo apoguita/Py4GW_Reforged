@@ -13,6 +13,7 @@ class EnchantmentOrderPolicy:
     require_newest: bool = False
     refresh_when_covered: bool = False
     allow_ooc_when_newest: bool = False
+    protected_enchantments: "frozenset[int]" = frozenset()
 
 
 class CastConditions:
