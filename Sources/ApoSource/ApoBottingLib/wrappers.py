@@ -1,8 +1,12 @@
+from dataclasses import dataclass
+import math
+import time
+
 from Py4GWCoreLib.routines_src.behaviourtrees_src.movement import BTMovement
 from collections.abc import Callable
 from collections.abc import Mapping
 from collections.abc import Sequence as SequenceABC
-from typing import cast
+from typing import Any, cast
 import PySystem
 from .helpers import _capture_current_target
 from .helpers import _coerce_vanquish_step
@@ -2926,6 +2930,444 @@ class Questmode():
     Complete = "complete"
     Step = "step"
     Skip = "skip"
+
+
+@dataclass(frozen=True)
+class QuestMarkerTarget:
+    quest_id: int
+    map_id: int
+    x: float
+    y: float
+
+
+_QUEST_MARKER_POLL_INTERVAL_MS = 250.0
+_QUEST_MARKER_REFRESH_GRACE_MS = 300.0
+_QUEST_MARKER_COORD_EPSILON = 0.5
+_QUEST_MAP_SETTLE_MS = 1_500.0
+_QUEST_MOVE_RETRY_BACKOFF_MS = 500.0
+_QUEST_MOVE_RETRY_WINDOW_MS = 10_000.0
+
+
+def _normalize_quest_marker_coords(marker_x: Any, marker_y: Any) -> tuple[float, float] | None:
+    try:
+        x = float(marker_x)
+        y = float(marker_y)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(x) or not math.isfinite(y):
+        return None
+    if (x == 0.0 and y == 0.0) or x == 2147483648.0 or y == 2147483648.0:
+        return None
+    if x > 2147483647.0:
+        x -= 4294967296.0
+    if y > 2147483647.0:
+        y -= 4294967296.0
+    return x, y
+
+
+def GetQuestMarker(quest_id: int | None = None) -> QuestMarkerTarget | None:
+    """Return the active or requested quest's marker for the current map."""
+    from Py4GWCoreLib.Map import Map
+    from Py4GWCoreLib.Quest import Quest
+
+    try:
+        qid = int(Quest.GetActiveQuest() or 0) if quest_id is None else int(quest_id)
+        if qid <= 0:
+            return None
+        data = Quest.GetQuestData(qid)
+        if data is None:
+            return None
+        coords = _normalize_quest_marker_coords(
+            getattr(data, "marker_x", None),
+            getattr(data, "marker_y", None),
+        )
+        if coords is None:
+            return None
+        map_id = int(Map.GetMapID() or 0)
+        if map_id <= 0:
+            return None
+        return QuestMarkerTarget(qid, map_id, coords[0], coords[1])
+    except Exception:
+        return None
+
+
+class _QuestMarkerNavigator:
+    """State machine behind MoveToQuestMarker; dependencies are injected for offline tests."""
+
+    def __init__(
+        self,
+        *,
+        requested_quest_id: int | None,
+        tolerance: float,
+        max_map_hops: int,
+        marker_timeout_ms: int,
+        arrival_settle_ms: int,
+        log: bool,
+        resolve_quest_id: Callable[[], int],
+        is_completed: Callable[[int], bool],
+        read_marker: Callable[[int], QuestMarkerTarget | None],
+        get_destination_map_id: Callable[[int], int],
+        maps_match: Callable[[int, int], bool],
+        request_update: Callable[[int], object],
+        map_ready: Callable[[], bool],
+        get_map_id: Callable[[], int],
+        move_builder: Callable[[QuestMarkerTarget], BehaviorTree],
+        now_ms: Callable[[], float],
+    ) -> None:
+        self._requested_quest_id = requested_quest_id
+        self._max_map_hops = int(max_map_hops)
+        self._marker_timeout_ms = float(marker_timeout_ms)
+        self._arrival_settle_ms = float(arrival_settle_ms)
+        self._log_enabled = bool(log)
+        self._resolve_quest_id = resolve_quest_id
+        self._is_completed = is_completed
+        self._read_marker = read_marker
+        self._get_destination_map_id = get_destination_map_id
+        self._maps_match = maps_match
+        self._request_update = request_update
+        self._map_ready = map_ready
+        self._get_map_id = get_map_id
+        self._move_builder = move_builder
+        self._now_ms = now_ms
+        self.reset()
+
+    def reset(self) -> None:
+        old_child = getattr(self, "_child", None)
+        if old_child is not None:
+            old_child.reset()
+        self._terminal: BehaviorTree.NodeState | None = None
+        self._started_ms: float | None = None
+        self._quest_id = 0
+        self._map_id = 0
+        self._state = "new"
+        self._marker: QuestMarkerTarget | None = None
+        self._child: BehaviorTree | None = None
+        self._wait_started_ms = 0.0
+        self._refresh_ready_at_ms = 0.0
+        self._move_ready_at_ms = 0.0
+        self._move_retry_started_ms: float | None = None
+        self._move_retry_at_ms = 0.0
+        self._move_retry_count = 0
+        self._arrived_ms = 0.0
+        self._last_poll_ms: float | None = None
+        self._hops = 0
+
+    def _log(self, message: str, warning: bool = False) -> None:
+        if not self._log_enabled:
+            return
+        message_type = PySystem.Console.MessageType.Warning if warning else PySystem.Console.MessageType.Info
+        PySystem.Console.Log("MoveToQuestMarker", message, message_type)
+
+    def _publish(self, blackboard: dict, status: str) -> None:
+        blackboard["quest_marker_quest_id"] = self._quest_id
+        blackboard["quest_marker_map_id"] = self._map_id
+        blackboard["quest_marker_x"] = self._marker.x if self._marker is not None else None
+        blackboard["quest_marker_y"] = self._marker.y if self._marker is not None else None
+        blackboard["quest_marker_hops"] = self._hops
+        blackboard["quest_marker_move_retries"] = self._move_retry_count
+        blackboard["quest_marker_status"] = status
+
+    def _finish(self, blackboard: dict, state: BehaviorTree.NodeState, status: str, warning: bool = False) -> BehaviorTree.NodeState:
+        self._terminal = state
+        self._publish(blackboard, status)
+        self._log(f"finished with {status} on map {self._map_id} after {self._hops} map hop(s).", warning)
+        return state
+
+    def _completed(self) -> bool:
+        try:
+            return bool(self._is_completed(self._quest_id))
+        except Exception:
+            return False
+
+    def _request(self, blackboard: dict) -> None:
+        try:
+            self._request_update(self._quest_id)
+        except Exception as exc:
+            self._log(f"marker update request failed: {exc!r}", True)
+            blackboard["quest_marker_request_error"] = repr(exc)
+
+    def _drop_child(self) -> None:
+        if self._child is not None:
+            self._child.reset()
+            self._child = None
+
+    def _install_marker(self, blackboard: dict, target: QuestMarkerTarget) -> None:
+        self._drop_child()
+        self._marker = target
+        self._move_retry_started_ms = None
+        self._move_retry_at_ms = 0.0
+        self._move_retry_count = 0
+        self._child = self._move_builder(target)
+        self._publish(blackboard, "moving")
+        self._log(f"moving on map {target.map_id} to ({target.x:.1f}, {target.y:.1f}).")
+
+    def _read_current_marker(self, now: float) -> QuestMarkerTarget | None:
+        if now < self._refresh_ready_at_ms:
+            return None
+        if self._last_poll_ms is not None and now - self._last_poll_ms < _QUEST_MARKER_POLL_INTERVAL_MS:
+            return None
+        self._last_poll_ms = now
+        try:
+            target = self._read_marker(self._quest_id)
+        except Exception:
+            return None
+        if target is None or int(target.quest_id) != self._quest_id or int(target.map_id) != self._map_id:
+            return None
+        coords = _normalize_quest_marker_coords(target.x, target.y)
+        if coords is None:
+            return None
+        return QuestMarkerTarget(self._quest_id, self._map_id, coords[0], coords[1])
+
+    @staticmethod
+    def _same_marker(left: QuestMarkerTarget, right: QuestMarkerTarget) -> bool:
+        return (
+            left.map_id == right.map_id
+            and abs(left.x - right.x) <= _QUEST_MARKER_COORD_EPSILON
+            and abs(left.y - right.y) <= _QUEST_MARKER_COORD_EPSILON
+        )
+
+    def _destination_map_id(self) -> int:
+        try:
+            return int(self._get_destination_map_id(self._quest_id) or 0)
+        except Exception:
+            return 0
+
+    def tick(self, blackboard: dict) -> BehaviorTree.NodeState:
+        if self._terminal is not None:
+            return self._terminal
+
+        running = BehaviorTree.NodeState.RUNNING
+        now = float(self._now_ms())
+        if self._started_ms is None:
+            self._started_ms = now
+            try:
+                qid = (
+                    int(self._requested_quest_id)
+                    if self._requested_quest_id is not None
+                    else int(self._resolve_quest_id() or 0)
+                )
+            except Exception:
+                qid = 0
+            self._quest_id = qid
+            if qid <= 0:
+                return self._finish(blackboard, BehaviorTree.NodeState.FAILURE, "no_active_quest", True)
+            self._state = "reading"
+            self._wait_started_ms = now
+            self._refresh_ready_at_ms = now
+            self._move_ready_at_ms = now
+            self._request(blackboard)
+            self._publish(blackboard, "waiting_marker")
+
+        try:
+            if not self._map_ready():
+                return running
+            map_id = int(self._get_map_id() or 0)
+        except Exception:
+            map_id = 0
+        if map_id <= 0:
+            return running
+
+        if self._map_id == 0:
+            self._map_id = map_id
+        elif map_id != self._map_id:
+            self._map_id = map_id
+            self._hops += 1
+            self._drop_child()
+            self._marker = None
+            self._state = "reading"
+            self._wait_started_ms = now
+            self._refresh_ready_at_ms = now + _QUEST_MARKER_REFRESH_GRACE_MS
+            self._move_ready_at_ms = now + _QUEST_MAP_SETTLE_MS
+            self._move_retry_started_ms = None
+            self._move_retry_at_ms = 0.0
+            self._move_retry_count = 0
+            self._arrived_ms = 0.0
+            self._last_poll_ms = None
+            if self._hops > self._max_map_hops:
+                return self._finish(blackboard, BehaviorTree.NodeState.FAILURE, "max_map_hops", True)
+            self._request(blackboard)
+            self._publish(blackboard, "waiting_marker")
+            self._log(f"map changed to {self._map_id}; refreshing the quest marker (hop {self._hops}).")
+            return running
+
+        if self._state == "reading":
+            target = self._read_current_marker(now)
+            if target is not None:
+                if now < self._move_ready_at_ms:
+                    self._marker = target
+                    self._state = "map_settle"
+                    self._publish(blackboard, "waiting_map_settle")
+                else:
+                    self._install_marker(blackboard, target)
+                    self._state = "moving"
+                return running
+            if now - self._wait_started_ms >= self._marker_timeout_ms:
+                if self._completed():
+                    return self._finish(blackboard, BehaviorTree.NodeState.SUCCESS, "completed_without_marker")
+                return self._finish(blackboard, BehaviorTree.NodeState.FAILURE, "marker_timeout", True)
+            return running
+
+        if self._state == "map_settle":
+            if now < self._move_ready_at_ms:
+                return running
+            target = self._read_current_marker(now) or self._marker
+            if target is None:
+                self._state = "reading"
+                return running
+            self._install_marker(blackboard, target)
+            self._state = "moving"
+            return running
+
+        if self._state == "moving":
+            target = self._read_current_marker(now)
+            if target is not None and (self._marker is None or not self._same_marker(self._marker, target)):
+                self._install_marker(blackboard, target)
+                return running
+            child = self._child
+            if child is None:
+                self._state = "reading"
+                self._wait_started_ms = now
+                return running
+            if now < self._move_retry_at_ms:
+                return running
+            child.blackboard = blackboard
+            result = child.tick()
+
+            try:
+                if not self._map_ready():
+                    return running
+                map_after_tick = int(self._get_map_id() or 0)
+            except Exception:
+                map_after_tick = 0
+            if map_after_tick <= 0 or map_after_tick != self._map_id:
+                return running
+            if result == BehaviorTree.NodeState.FAILURE:
+                if self._move_retry_started_ms is None:
+                    self._move_retry_started_ms = now
+                if now - self._move_retry_started_ms >= _QUEST_MOVE_RETRY_WINDOW_MS:
+                    return self._finish(blackboard, BehaviorTree.NodeState.FAILURE, "move_timeout", True)
+                if self._marker is None:
+                    return self._finish(blackboard, BehaviorTree.NodeState.FAILURE, "move_failed", True)
+                self._drop_child()
+                self._child = self._move_builder(self._marker)
+                self._move_retry_at_ms = now + _QUEST_MOVE_RETRY_BACKOFF_MS
+                self._move_retry_count += 1
+                self._publish(blackboard, "retrying_move")
+                self._log(
+                    f"movement failed on map {self._map_id}; retrying the marker path "
+                    f"(retry {self._move_retry_count}).",
+                    True,
+                )
+                return running
+            if result == BehaviorTree.NodeState.SUCCESS:
+                self._state = "settling"
+                self._arrived_ms = now
+                self._publish(blackboard, "settling")
+            return running
+
+        if self._state == "settling":
+            target = self._read_current_marker(now)
+            if target is not None and (self._marker is None or not self._same_marker(self._marker, target)):
+                self._install_marker(blackboard, target)
+                self._state = "moving"
+                return running
+            elapsed = now - self._arrived_ms
+            if elapsed >= self._arrival_settle_ms:
+                destination = self._destination_map_id()
+                if destination <= 0 or self._maps_match(self._map_id, destination):
+                    return self._finish(blackboard, BehaviorTree.NodeState.SUCCESS, "arrived")
+                if elapsed >= self._marker_timeout_ms:
+                    return self._finish(blackboard, BehaviorTree.NodeState.FAILURE, "portal_not_crossed", True)
+            return running
+
+        return running
+
+
+class _QuestMarkerMoveNode(BehaviorTree.Node):
+    def __init__(self, navigator: _QuestMarkerNavigator) -> None:
+        super().__init__(name="MoveToQuestMarker", node_type="MoveToQuestMarker", node_category="action")
+        self._navigator = navigator
+
+    def reset(self) -> None:
+        super().reset()
+        self._navigator.reset()
+
+    def _tick_impl(self) -> BehaviorTree.NodeState:
+        return self._navigator.tick(self.blackboard)
+
+
+def MoveToQuestMarker(
+    quest_id: int | None = None,
+    *,
+    tolerance: float = 150.0,
+    max_map_hops: int = 12,
+    marker_timeout_ms: int = 10_000,
+    arrival_settle_ms: int = 2_000,
+    log: bool = False,
+) -> BehaviorTree:
+    """Follow the current quest marker, re-reading it after every map transition.
+
+    The marker is local to the current map. Reaching it yields SUCCESS once it
+    stays stable; a quest flagged completed can still carry a marker to its
+    reward NPC, so completion never short-circuits navigation. If the quest
+    still needs another map, reaching the portal and loading the next map
+    refreshes the target and continues in the same node. Completion is only a
+    success fallback when no marker appears before the marker timeout expires.
+    """
+    if quest_id is not None and int(quest_id) <= 0:
+        raise ValueError("quest_id must be positive or None")
+    if tolerance < 0:
+        raise ValueError("tolerance must be non-negative")
+    if max_map_hops < 0:
+        raise ValueError("max_map_hops must be non-negative")
+    if marker_timeout_ms <= 0:
+        raise ValueError("marker_timeout_ms must be positive")
+    if arrival_settle_ms < 0:
+        raise ValueError("arrival_settle_ms must be non-negative")
+
+    from Py4GWCoreLib.Map import Map
+    from Py4GWCoreLib.Quest import Quest
+
+    requested_quest_id = None if quest_id is None else int(quest_id)
+
+    def _resolve_quest_id() -> int:
+        return int(Quest.GetActiveQuest() or 0)
+
+    def _is_completed(qid: int) -> bool:
+        try:
+            return bool(Quest.IsQuestCompleted(qid))
+        except Exception:
+            return False
+
+    def _request_update(qid: int) -> None:
+        Quest.RequestQuestInfo(qid, update_marker=True)
+
+    def _destination_map_id(qid: int) -> int:
+        try:
+            data = Quest.GetQuestData(qid)
+            return int(getattr(data, "map_to", 0) or 0)
+        except Exception:
+            return 0
+
+    navigator = _QuestMarkerNavigator(
+        requested_quest_id=requested_quest_id,
+        tolerance=tolerance,
+        max_map_hops=max_map_hops,
+        marker_timeout_ms=marker_timeout_ms,
+        arrival_settle_ms=arrival_settle_ms,
+        log=log,
+        resolve_quest_id=_resolve_quest_id,
+        is_completed=_is_completed,
+        read_marker=lambda qid: GetQuestMarker(qid),
+        get_destination_map_id=_destination_map_id,
+        maps_match=lambda current, target: bool(Map.IsMapIDMatch(current, target)),
+        request_update=_request_update,
+        map_ready=lambda: bool(Map.IsMapReady()),
+        get_map_id=lambda: int(Map.GetMapID() or 0),
+        move_builder=lambda target: Move((target.x, target.y), tolerance=tolerance, log=log),
+        now_ms=lambda: time.monotonic() * 1000.0,
+    )
+    return BehaviorTree(_QuestMarkerMoveNode(navigator))
 
 
 def HandleAutoQuest(
