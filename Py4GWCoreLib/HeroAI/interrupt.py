@@ -17,13 +17,13 @@ from Py4GWCoreLib import (
     GLOBAL_CACHE,
     Agent,
     AgentArray,
-    CombatEvents,
     Effects,
     Player,
     Range,
     Routines,
     Utils,
 )
+from Py4GWCoreLib.CombatEvents import CombatEvents
 
 from .types import SkillNature
 
