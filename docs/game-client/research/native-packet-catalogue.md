@@ -270,6 +270,22 @@ The five commands below each have a separate confirmation prompt. The client sub
 
 No game sender was confirmed for CtoS 55, 84, 97, 110 or 111 in the two submission routines reviewed. The character rename request with ID 55 uses the authentication channel. Its name cannot be transferred to game ID 55. The absence of a confirmed sender does not establish that any of these IDs is unused.
 
+#### Historical CtoS comparison
+
+Ghidra review covered the reference executable and eight other distinct client binaries. PE timestamps place two in 2024 and six in 2026, five earlier and one later than the reference. These dates describe the binaries and do not establish deployment dates.
+
+| Reference CtoS ID | 2024 candidate ID | Other 2026 IDs | Fields after header |
+|---:|---:|---:|---:|
+| 55 | 53 | 55 | 3 |
+| 84 | 82 | 84 | 7 |
+| 97 | 95 | 97 | 1 |
+| 110 | 108 | 110 | 2 |
+| 111 | 109 | 111 | 2 |
+
+Within reference IDs 16 through 115, the 96 comparable registration layouts match both 2024 binaries after subtracting two from the reference ID. The six other 2026 binaries match without a shift. This comparison accounts for descriptor values copied during initialization. As a separate check, 86 directly identified request headers in that range retain the same relative order in the client code across all nine binaries.
+
+The five candidate positions lack a confirmed game sender in the paths reviewed across these builds. Their layouts establish continuity but do not distinguish an obsolete request from one built elsewhere. In particular, 110 and 111 have identical field layouts. Their individual historical assignments rely on position, not a distinguishing field or observed action.
+
 #### UI notifications
 
 All three events below reach the default branch of the main game view. As a cross-check, the same dispatch table routes StoC 361, 362 and 363 to three distinct item upgrade branches. The main view registers for the event from 365, but that registration alone does not establish its purpose. Other consumers may exist.
