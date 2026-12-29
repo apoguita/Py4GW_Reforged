@@ -16,7 +16,7 @@ Use the direction and header together. The executable contains 674 distinct pair
 
 ## Client behavior labels
 
-Ghidra analysis supports **209 descriptive labels** among the 222 records without a dictionary name. The other 13 remain unidentified. These labels describe the observed client code. They are not original protocol symbols. The two dictionary columns below remain unchanged.
+Ghidra analysis supports **209 descriptive labels** among the 222 records without a dictionary name. The other 13 have a separate comparison with public tables below. These labels describe the observed client code. They are not original protocol symbols. The two dictionary columns below remain unchanged.
 
 | Direction | Header | Descriptive label | Evidence from the client |
 |---|---|---|---|
@@ -232,9 +232,27 @@ Ghidra analysis supports **209 descriptive labels** among the 222 records withou
 
 For incoming records, the review followed the registered handler and checked the state change, diagnostic or directly called routine. For outgoing records, it matched the header assignment to the record builder and traced the caller's checks. A label that describes fields alone leaves the action unspecified. No live traffic or server behavior was tested.
 
-### Unidentified records with partial client evidence
+### Public names and native checks for the remaining 13 records
 
-The 13 unidentified records fall into three groups. These observations do not count as names.
+The [send table](https://github.com/544449/eden/blob/a40ce01e5e96d4bb3599d40e9cf0ebcbaad376ba/crates/eden-network/src/game/send_table.rs) and [receive table](https://github.com/544449/eden/blob/a40ce01e5e96d4bb3599d40e9cf0ebcbaad376ba/crates/eden-network/src/game/table.rs) supply eight candidate names and five generic identifiers. The [opcode definitions](https://github.com/544449/eden/blob/a40ce01e5e96d4bb3599d40e9cf0ebcbaad376ba/crates/eden-network/src/game/opcode.rs) describe the five guild commands as encoder-only in that implementation.
+
+Ghidra confirms the ID, direction and format of each selected row in the executable identified above. The comparison includes descriptor values copied during initialization for CtoS 55, 84 and 97. The counts below exclude the header. Matching formats alone cannot establish gameplay meaning, so these rows stay separate from the 209 client behavior labels.
+
+| Direction | ID | Public label | Fields | Independent client evidence |
+|---|---:|---|---:|---|
+| CtoS | 55 | `CharMsg55` | 3 | Generic character identifier. The rename command belongs to another channel. |
+| CtoS | 84 | `CharMsg84` | 7 | Generic character identifier. Two fields share one descriptor and the next five share another. |
+| CtoS | 97 | `CharMsg97` | 1 | Generic character identifier. One string field. |
+| CtoS | 110 | `ItemMsg110` | 2 | Generic item identifier. Same field layout as 111. |
+| CtoS | 111 | `ItemMsg111` | 2 | Generic item identifier. Same field layout as 110. |
+| CtoS | 179 | `RequestDemote` | 2 | Guild transaction 1 targets rank 4. |
+| CtoS | 180 | `RequestDesignateLeader` | 2 | Guild transaction 2 targets rank 3 or 4. |
+| CtoS | 184 | `RequestKickGuest` | 2 | Guild transaction 11 targets rank 2. The rank check alone does not establish guest status. |
+| CtoS | 186 | `RequestKickMember` | 2 | Guild transaction 13 targets a lower rank of 3 or 4. |
+| CtoS | 189 | `RequestPromote` | 2 | Guild transaction 16 targets rank 3. |
+| StoC | 22 | `PromotionWarning` | 1 | The handler forwards the payload to the UI. No specific warning display was confirmed. |
+| StoC | 364 | `UpgradeEnd` | 0 | A distinct event carries no data. The public table supplies only a count. |
+| StoC | 365 | `UpgradeRemove` | 1 | A distinct event carries one value. The handler alone does not identify what is removed. |
 
 #### Guild roster commands
 
