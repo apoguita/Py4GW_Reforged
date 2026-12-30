@@ -164,6 +164,11 @@ class BottingTreeTicksMixin:
             return BehaviorTree.NodeState.RUNNING
 
         if Routines.Checks.Player.IsDead():
+            if self._last_heroai_state != 'player_dead':
+                # This early return bypasses HeadlessHeroAI.initialize(), which
+                # normally cancels the build coroutine when the player dies.
+                self.headless_heroai.heroai_build.ResetTickExecution()
+                PySystem.Console.Log('BottingTree', 'Local death: HeroAI combat execution cleared.', PySystem.Console.MessageType.Info)
             if self._should_log_heroai_state('player_dead'):
                 PySystem.Console.Log('BottingTree', 'HeroAI paused because player is dead.', PySystem.Console.MessageType.Warning)
             self._last_heroai_state = 'player_dead'
@@ -174,6 +179,16 @@ class BottingTreeTicksMixin:
             bb['HEROAI_SUCCESS'] = False
             bb['HEROAI_BUILD_CONTRACT'] = self.headless_heroai.GetBuildContractName()
             return BehaviorTree.NodeState.RUNNING
+
+        if self._last_heroai_state == 'player_dead':
+            # Rebuild transient combat execution once on local revival, without
+            # resetting the planner, recovery services, or named step.
+            # HeadlessHeroAI.reset() defaults combat to enabled; preserve policy.
+            combat_enabled = self.IsCombatEnabled()
+            self.headless_heroai.reset()
+            self.SetCombatEnabled(combat_enabled)
+            self._last_heroai_state = None
+            PySystem.Console.Log('BottingTree', 'Local revival: HeroAI runtime reset; planner step preserved.', PySystem.Console.MessageType.Info)
 
         if Routines.Checks.Player.IsKnockedDown():
             if self._should_log_heroai_state('knocked_down'):
