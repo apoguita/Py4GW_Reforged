@@ -97,6 +97,21 @@ from .enums_src.Calendar_enums import (
     ZAISHEN_REFERENCE_DATE,
     ZAISHEN_MISSION, ZAISHEN_BOUNTY, ZAISHEN_COMBAT, ZAISHEN_VANQUISH,
 )
+from .py4gwcorelib_src.calendar_cycles import (
+    NicholasEntry,
+    ZaishenDay,
+    ZaishenEntry,
+    ZaishenTrack,
+    get_nicholas_for_day,
+    get_nicholas_rotation_week,
+    get_zaishen_bounty,
+    get_zaishen_combat,
+    get_zaishen_day,
+    get_zaishen_for_day,
+    get_zaishen_mission,
+    get_zaishen_rotation_day,
+    get_zaishen_vanquish,
+)
 
 from .enums_src.Event_enums import (
     CombatEventDescriptor,
@@ -273,6 +288,19 @@ __all__ = [
     "ZAISHEN_BOUNTY",
     "ZAISHEN_COMBAT",
     "ZAISHEN_VANQUISH",
+    "NicholasEntry",
+    "ZaishenDay",
+    "ZaishenEntry",
+    "ZaishenTrack",
+    "get_nicholas_for_day",
+    "get_nicholas_rotation_week",
+    "get_zaishen_bounty",
+    "get_zaishen_combat",
+    "get_zaishen_day",
+    "get_zaishen_for_day",
+    "get_zaishen_mission",
+    "get_zaishen_rotation_day",
+    "get_zaishen_vanquish",
     
     # Event_enums
     "CombatEventDescriptor",
@@ -285,6 +313,5 @@ __all__ = [
     "get_event_type_name",
     "CONSUMABLE_MODELID_TO_EFFECT_NAME",
 ]
-
 
 

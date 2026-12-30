@@ -3,9 +3,7 @@
 **Default is the current week.** A user who never configures this gets this week's item and nothing
 else. Beyond that they enter the dates they want to monitor; several may be active at once.
 
-Ported out of the Calendar widget's logic with its central bug removed. That widget's
-``expand_cycle_if_needed`` declared ``global NICHOLAS_CYCLE`` and **rebound it**, growing the shared
-list every time a date outside the current range was asked for. Here the schedule is read-only: it is
+Resolution is delegated to the shared calendar-cycle reader. The schedule is read-only: it is
 140 consecutive Mondays, so any date resolves by modular arithmetic and nothing is ever appended.
 
 *(The Calendar widget itself is an **event** calendar and is unrelated to this feature.)*
@@ -44,25 +42,23 @@ def monday_of(day: date) -> date:
     return day - timedelta(days=day.weekday())
 
 
-def _cycle() -> list[dict]:
-    """The shipped schedule. Imported lazily so this module stays import-safe offline."""
-    from Py4GWCoreLib.enums import NICHOLAS_CYCLE
-
-    return NICHOLAS_CYCLE
-
-
 def entry_for_week(week: date) -> dict | None:
-    """The cycle entry for a week -- any date, past or far future.
+    """Compatibility dict for existing consumers -- any date, past or far future.
 
-    The schedule repeats, so a week outside the listed range wraps by modular arithmetic. The shared
-    list is never modified.
+    New code should use ``calendar_cycles.get_nicholas_for_day`` directly.
     """
-    cycle = _cycle()
-    if not cycle:
-        return None
-    monday = monday_of(week)
-    first = cycle[0]["week"]
-    return cycle[((monday - first).days // 7) % len(cycle)]
+    from Py4GWCoreLib.py4gwcorelib_src.calendar_cycles import get_nicholas_for_day
+
+    entry = get_nicholas_for_day(week)
+    return {
+        "week": entry.week,
+        "item": entry.item,
+        "model_id": entry.model_id,
+        "location": entry.location,
+        "region": entry.region,
+        "campaign": entry.campaign,
+        "map_url": entry.map_url,
+    }
 
 
 def entry_for_day(day: date) -> dict | None:
@@ -71,15 +67,13 @@ def entry_for_day(day: date) -> dict | None:
 
 def resolve(selections, today: date) -> set[int]:
     """Model ids wanted for a set of selections on a given day."""
+    from Py4GWCoreLib.py4gwcorelib_src.calendar_cycles import get_nicholas_for_day
+
     wanted: set[int] = set()
     for selection in selections:
         week = monday_of(today) if selection.week is None else selection.week
-        entry = entry_for_week(week)
-        if entry is None:
-            continue
-        model_id = entry.get("model_id")
-        if model_id is not None:
-            wanted.add(int(model_id))
+        entry = get_nicholas_for_day(week)
+        wanted.add(entry.model_id)
     return wanted
 
 

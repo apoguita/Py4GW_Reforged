@@ -13,18 +13,16 @@ from Py4GWCoreLib import ColorPalette
 from Py4GWCoreLib import IconsFontAwesome5
 from Py4GWCoreLib import ImGui
 from Py4GWCoreLib import ModelID
+from Py4GWCoreLib import NicholasEntry
 from Py4GWCoreLib import Py4GW
+from Py4GWCoreLib import ZaishenDay
 from Py4GWCoreLib import get_texture_for_model
+from Py4GWCoreLib import get_nicholas_for_day
+from Py4GWCoreLib import get_zaishen_day
 from Py4GWCoreLib.enums import EVENTS
 from Py4GWCoreLib.enums import MONTHS
-from Py4GWCoreLib.enums import NICHOLAS_CYCLE
 from Py4GWCoreLib.enums import PVE_WEEKLY_BONUSES
 from Py4GWCoreLib.enums import PVP_WEEKLY_BONUSES
-from Py4GWCoreLib.enums import ZAISHEN_REFERENCE_DATE
-from Py4GWCoreLib.enums import ZAISHEN_MISSION
-from Py4GWCoreLib.enums import ZAISHEN_BOUNTY
-from Py4GWCoreLib.enums import ZAISHEN_COMBAT
-from Py4GWCoreLib.enums import ZAISHEN_VANQUISH
 from Py4GWCoreLib.py4gwcorelib_src.WidgetManager import get_widget_handler
 from Py4GWCoreLib.py4gwcorelib_src.Settings import Settings
 
@@ -84,74 +82,6 @@ def get_weekly_bonuses(day: date) -> tuple[dict, dict]:
 
     return PVE_WEEKLY_BONUSES[pve_index], PVP_WEEKLY_BONUSES[pvp_index]
 
-def expand_cycle_if_needed(day: date) -> None:
-    """Expand NICHOLAS_CYCLE in place if 'day' is outside its current range."""
-    global NICHOLAS_CYCLE
-
-    if not NICHOLAS_CYCLE:
-        return
-
-    num_weeks = len(NICHOLAS_CYCLE)
-    shift_days = num_weeks * 7
-
-    first_week = NICHOLAS_CYCLE[0]["week"]
-    last_week = NICHOLAS_CYCLE[-1]["week"]
-
-    # If the date is before the first known week â†’ prepend one cycle
-    while day < first_week:
-        shifted = []
-        for entry in NICHOLAS_CYCLE:
-            new_entry = entry.copy()
-            new_entry["week"] = entry["week"] - timedelta(days=shift_days)
-            shifted.append(new_entry)
-        NICHOLAS_CYCLE = shifted + NICHOLAS_CYCLE
-        first_week = NICHOLAS_CYCLE[0]["week"]
-
-    # If the date is after the last known week â†’ append one cycle
-    while day > last_week:
-        shifted = []
-        for entry in NICHOLAS_CYCLE:
-            new_entry = entry.copy()
-            new_entry["week"] = entry["week"] + timedelta(days=shift_days)
-            shifted.append(new_entry)
-        NICHOLAS_CYCLE = NICHOLAS_CYCLE + shifted
-        last_week = NICHOLAS_CYCLE[-1]["week"]
-
-
-@lru_cache(maxsize=512)
-def get_nicholas_for_day(day: date) -> dict | None:
-    """Return Nicholas dict for any given date, expanding cycle on demand."""
-    if not NICHOLAS_CYCLE:
-        return None
-
-    # Normalize to Monday
-    monday = day - timedelta(days=day.weekday())
-
-    # Ensure dataset covers the requested Monday
-    expand_cycle_if_needed(monday)
-
-    # Now find the exact Monday in the dataset
-    for entry in NICHOLAS_CYCLE:
-        if entry["week"] == monday:
-            return entry
-
-    return None
-
-
-@lru_cache(maxsize=512)
-def get_zaishen_quests_for_day(day: date) -> dict:
-    """Return all four Zaishen daily quests active on the given date."""
-    delta = (day - ZAISHEN_REFERENCE_DATE).days
-    return {
-        "mission":  ZAISHEN_MISSION [delta % len(ZAISHEN_MISSION)],
-        "bounty":   ZAISHEN_BOUNTY  [delta % len(ZAISHEN_BOUNTY)],
-        "combat":   ZAISHEN_COMBAT  [delta % len(ZAISHEN_COMBAT)],
-        "vanquish": ZAISHEN_VANQUISH[delta % len(ZAISHEN_VANQUISH)],
-    }
-
-
-
-
 @lru_cache(maxsize=512)
 def get_event_for_day(day: date) -> dict | None:
     """Return event dict if 'day' falls within an event's range."""
@@ -165,14 +95,14 @@ def get_event_for_day(day: date) -> dict | None:
 
 
 @lru_cache(maxsize=512)
-def get_day_data(day: date) -> tuple[dict | None, tuple[dict, dict], dict | None, dict]:
+def get_day_data(day: date) -> tuple[dict | None, tuple[dict, dict], NicholasEntry, ZaishenDay]:
     """Return all static calendar data for one day from one bounded cache."""
 
     return (
         get_event_for_day(day),
         get_weekly_bonuses(day),
         get_nicholas_for_day(day),
-        get_zaishen_quests_for_day(day),
+        get_zaishen_day(day),
     )
 
 
@@ -577,15 +507,15 @@ def draw_month(cal: Calendar, width: int = 300, height: int = 265):
                                 PyImGui.separator()
                                 PyImGui.text_colored("Zaishen Quests", (200/255, 155/255, 0, 1))
                                 PyImGui.text(
-                                    f"Mission:  {zaishen['mission']['name']} [{zaishen['mission']['campaign']}]"
+                                    f"Mission:  {zaishen.mission.name} [{zaishen.mission.campaign}]"
                                 )
-                                PyImGui.text(f"Bounty:   {zaishen['bounty']}")
-                                PyImGui.text(f"Combat:   {zaishen['combat']}")
-                                PyImGui.text(f"Vanquish: {zaishen['vanquish']}")
+                                PyImGui.text(f"Bounty:   {zaishen.bounty.name}")
+                                PyImGui.text(f"Combat:   {zaishen.combat.name}")
+                                PyImGui.text(f"Vanquish: {zaishen.vanquish.name}")
                                 if nicholas:
                                     PyImGui.separator()
                                     PyImGui.text_colored("Nicholas the Traveler", (200/255, 155/255, 0, 1))
-                                    PyImGui.text(f"Item: {nicholas['item']}")
+                                    PyImGui.text(f"Item: {nicholas.item}")
                                 else:
                                     PyImGui.text("Nicholas the Traveler: Not visiting this week.")
                                 PyImGui.end_tooltip()
@@ -900,16 +830,16 @@ def DrawDayCard():
     PyImGui.text_colored("Zaishen Quests", _GW_GOLD)
     PyImGui.text_colored("Mission:",  _GW_GOLD)
     PyImGui.same_line(0, -1)
-    PyImGui.text(f"{zaishen['mission']['name']}  [{zaishen['mission']['campaign']}]")
+    PyImGui.text(f"{zaishen.mission.name}  [{zaishen.mission.campaign}]")
     PyImGui.text_colored("Bounty:",   _GW_GOLD)
     PyImGui.same_line(0, -1)
-    PyImGui.text(f"{zaishen['bounty']}")
+    PyImGui.text(f"{zaishen.bounty.name}")
     PyImGui.text_colored("Combat:",   _GW_GOLD)
     PyImGui.same_line(0, -1)
-    PyImGui.text(f"{zaishen['combat']}")
+    PyImGui.text(f"{zaishen.combat.name}")
     PyImGui.text_colored("Vanquish:", _GW_GOLD)
     PyImGui.same_line(0, -1)
-    PyImGui.text(f"{zaishen['vanquish']}")
+    PyImGui.text(f"{zaishen.vanquish.name}")
     PyImGui.separator()
     
     if nicholas:
@@ -921,7 +851,7 @@ def DrawDayCard():
             PyImGui.table_setup_column("titles", PyImGui.TableColumnFlags.WidthFixed, child_width - iconwidth)
             PyImGui.table_next_row()
             PyImGui.table_set_column_index(0)
-            ImGui.DrawTexture(_get_texture_for_model(nicholas["model_id"]), iconwidth, iconwidth)
+            ImGui.DrawTexture(_get_texture_for_model(nicholas.model_id), iconwidth, iconwidth)
             PyImGui.table_set_column_index(1)
             if PyImGui.begin_table("Nick Info", 1, PyImGui.TableFlags.NoFlag):
                 PyImGui.table_next_row()
@@ -933,21 +863,21 @@ def DrawDayCard():
                 ImGui.pop_font()
                 PyImGui.table_next_row()
                 PyImGui.table_set_column_index(0)
-                PyImGui.text(f"Item: {nicholas['item']}")
-                PyImGui.text(f"Location: {nicholas['location']}")
-                PyImGui.text(f"Region: {nicholas['region']}")
-                PyImGui.text(f"Campaign: {nicholas['campaign']}")
-                if nicholas["map_url"]:
+                PyImGui.text(f"Item: {nicholas.item}")
+                PyImGui.text(f"Location: {nicholas.location}")
+                PyImGui.text(f"Region: {nicholas.region}")
+                PyImGui.text(f"Campaign: {nicholas.campaign}")
+                if nicholas.map_url:
                     if PyImGui.button("View Map"):
                         import webbrowser
-                        webbrowser.open(nicholas["map_url"])
+                        webbrowser.open(nicholas.map_url)
                     ImGui.show_tooltip("Open map in browser")
-                    farm_script = get_script_path_for_model(nicholas["model_id"])
+                    farm_script = get_script_path_for_model(nicholas.model_id)
                     if farm_script:
                         PyImGui.same_line(0, -1)
                         if PyImGui.button("Load Farm"):
-                            _request_farm_enable(farm_script, nicholas["item"])
-                        ImGui.show_tooltip(f"Load farm script for {nicholas['item']}")
+                            _request_farm_enable(farm_script, nicholas.item)
+                        ImGui.show_tooltip(f"Load farm script for {nicholas.item}")
 
                     
                              
