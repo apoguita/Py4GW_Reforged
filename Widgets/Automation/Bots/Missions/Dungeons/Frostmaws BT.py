@@ -148,6 +148,7 @@ _statistics_loaded = False
 _use_hard_mode = True
 _restock_conset = True
 _activate_conset = True
+_prefer_heroes_trifecta = False
 _restock_pcons = True
 _activate_pcons = True
 _restock_morale_cons = True
@@ -162,7 +163,7 @@ _inventory_min_salvage_kits = 2
 
 _runtime_consumables_enabled = True
 _runtime_looting_enabled = True
-_configured_consumable_upkeeps: tuple[int, ...] | None = None
+_configured_consumable_upkeeps: tuple[tuple[int, ...], bool] | None = None
 _inventory_status_snapshot: dict[str, dict[str, object]] = {}
 
 # Personal consumables are dispatched directly instead of relying on the generic
@@ -199,7 +200,7 @@ botting_tree: BottingTree | None = None
 def _load_settings() -> None:
     global _restock_quantities
     global _settings_loaded
-    global _use_hard_mode, _restock_conset, _activate_conset
+    global _use_hard_mode, _restock_conset, _activate_conset, _prefer_heroes_trifecta
     global _restock_pcons, _activate_pcons, _restock_morale_cons, _activate_morale_cons, _use_summoning_stone, _auto_loot
     global _inventory_maintenance_enabled, _inventory_min_free_slots
     global _inventory_min_id_kits, _inventory_min_salvage_kits
@@ -212,6 +213,7 @@ def _load_settings() -> None:
     _use_hard_mode = _settings.get_bool(_SETTINGS_SECTION, "HardMode", True)
     _restock_conset = _settings.get_bool(_SETTINGS_SECTION, "RestockConset", True)
     _activate_conset = _settings.get_bool(_SETTINGS_SECTION, "ActivateConset", True)
+    _prefer_heroes_trifecta = _settings.get_bool(_SETTINGS_SECTION, "PreferHeroesTrifecta", False)
     _restock_pcons = _settings.get_bool(_SETTINGS_SECTION, "RestockPcons", True)
     _activate_pcons = _settings.get_bool(_SETTINGS_SECTION, "ActivatePcons", True)
     _restock_morale_cons = _settings.get_bool(_SETTINGS_SECTION, "RestockMoraleCons", _restock_pcons)
@@ -232,6 +234,7 @@ def _save_settings() -> None:
     _settings.set(_SETTINGS_SECTION, "HardMode", _use_hard_mode)
     _settings.set(_SETTINGS_SECTION, "RestockConset", _restock_conset)
     _settings.set(_SETTINGS_SECTION, "ActivateConset", _activate_conset)
+    _settings.set(_SETTINGS_SECTION, "PreferHeroesTrifecta", _prefer_heroes_trifecta)
     _settings.set(_SETTINGS_SECTION, "RestockPcons", _restock_pcons)
     _settings.set(_SETTINGS_SECTION, "ActivatePcons", _activate_pcons)
     _settings.set(_SETTINGS_SECTION, "RestockMoraleCons", _restock_morale_cons)
@@ -749,6 +752,7 @@ def _configure_runtime_upkeeps(
         resurrection_scroll=True,
         auto_inventory_handler_enabled=True,
         consumable_upkeeps=enabled_consumables,
+        prefer_heroes_trifecta=_prefer_heroes_trifecta,
         enable_party_member_recovery=False,
         enable_party_wipe_recovery=True,
         enable_nearest_shrine_recovery=True,
@@ -764,10 +768,10 @@ def _configure_runtime_upkeeps(
     )
     _ensure_frozen_soil_emergency_service()
     botting_tree.EnsurePartyMemberRecoveryService(regroup_distance=500.0, log=True)
-    _configured_consumable_upkeeps = enabled_consumables
+    _configured_consumable_upkeeps = (enabled_consumables, _prefer_heroes_trifecta)
 
     pcon_count = len(PCON_UPKEEPS) if _runtime_consumables_enabled and _activate_pcons else 0
-    if previous_consumables != enabled_consumables or previous_runtime_enabled != _runtime_consumables_enabled:
+    if previous_consumables != (enabled_consumables, _prefer_heroes_trifecta) or previous_runtime_enabled != _runtime_consumables_enabled:
         PySystem.Console.Log(
             MODULE_NAME,
             (
@@ -781,7 +785,7 @@ def _configure_runtime_upkeeps(
 def _sync_runtime_upkeeps() -> None:
     # Only generic services (currently consets) participate in ConfigureUpkeep.
     # Direct PCons read the live checkbox/runtime flags every frame.
-    if _enabled_consumable_upkeeps() != _configured_consumable_upkeeps:
+    if (_enabled_consumable_upkeeps(), _prefer_heroes_trifecta) != _configured_consumable_upkeeps:
         _configure_runtime_upkeeps()
 
 
@@ -2036,7 +2040,7 @@ def _gadget_id_present(gadget_id: int, origin: Vec2f | None = None, radius: floa
 
 
 def _draw_run_config() -> None:
-    global _use_hard_mode, _restock_conset, _activate_conset
+    global _use_hard_mode, _restock_conset, _activate_conset, _prefer_heroes_trifecta
     global _restock_pcons, _activate_pcons, _restock_morale_cons, _activate_morale_cons, _use_summoning_stone, _auto_loot
     global _inventory_maintenance_enabled, _inventory_min_free_slots
     global _inventory_min_id_kits, _inventory_min_salvage_kits
@@ -2049,6 +2053,7 @@ def _draw_run_config() -> None:
         ("Hard Mode (HM)", "_use_hard_mode", False),
         ("Restock conset from storage", "_restock_conset", False),
         ("Activate / maintain conset", "_activate_conset", True),
+        ("Prefer Heroes' Trifecta", "_prefer_heroes_trifecta", True),
         ("Restock pcons from storage", "_restock_pcons", False),
         ("Activate / maintain pcons", "_activate_pcons", True),
         ("Use summoning stones", "_use_summoning_stone", False),
@@ -2997,6 +3002,7 @@ def ensure_botting_tree() -> BottingTree:
                 resurrection_scroll=True,
                 auto_inventory_handler_enabled=True,
                 consumable_upkeeps=_enabled_consumable_upkeeps(),
+                prefer_heroes_trifecta=_prefer_heroes_trifecta,
                 enable_party_member_recovery=False,
                 enable_party_wipe_recovery=True,
                 enable_nearest_shrine_recovery=True,

@@ -21,6 +21,7 @@ from Py4GWCoreLib import (
     Routines,
     SharedCommandType,
 )
+from Py4GWCoreLib.py4gwcorelib_src.system_settings.name_obfuscation import display_account_name
 from Py4GWCoreLib.BottingTree import BottingTree
 from Py4GWCoreLib.routines_src.behaviourtrees_src.consumables import BTConsumables
 from Py4GWCoreLib.ImGui_src.types import Alignment
@@ -342,6 +343,7 @@ _settings_loaded = False
 _use_hard_mode = True
 _restock_conset = True
 _activate_conset = True
+_prefer_heroes_trifecta = False
 _restock_pcons = True
 _activate_pcons = True
 _restock_morale_cons = True
@@ -356,7 +358,7 @@ _inventory_min_salvage_kits = 2
 _inventory_status_snapshot: dict[str, _InventoryStatus] = {}
 
 _runtime_consumables_enabled = True
-_configured_consumable_upkeeps: tuple[int, ...] | None = None
+_configured_consumable_upkeeps: tuple[tuple[int, ...], bool] | None = None
 
 
 # Staff state, adapted from Shards torch handling.
@@ -389,7 +391,6 @@ _scythe_drops: dict[str, int] = {}
 _char_names: dict[str, str] = {}
 _session_runs = 0
 _session_scythe: dict[str, int] = {}
-_scramble_accounts = False
 
 # Chest-model discovery is session-only and intentionally generic while the
 # exact Insectoid Scythe ModelID remains unresolved.
@@ -418,7 +419,7 @@ def _load_settings() -> None:
     global _restock_quantities
     global _settings_loaded
     global _use_hard_mode
-    global _restock_conset, _activate_conset
+    global _restock_conset, _activate_conset, _prefer_heroes_trifecta
     global _restock_pcons, _activate_pcons, _restock_morale_cons, _activate_morale_cons
     global _use_summoning_stone
     global _inventory_maintenance_enabled
@@ -445,6 +446,7 @@ def _load_settings() -> None:
         "ActivateConset",
         True,
     )
+    _prefer_heroes_trifecta = _settings.get_bool(_SETTINGS_SECTION, "PreferHeroesTrifecta", False)
     _restock_pcons = _settings.get_bool(
         _SETTINGS_SECTION,
         "RestockPcons",
@@ -501,6 +503,7 @@ def _save_settings() -> None:
     _settings.set(_SETTINGS_SECTION, "HardMode", _use_hard_mode)
     _settings.set(_SETTINGS_SECTION, "RestockConset", _restock_conset)
     _settings.set(_SETTINGS_SECTION, "ActivateConset", _activate_conset)
+    _settings.set(_SETTINGS_SECTION, "PreferHeroesTrifecta", _prefer_heroes_trifecta)
     _settings.set(_SETTINGS_SECTION, "RestockPcons", _restock_pcons)
     _settings.set(_SETTINGS_SECTION, "ActivatePcons", _activate_pcons)
     _settings.set(_SETTINGS_SECTION, "RestockMoraleCons", _restock_morale_cons)
@@ -648,6 +651,7 @@ def _configure_runtime_upkeeps() -> None:
         resurrection_scroll=True,
         auto_inventory_handler_enabled=True,
         consumable_upkeeps=enabled_consumables,
+        prefer_heroes_trifecta=_prefer_heroes_trifecta,
         enable_party_wipe_recovery=True,
         enable_nearest_shrine_recovery=True,
         heroai_state_logging=False,
@@ -662,17 +666,17 @@ def _configure_runtime_upkeeps() -> None:
         log=True,
     )
 
-    _configured_consumable_upkeeps = enabled_consumables
+    _configured_consumable_upkeeps = (enabled_consumables, _prefer_heroes_trifecta)
 
 
 def _sync_consumable_upkeeps() -> None:
-    if _enabled_consumable_upkeeps() != _configured_consumable_upkeeps:
+    if (_enabled_consumable_upkeeps(), _prefer_heroes_trifecta) != _configured_consumable_upkeeps:
         _configure_runtime_upkeeps()
 
 
 def _draw_run_config() -> None:
     global _use_hard_mode
-    global _restock_conset, _activate_conset
+    global _restock_conset, _activate_conset, _prefer_heroes_trifecta
     global _restock_pcons, _activate_pcons, _restock_morale_cons, _activate_morale_cons
     global _use_summoning_stone
     global _inventory_maintenance_enabled
@@ -712,6 +716,13 @@ def _draw_run_config() -> None:
         _activate_conset = value
         changed = True
         upkeep_changed = True
+
+    value = PyImGui.checkbox("Prefer Heroes' Trifecta", _prefer_heroes_trifecta)
+    if value != _prefer_heroes_trifecta:
+        _prefer_heroes_trifecta = value
+        changed = True
+        upkeep_changed = True
+    PyImGui.text_wrapped("Prefer Trifecta when available; otherwise use the classic conset.")
 
     PyImGui.separator()
     PyImGui.text("Personal consumables")
@@ -838,12 +849,7 @@ def _known_account_keys() -> list[str]:
 
 
 def _account_label(key: str) -> str:
-    if not _scramble_accounts:
-        return _char_names.get(key) or _display_email(key)
-
-    keys = _known_account_keys()
-    index = keys.index(key) + 1 if key in keys else 0
-    return f"Player {index}"
+    return display_account_name(_char_names.get(key), _display_email(key))
 
 
 def _shared_accounts() -> list[object]:
@@ -1409,7 +1415,7 @@ def _reset_total_overview_and_timings() -> None:
 def _draw_statistics() -> None:
     from Py4GWCoreLib import Color
 
-    global _scramble_accounts, _statistics_reset_pending
+    global _statistics_reset_pending
 
     _load_statistics()
     if _refresh_character_names():
@@ -1456,10 +1462,6 @@ def _draw_statistics() -> None:
     PyImGui.separator()
     PyImGui.spacing()
 
-    _scramble_accounts = PyImGui.checkbox(
-        "Hide Account Names",
-        _scramble_accounts,
-    )
 
     if int(INSECTOID_SCYTHE_MODEL_ID) <= 0:
         PyImGui.text_colored(
@@ -1682,10 +1684,9 @@ def _inventory_accounts() -> list[object]:
 
 def _shared_account_label(account: object) -> str:
     agent_data = getattr(account, "AgentData", None)
-    character_name = str(getattr(agent_data, 'CharacterName', '') or '').strip()
-    if character_name:
-        return character_name
-    return str(getattr(account, "AccountEmail", "") or "Unknown account")
+    character_name = str(getattr(agent_data, "CharacterName", "") or "").strip()
+    fallback = str(getattr(account, "AccountEmail", "") or "Unknown account")
+    return display_account_name(character_name, fallback)
 
 
 def _shared_account_map_instance(account: object) -> tuple[int, int, int, int]:
@@ -1740,7 +1741,7 @@ def _inventory_target_accounts() -> list[tuple[str, str]]:
     local_email = str(Player.GetAccountEmail() or "").strip()
     if local_email and local_email not in seen:
         local_name = str(Player.GetName() or "").strip()
-        targets.append((local_email, local_name or local_email))
+        targets.append((local_email, display_account_name(local_name, local_email)))
 
     return targets
 
@@ -4323,6 +4324,7 @@ def _configure_botting_tree(
         resurrection_scroll=True,
         auto_inventory_handler_enabled=True,
         consumable_upkeeps=_enabled_consumable_upkeeps(),
+        prefer_heroes_trifecta=_prefer_heroes_trifecta,
         enable_party_wipe_recovery=True,
         enable_nearest_shrine_recovery=True,
         heroai_state_logging=False,

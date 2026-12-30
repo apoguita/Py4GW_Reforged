@@ -14,7 +14,7 @@ from Py4GWCoreLib import (
     Player,
     Range,
 )
-from Py4GWCoreLib.py4gwcorelib_src.system_settings.name_obfuscation import get_controller as get_name_obfuscation_controller
+from Py4GWCoreLib.py4gwcorelib_src.system_settings.name_obfuscation import display_account_name
 from Py4GWCoreLib.BottingTree import BottingTree
 from Py4GWCoreLib.ImGui_src.types import Alignment
 from Py4GWCoreLib import ImGui
@@ -237,16 +237,7 @@ def _known_account_keys() -> list[str]:
 
 
 def _account_label(key: str) -> str:
-    character_name = _char_names.get(key)
-    controller = get_name_obfuscation_controller()
-
-    if controller.enabled:
-        return (
-            controller.alias_for(character_name or "")
-            or "Anonymous"
-        )
-
-    return character_name or _display_email(key)
+    return display_account_name(_char_names.get(key), _display_email(key))
 
 
 def _ensure_drop_account(

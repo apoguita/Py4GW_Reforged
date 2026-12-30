@@ -163,6 +163,7 @@ _settings_loaded = False
 _hard_mode = True
 _restock_conset = True
 _use_conset = True
+_prefer_heroes_trifecta = False
 _restock_pcons = True
 _use_pcons = True
 _use_summoning_stone = True
@@ -173,7 +174,7 @@ _inventory_min_id_kits = 1
 _inventory_min_salvage_kits = 2
 _inventory_status_snapshot: dict[str, dict[str, object]] = {}
 _runtime_consumables_enabled = False
-_configured_consumable_upkeeps: tuple[int, ...] | None = None
+_configured_consumable_upkeeps: tuple[tuple[int, ...], bool] | None = None
 
 # PCons are maintained by a direct multibox dispatcher. Consets stay on the
 # generic BottingTree upkeep service. This avoids the generic PCon recipient
@@ -211,7 +212,7 @@ botting_tree: BottingTree | None = None
 
 def _load_settings() -> None:
     global _settings_loaded
-    global _hard_mode, _restock_conset, _use_conset
+    global _hard_mode, _restock_conset, _use_conset, _prefer_heroes_trifecta
     global _restock_pcons, _use_pcons, _use_summoning_stone, _auto_loot
     global _inventory_maintenance_enabled
     global _inventory_min_free_slots, _inventory_min_id_kits
@@ -226,6 +227,7 @@ def _load_settings() -> None:
     _hard_mode = _settings.get_bool('Config', 'HardMode', True)
     _restock_conset = _settings.get_bool('Config', 'RestockConset', True)
     _use_conset = _settings.get_bool('Config', 'UseConset', True)
+    _prefer_heroes_trifecta = _settings.get_bool('Config', "PreferHeroesTrifecta", False)
     _restock_pcons = _settings.get_bool('Config', 'RestockPcons', True)
     _use_pcons = _settings.get_bool('Config', 'UsePcons', True)
     _use_summoning_stone = _settings.get_bool('Config', 'UseSummoningStone', True)
@@ -290,6 +292,7 @@ def _save_config() -> None:
     _settings.set('Config', 'HardMode', _hard_mode)
     _settings.set('Config', 'RestockConset', _restock_conset)
     _settings.set('Config', 'UseConset', _use_conset)
+    _settings.set('Config', "PreferHeroesTrifecta", _prefer_heroes_trifecta)
     _settings.set('Config', 'RestockPcons', _restock_pcons)
     _settings.set('Config', 'UsePcons', _use_pcons)
     _settings.set('Config', 'UseSummoningStone', _use_summoning_stone)
@@ -447,14 +450,15 @@ def _configure_runtime_upkeeps(*, consumables_enabled: bool | None = None) -> No
         resurrection_scroll=True,
         auto_inventory_handler_enabled=True,
         consumable_upkeeps=enabled_consumables,
+        prefer_heroes_trifecta=_prefer_heroes_trifecta,
         enable_party_wipe_recovery=True,
         heroai_state_logging=False,
     )
-    _configured_consumable_upkeeps = enabled_consumables
+    _configured_consumable_upkeeps = (enabled_consumables, _prefer_heroes_trifecta)
 
 
 def _sync_consumable_upkeeps() -> None:
-    if _enabled_consumable_upkeeps() != _configured_consumable_upkeeps:
+    if (_enabled_consumable_upkeeps(), _prefer_heroes_trifecta) != _configured_consumable_upkeeps:
         _configure_runtime_upkeeps()
 
 
@@ -490,7 +494,7 @@ def _runtime_restock_node() -> BehaviorTree:
 def _draw_config() -> None:
     import PyImGui
 
-    global _hard_mode, _restock_conset, _use_conset
+    global _hard_mode, _restock_conset, _use_conset, _prefer_heroes_trifecta
     global _restock_pcons, _use_pcons, _use_summoning_stone, _auto_loot
     global _inventory_maintenance_enabled
     global _inventory_min_free_slots, _inventory_min_id_kits
@@ -519,6 +523,13 @@ def _draw_config() -> None:
     if value != _use_conset:
         _use_conset = value
         changed = True
+
+    value = PyImGui.checkbox("Prefer Heroes' Trifecta", _prefer_heroes_trifecta)
+    if value != _prefer_heroes_trifecta:
+        _prefer_heroes_trifecta = value
+        changed = True
+        upkeep_changed = True
+    PyImGui.text_wrapped("Prefer Trifecta when available; otherwise use the classic conset.")
 
     PyImGui.separator()
     PyImGui.text('Personal consumables')
@@ -2498,6 +2509,7 @@ def ensure_botting_tree() -> BottingTree:
                 resurrection_scroll=True,
                 auto_inventory_handler_enabled=True,
                 consumable_upkeeps=_enabled_consumable_upkeeps(),
+                prefer_heroes_trifecta=_prefer_heroes_trifecta,
                 enable_party_wipe_recovery=True,
                 heroai_state_logging=False,
             ),

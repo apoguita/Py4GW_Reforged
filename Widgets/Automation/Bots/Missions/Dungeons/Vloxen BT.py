@@ -11,6 +11,7 @@ import PySystem
 import PyImGui
 
 from Py4GWCoreLib import Agent, AgentArray, GLOBAL_CACHE, Inventory, Map, Player, SharedCommandType
+from Py4GWCoreLib.py4gwcorelib_src.system_settings.name_obfuscation import display_account_name
 from Py4GWCoreLib.BottingTree import BottingTree
 from Py4GWCoreLib.routines_src.behaviourtrees_src.consumables import BTConsumables
 from Py4GWCoreLib.ImGui_src.types import Alignment
@@ -121,6 +122,7 @@ _settings_loaded = False
 _use_hard_mode = True
 _restock_conset = True
 _activate_conset = True
+_prefer_heroes_trifecta = False
 _restock_pcons = True
 _activate_pcons = True
 _restock_morale_cons = True
@@ -135,7 +137,7 @@ _inventory_min_salvage_kits = 2
 
 _runtime_consumables_enabled = True
 _runtime_looting_enabled = True
-_configured_consumable_upkeeps: tuple[int, ...] | None = None
+_configured_consumable_upkeeps: tuple[tuple[int, ...], bool] | None = None
 _inventory_status_snapshot: dict[str, _InventoryStatus] = {}
 
 # Direct multibox PCon runtime state.
@@ -166,7 +168,6 @@ _char_names: dict[str, str] = {}
 # Session-only statistics.
 _session_runs = 0
 _session_gb: dict[str, int] = {}
-_scramble_accounts = False
 
 # Active and most recently completed timings.
 _t_run_start = 0.0
@@ -188,7 +189,7 @@ _master_gear_dropped_for_combat = False
 def _load_settings() -> None:
     global _restock_quantities
     global _settings_loaded
-    global _use_hard_mode, _restock_conset, _activate_conset
+    global _use_hard_mode, _restock_conset, _activate_conset, _prefer_heroes_trifecta
     global _restock_pcons, _activate_pcons, _restock_morale_cons, _activate_morale_cons, _use_summoning_stone, _auto_loot
     global _inventory_maintenance_enabled, _inventory_min_free_slots
     global _inventory_min_id_kits, _inventory_min_salvage_kits
@@ -201,6 +202,7 @@ def _load_settings() -> None:
     _use_hard_mode = _settings.get_bool(_SETTINGS_SECTION, "HardMode", True)
     _restock_conset = _settings.get_bool(_SETTINGS_SECTION, "RestockConset", True)
     _activate_conset = _settings.get_bool(_SETTINGS_SECTION, "ActivateConset", True)
+    _prefer_heroes_trifecta = _settings.get_bool(_SETTINGS_SECTION, "PreferHeroesTrifecta", False)
     _restock_pcons = _settings.get_bool(_SETTINGS_SECTION, "RestockPcons", True)
     _activate_pcons = _settings.get_bool(_SETTINGS_SECTION, "ActivatePcons", True)
     _restock_morale_cons = _settings.get_bool(_SETTINGS_SECTION, "RestockMoraleCons", _restock_pcons)
@@ -235,6 +237,7 @@ def _save_settings() -> None:
     _settings.set(_SETTINGS_SECTION, "HardMode", _use_hard_mode)
     _settings.set(_SETTINGS_SECTION, "RestockConset", _restock_conset)
     _settings.set(_SETTINGS_SECTION, "ActivateConset", _activate_conset)
+    _settings.set(_SETTINGS_SECTION, "PreferHeroesTrifecta", _prefer_heroes_trifecta)
     _settings.set(_SETTINGS_SECTION, "RestockPcons", _restock_pcons)
     _settings.set(_SETTINGS_SECTION, "ActivatePcons", _activate_pcons)
     _settings.set(_SETTINGS_SECTION, "RestockMoraleCons", _restock_morale_cons)
@@ -272,12 +275,7 @@ def _display_email(key: str) -> str:
 
 
 def _account_label(key: str) -> str:
-    if not _scramble_accounts:
-        return _char_names.get(key) or _display_email(key)
-
-    keys = sorted(set(_gb_drops) | set(_session_gb) | set(_char_names))
-    index = keys.index(key) + 1 if key in keys else 0
-    return f"Player {index}"
+    return display_account_name(_char_names.get(key), _display_email(key))
 
 
 def _refresh_character_names() -> bool:
@@ -737,6 +735,7 @@ def _configure_runtime_upkeeps(
         resurrection_scroll=True,
         auto_inventory_handler_enabled=True,
         consumable_upkeeps=enabled_consumables,
+        prefer_heroes_trifecta=_prefer_heroes_trifecta,
         enable_party_wipe_recovery=True,
         enable_nearest_shrine_recovery=True,
         heroai_state_logging=False,
@@ -749,11 +748,11 @@ def _configure_runtime_upkeeps(
         retry_cycle_delay_ms=15_000,
         log=True,
     )
-    _configured_consumable_upkeeps = enabled_consumables
+    _configured_consumable_upkeeps = (enabled_consumables, _prefer_heroes_trifecta)
 
 
 def _sync_runtime_upkeeps() -> None:
-    if _enabled_consumable_upkeeps() != _configured_consumable_upkeeps:
+    if (_enabled_consumable_upkeeps(), _prefer_heroes_trifecta) != _configured_consumable_upkeeps:
         _configure_runtime_upkeeps()
 
 
@@ -893,7 +892,8 @@ def _inventory_accounts() -> list[object]:
 def _shared_account_label(account: object) -> str:
     agent_data = getattr(account, "AgentData", None)
     character_name = str(getattr(agent_data, "CharacterName", "") or "").strip()
-    return character_name or str(getattr(account, "AccountEmail", "") or "Unknown account")
+    fallback = str(getattr(account, "AccountEmail", "") or "Unknown account")
+    return display_account_name(character_name, fallback)
 
 
 def _inventory_target_accounts() -> list[tuple[str, str]]:
@@ -906,7 +906,7 @@ def _inventory_target_accounts() -> list[tuple[str, str]]:
             targets.append((email, _shared_account_label(account)))
     local_email = str(Player.GetAccountEmail() or "").strip()
     if local_email and local_email not in seen:
-        targets.append((local_email, str(Player.GetName() or local_email)))
+        targets.append((local_email, display_account_name(str(Player.GetName() or ""), local_email)))
     return targets
 
 
@@ -2095,7 +2095,7 @@ def _vanquish_point_steps(
 
 
 def _draw_run_config() -> None:
-    global _use_hard_mode, _restock_conset, _activate_conset
+    global _use_hard_mode, _restock_conset, _activate_conset, _prefer_heroes_trifecta
     global _restock_pcons, _activate_pcons, _restock_morale_cons, _activate_morale_cons, _use_summoning_stone, _auto_loot
     global _inventory_maintenance_enabled, _inventory_min_free_slots
     global _inventory_min_id_kits, _inventory_min_salvage_kits
@@ -2108,6 +2108,7 @@ def _draw_run_config() -> None:
         ("Hard Mode (HM)", "_use_hard_mode", False),
         ("Restock conset from storage", "_restock_conset", False),
         ("Activate / maintain conset", "_activate_conset", True),
+        ("Prefer Heroes' Trifecta", "_prefer_heroes_trifecta", True),
         ("Restock pcons from storage", "_restock_pcons", False),
         ("Activate / maintain pcons", "_activate_pcons", True),
         ("Use summoning stones", "_use_summoning_stone", False),
@@ -2225,7 +2226,6 @@ def _reset_statistics() -> None:
 def _draw_statistics() -> None:
     from Py4GWCoreLib import Color
 
-    global _scramble_accounts
 
     _load_statistics()
     if _refresh_character_names():
@@ -2272,12 +2272,6 @@ def _draw_statistics() -> None:
     PyImGui.separator()
     PyImGui.spacing()
 
-    _scramble_accounts = PyImGui.checkbox(
-        "Hide Account Names",
-        _scramble_accounts,
-    )
-
-    PyImGui.same_line()
 
     if PyImGui.button("Reset Statistics"):
         _reset_statistics()
@@ -2841,6 +2835,7 @@ def ensure_botting_tree() -> BottingTree:
                 resurrection_scroll=True,
                 auto_inventory_handler_enabled=True,
                 consumable_upkeeps=_enabled_consumable_upkeeps(),
+                prefer_heroes_trifecta=_prefer_heroes_trifecta,
                 enable_party_wipe_recovery=True,
                 enable_nearest_shrine_recovery=True,
                 heroai_state_logging=False,
