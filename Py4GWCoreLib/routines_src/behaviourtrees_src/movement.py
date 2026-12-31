@@ -2110,6 +2110,7 @@ class BTMovement:
         flag_heroes_to_waypoint: bool = False,
         log: bool = False,
         ignore_destination_obstacles: bool = False,
+        move_tolerance: float = Range.Adjacent.value,
     ) -> BehaviorTree:
         """
         Build an internal support tree that resolves an agent by model id and moves to its coordinates.
@@ -2147,7 +2148,7 @@ class BTMovement:
             return BTMovement.Move(
                 x=agent_x,
                 y=agent_y,
-                tolerance=Range.Adjacent.value,
+                tolerance=move_tolerance,
                 pause_on_combat=pause_on_combat,
                 flag_heroes_to_waypoint=flag_heroes_to_waypoint,
                 ignore_destination_obstacles=ignore_destination_obstacles,
