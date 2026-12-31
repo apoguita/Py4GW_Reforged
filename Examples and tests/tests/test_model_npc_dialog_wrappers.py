@@ -293,6 +293,74 @@ class ModelDialogWrapperTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.w["MoveAndDialog"]()
 
+    def test_positional_wrappers_forward_sync_options(self) -> None:
+        auto = self.w["MoveAndAutoDialog"](
+            (1, 2),
+            multi_account=True,
+            sync_followers_before_interaction=True,
+            follower_approach_timeout_ms=45000,
+        )
+        self.assertIs(
+            auto.children[3].kwargs["sync_followers_before_interaction"],
+            True,
+        )
+        self.assertEqual(
+            auto.children[3].kwargs["follower_approach_timeout_ms"],
+            45000,
+        )
+
+        manual = self.w["MoveAndDialog"](
+            (1, 2),
+            dialog_id=0x84,
+            multi_account=True,
+            sync_followers_before_interaction=True,
+            follower_approach_timeout_ms=45000,
+        )
+        self.assertIs(
+            manual.children[3].kwargs["sync_followers_before_interaction"],
+            True,
+        )
+        self.assertEqual(
+            manual.children[3].kwargs["follower_approach_timeout_ms"],
+            45000,
+        )
+
+    def test_model_wrappers_forward_sync_options(self) -> None:
+        auto = self.w["MoveAndAutoDialog"](
+            pos=None,
+            multi_account=True,
+            use_npc_model_or_enc_str=321,
+            sync_followers_before_interaction=True,
+            follower_approach_timeout_ms=55000,
+        )
+        self.assertEqual(auto.children[3].kind, "target_model_auto")
+        self.assertIs(
+            auto.children[3].kwargs["sync_followers_before_interaction"],
+            True,
+        )
+        self.assertEqual(
+            auto.children[3].kwargs["follower_approach_timeout_ms"],
+            55000,
+        )
+
+        manual = self.w["MoveAndDialog"](
+            pos=None,
+            dialog_id=0x84,
+            multi_account=True,
+            use_npc_model_or_enc_str=321,
+            sync_followers_before_interaction=True,
+            follower_approach_timeout_ms=55000,
+        )
+        self.assertEqual(manual.children[3].kind, "target_model_send")
+        self.assertIs(
+            manual.children[3].kwargs["sync_followers_before_interaction"],
+            True,
+        )
+        self.assertEqual(
+            manual.children[3].kwargs["follower_approach_timeout_ms"],
+            55000,
+        )
+
     def test_model_variants_keep_existing_defaults(self) -> None:
         auto = self.w["MoveAndAutoDialogByModelID"](321)
         auto_move = auto.children[0].child

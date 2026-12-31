@@ -764,6 +764,7 @@ def RestoreHeroAISnapshot(account_email: str):
 _HERO_AI_SUSPENDING_COMMANDS = {
     SharedCommandType.PixelStack,
     SharedCommandType.BruteForceUnstuck,
+    SharedCommandType.ApproachInteractionTarget,
     SharedCommandType.InteractWithTarget,
     SharedCommandType.TakeDialogWithTarget,
     SharedCommandType.SendDialogToTarget,
@@ -1259,19 +1260,28 @@ def InteractWithTarget(index: int, message: SharedMessageStruct):
 
 
 # endregion
-def _follow_interaction_target(target: int):
+def _follow_interaction_target(
+    target: int,
+    timeout_ms: int = 12000,
+    stop_distance: float | None = None,
+):
     """Use the common FollowPath routine, then validate the live target range."""
     if not Agent.IsValid(target):
         ConsoleLog(MODULE_NAME, f"Interaction target {target} is no longer valid.", Console.MessageType.Warning, True)
         return False
 
-    interaction_range = float(Range.Nearby.value)
+    interaction_range = (
+        float(Range.Nearby.value)
+        if stop_distance is None
+        else max(1.0, float(stop_distance))
+    )
     x, y = Agent.GetXY(target)
-    deadline = time.monotonic() + 12.0
+    timeout_ms = max(1, int(timeout_ms))
+    deadline = time.monotonic() + timeout_ms / 1000.0
     reached = yield from Routines.Yield.Movement.FollowPath(
         [(x, y)],
-        tolerance=interaction_range - 15.0,
-        timeout=12_000,
+        tolerance=max(0.0, interaction_range - 15.0),
+        timeout=timeout_ms,
         custom_exit_condition=lambda: not Agent.IsValid(target) or time.monotonic() >= deadline,
         stop_at_tolerance=True,
     )
@@ -1284,6 +1294,56 @@ def _follow_interaction_target(target: int):
         ConsoleLog(MODULE_NAME, f"Interaction target {target}: still {distance:.0f} units away; skipping interaction.", Console.MessageType.Warning, True)
         return False
     return True
+
+
+# region ApproachInteractionTarget
+def ApproachInteractionTarget(index: int, message: SharedMessageStruct):
+    ConsoleLog(MODULE_NAME, f"Processing ApproachInteractionTarget message: {message}", Console.MessageType.Info, False)
+    GLOBAL_CACHE.ShMem.MarkMessageAsRunning(message.ReceiverEmail, index)
+    sender_data = GLOBAL_CACHE.ShMem.GetAccountDataFromEmail(message.SenderEmail)
+    if sender_data is None:
+        GLOBAL_CACHE.ShMem.MarkMessageAsFinished(message.ReceiverEmail, index)
+        return
+
+    target = int(message.Params[0])
+    if target == 0:
+        ConsoleLog(MODULE_NAME, "Invalid target ID.", Console.MessageType.Warning)
+        GLOBAL_CACHE.ShMem.MarkMessageAsFinished(message.ReceiverEmail, index)
+        return
+
+    timeout_ms = int(message.Params[1] or 30000)
+    if timeout_ms <= 0:
+        timeout_ms = 30000
+    stop_distance = float(message.Params[2] or Range.Nearby.value)
+    if stop_distance <= 0:
+        stop_distance = float(Range.Nearby.value)
+
+    if not SnapshotHeroAIOptions(message.ReceiverEmail):
+        ConsoleLog(MODULE_NAME, "Cannot capture HeroAI options; skipping approach command.", Console.MessageType.Warning, True)
+        GLOBAL_CACHE.ShMem.MarkMessageAsFinished(message.ReceiverEmail, index)
+        return
+    try:
+        DisableHeroAIOptions(message.ReceiverEmail)
+        yield from Routines.Yield.wait(100)
+        if not (
+            yield from _follow_interaction_target(
+                target,
+                timeout_ms=timeout_ms,
+                stop_distance=stop_distance,
+            )
+        ):
+            return
+        yield from Routines.Yield.wait(100)
+        yield from Routines.Yield.Agents.ChangeTarget(target)
+        yield from Routines.Yield.wait(100)
+
+        ConsoleLog(MODULE_NAME, "ApproachInteractionTarget message processed and finished.", Console.MessageType.Info, False)
+    finally:
+        try:
+            RestoreHeroAISnapshot(message.ReceiverEmail)
+        finally:
+            GLOBAL_CACHE.ShMem.MarkMessageAsFinished(message.ReceiverEmail, index)
+# endregion
 
 
 # region TakeDialogWithTarget
@@ -3702,6 +3762,8 @@ def ProcessMessages():
             GLOBAL_CACHE.Coroutines.append(LeaveParty(index, message))
         case SharedCommandType.InteractWithTarget:
             GLOBAL_CACHE.Coroutines.append(InteractWithTarget(index, message))
+        case SharedCommandType.ApproachInteractionTarget:
+            GLOBAL_CACHE.Coroutines.append(ApproachInteractionTarget(index, message))
         case SharedCommandType.TakeDialogWithTarget:
             GLOBAL_CACHE.Coroutines.append(TakeDialogWithTarget(index, message))
         case SharedCommandType.SendDialogToTarget:

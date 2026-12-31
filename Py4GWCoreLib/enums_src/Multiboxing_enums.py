@@ -91,6 +91,9 @@ class SharedCommandType(IntEnum):
     AccountSettingsSyncResult = auto()
     # Generic per-item restock. Append-only: existing shared command values must never shift.
     RestockItem = auto()
+    # Pre-approach a captured target without interacting, before dialog fan-out.
+    # Append-only: existing shared command values must never shift.
+    ApproachInteractionTarget = auto()
     #endregion
 
 class ReloadType(IntEnum):
