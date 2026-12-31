@@ -1,4 +1,5 @@
 import random
+import time
 from collections.abc import Callable
 from collections.abc import Mapping
 from typing import TypedDict
@@ -15,6 +16,11 @@ from Py4GWCoreLib.routines_src.BehaviourTrees import BT as RoutinesBT
 
 _HEROAI_GUARD_KEY = '__apobottinglib_restore_headless_heroai'
 _MULTIBOX_DIALOG_TARGET_KEY = '__apobottinglib_multibox_dialog_target_id'
+_MULTIBOX_APPROACH_REFS_KEY = '__apobottinglib_multibox_approach_refs'
+_MULTIBOX_APPROACH_STARTED_KEY = '__apobottinglib_multibox_approach_started'
+_MULTIBOX_APPROACH_LAST_CHECK_KEY = '__apobottinglib_multibox_approach_last_check'
+_MULTIBOX_APPROACH_MISSING_KEY = '__apobottinglib_multibox_approach_missing'
+_MULTIBOX_APPROACH_GRACE_MS = 1500
 _POST_MOVEMENT_SETTLE_MS = 125
 _WAITSPECIAL_EMOTES: tuple[str, ...] = (
     'attention',
@@ -346,6 +352,201 @@ def _capture_current_target(target_blackboard_key: str = _MULTIBOX_DIALOG_TARGET
             action_fn=_capture,
         )
     )
+
+
+def _select_multibox_captured_target(
+    *,
+    target_blackboard_key: str = _MULTIBOX_DIALOG_TARGET_KEY,
+    log: bool = False,
+) -> BehaviorTree:
+    def _build(node: BehaviorTree.Node) -> BehaviorTree:
+        target_id = int(node.blackboard.get(target_blackboard_key, 0) or 0)
+        if target_id <= 0:
+            return BehaviorTree(
+                BehaviorTree.FailerNode(name='SelectCapturedMultiboxTargetMissing')
+            )
+        return RoutinesBT.Player.ChangeTarget(agent_id=target_id, log=log)
+
+    return BehaviorTree(
+        BehaviorTree.SubtreeNode(
+            name='SelectCapturedMultiboxTarget',
+            subtree_fn=_build,
+        )
+    )
+
+
+def _send_multibox_approach_target(
+    *,
+    target_blackboard_key: str = _MULTIBOX_DIALOG_TARGET_KEY,
+    timeout_ms: int = 30000,
+    log: bool = False,
+    aftercast_ms: int = 100,
+) -> BehaviorTree:
+    def _build(node: BehaviorTree.Node) -> BehaviorTree:
+        from Py4GWCoreLib import Range
+
+        target_id = int(node.blackboard.get(target_blackboard_key, 0) or 0)
+        if target_id <= 0:
+            return BehaviorTree(
+                BehaviorTree.FailerNode(name='SendMultiboxApproachMissingTarget')
+            )
+        approach_timeout_ms = max(1, int(timeout_ms))
+        return RoutinesBT.Shared.SendCommand(
+            command=SharedCommandType.ApproachInteractionTarget,
+            params=(
+                float(target_id),
+                float(approach_timeout_ms),
+                float(Range.Nearby.value),
+                0.0,
+            ),
+            extra_data=('', '', '', ''),
+            refs_blackboard_key=_MULTIBOX_APPROACH_REFS_KEY,
+            log=log,
+            aftercast_ms=aftercast_ms,
+        )
+
+    return BehaviorTree(
+        BehaviorTree.SubtreeNode(
+            name='SendMultiboxApproachTarget',
+            subtree_fn=_build,
+        )
+    )
+
+
+def _wait_for_multibox_approach_ready(
+    *,
+    target_blackboard_key: str = _MULTIBOX_DIALOG_TARGET_KEY,
+    timeout_ms: int = 30000,
+    poll_interval_ms: int = 100,
+    log: bool = False,
+) -> BehaviorTree:
+    def _is_ready(node: BehaviorTree.Node) -> BehaviorTree.NodeState:
+        from Py4GWCoreLib import Range
+        from Py4GWCoreLib.Agent import Agent
+        from Py4GWCoreLib.GlobalCache import GLOBAL_CACHE
+        from Py4GWCoreLib.Map import Map
+        from Py4GWCoreLib.Player import Player
+
+        now = time.monotonic()
+        started = node.blackboard.get(_MULTIBOX_APPROACH_STARTED_KEY)
+        if started is None:
+            started = now
+            node.blackboard[_MULTIBOX_APPROACH_STARTED_KEY] = now
+            node.blackboard[_MULTIBOX_APPROACH_LAST_CHECK_KEY] = 0.0
+            node.blackboard[_MULTIBOX_APPROACH_MISSING_KEY] = []
+
+        wait_ms = max(1, int(timeout_ms)) + _MULTIBOX_APPROACH_GRACE_MS
+        deadline = float(started) + wait_ms / 1000.0
+        last_check = float(node.blackboard.get(_MULTIBOX_APPROACH_LAST_CHECK_KEY, 0.0) or 0.0)
+        interval = max(10, int(poll_interval_ms)) / 1000.0
+        if now - last_check < interval and now < deadline:
+            return BehaviorTree.NodeState.RUNNING
+        node.blackboard[_MULTIBOX_APPROACH_LAST_CHECK_KEY] = now
+
+        target_id = int(node.blackboard.get(target_blackboard_key, 0) or 0)
+        refs = list(node.blackboard.get(_MULTIBOX_APPROACH_REFS_KEY, []) or [])
+        if target_id <= 0 or not Agent.IsValid(target_id):
+            message = f'Multibox approach failed: target {target_id} is not valid.'
+            node.blackboard[_MULTIBOX_APPROACH_MISSING_KEY] = ['target']
+            _log_multibox_approach_warning(message)
+            node.blackboard.pop(_MULTIBOX_APPROACH_STARTED_KEY, None)
+            node.blackboard.pop(_MULTIBOX_APPROACH_LAST_CHECK_KEY, None)
+            return BehaviorTree.NodeState.FAILURE
+
+        if not refs:
+            _finish_multibox_approach_wait(node)
+            return BehaviorTree.NodeState.SUCCESS
+
+        target_x, target_y = Agent.GetXY(target_id)
+        leader_map = (
+            int(Map.GetMapID() or 0),
+            int(Map.GetRegion()[0] or 0),
+            int(Map.GetDistrict() or 0),
+            int(Map.GetLanguage()[0] or 0),
+        )
+        sender_email = str(Player.GetAccountEmail() or '')
+        command_value = int(SharedCommandType.ApproachInteractionTarget)
+        max_distance_squared = float(Range.Nearby.value) ** 2
+        missing: list[str] = []
+
+        for receiver_email, message_index in refs:
+            receiver = str(receiver_email or '')
+            issues: list[str] = []
+            inbox = GLOBAL_CACHE.ShMem.GetInbox(int(message_index))
+            is_active = (
+                bool(getattr(inbox, 'Active', False))
+                and str(getattr(inbox, 'ReceiverEmail', '') or '') == receiver
+                and str(getattr(inbox, 'SenderEmail', '') or '') == sender_email
+                and int(getattr(inbox, 'Command', -1)) == command_value
+            )
+            if is_active:
+                issues.append('handler')
+
+            account = GLOBAL_CACHE.ShMem.GetAccountDataFromEmail(receiver)
+            if account is None:
+                issues.append('account')
+            else:
+                account_map = (
+                    int(account.AgentData.Map.MapID),
+                    int(account.AgentData.Map.Region),
+                    int(account.AgentData.Map.District),
+                    int(account.AgentData.Map.Language),
+                )
+                if account_map != leader_map:
+                    issues.append('map')
+                position = account.AgentData.Pos
+                dx = float(position.x) - target_x
+                dy = float(position.y) - target_y
+                if dx * dx + dy * dy > max_distance_squared:
+                    issues.append('distance')
+                if int(getattr(account.AgentData, 'TargetID', 0) or 0) != target_id:
+                    issues.append('target')
+
+            if issues:
+                missing.append(f'{receiver} ({"+".join(issues)})')
+
+        if not missing:
+            _finish_multibox_approach_wait(node)
+            return BehaviorTree.NodeState.SUCCESS
+
+        node.blackboard[_MULTIBOX_APPROACH_MISSING_KEY] = missing
+        if now >= deadline:
+            _log_multibox_approach_warning(
+                f'Multibox approach timed out for target {target_id}: '
+                + ', '.join(missing)
+            )
+            node.blackboard.pop(_MULTIBOX_APPROACH_STARTED_KEY, None)
+            node.blackboard.pop(_MULTIBOX_APPROACH_LAST_CHECK_KEY, None)
+            return BehaviorTree.NodeState.FAILURE
+
+        return BehaviorTree.NodeState.RUNNING
+
+    return BehaviorTree(
+        BehaviorTree.ActionNode(
+            name='WaitForMultiboxApproachReady',
+            action_fn=_is_ready,
+        )
+    )
+
+
+def _finish_multibox_approach_wait(node: BehaviorTree.Node) -> None:
+    node.blackboard[_MULTIBOX_APPROACH_MISSING_KEY] = []
+    node.blackboard[_MULTIBOX_APPROACH_REFS_KEY] = []
+    node.blackboard.pop(_MULTIBOX_APPROACH_STARTED_KEY, None)
+    node.blackboard.pop(_MULTIBOX_APPROACH_LAST_CHECK_KEY, None)
+
+
+def _log_multibox_approach_warning(message: str) -> None:
+    try:
+        import PySystem
+
+        PySystem.Console.Log(
+            'WaitForMultiboxApproachReady',
+            message,
+            PySystem.Console.MessageType.Warning,
+        )
+    except Exception:
+        pass
 
 
 def _send_multibox_auto_dialog(button_number: int, log: bool = False, aftercast_ms: int = 100) -> BehaviorTree:
