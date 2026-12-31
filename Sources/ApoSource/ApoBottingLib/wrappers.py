@@ -1823,7 +1823,7 @@ def MoveAndInteractWithGadget(
     )
         
 def MoveAndAutoDialog(
-    pos: PointOrPath,
+    pos: PointOrPath | None = None,
     buttons: int | list[int] = 0,
     target_distance: float = Range.Nearby.value,
     move_tolerance: float = 150.0,
@@ -1831,7 +1831,26 @@ def MoveAndAutoDialog(
     flag_heroes_to_waypoint: bool = False,
     log: bool = False,
     multi_account: bool = False,
+    use_npc_model_or_enc_str: int | str | None = None,
 ) -> BehaviorTree:
+    """Move to an NPC and send automatic dialog choices.
+
+    ``use_npc_model_or_enc_str`` takes precedence over ``pos``. Model lookup
+    selects the first matching live agent, not the nearest one; target_distance
+    applies only to positional lookup.
+    """
+    if use_npc_model_or_enc_str is not None:
+        return MoveAndAutoDialogByModelID(
+            modelID_or_encStr=use_npc_model_or_enc_str,
+            button_number=buttons,
+            flag_heroes_to_waypoint=flag_heroes_to_waypoint,
+            log=log,
+            multi_account=multi_account,
+            move_tolerance=move_tolerance,
+            pause_on_combat=pause_on_combat,
+        )
+    if pos is None:
+        raise ValueError("MoveAndAutoDialog requires pos or use_npc_model_or_enc_str.")
     return RoutinesBT.Composite.Sequence(
         Move(
             pos=pos,
@@ -1848,15 +1867,34 @@ def MoveAndAutoDialog(
     )
 
 def MoveAndDialog(
-    pos: PointOrPath,
-    dialog_id: int | str,
+    pos: PointOrPath | None = None,
+    dialog_id: int | str = 0,
     target_distance: float = Range.Nearby.value,
     move_tolerance: float = 150.0,
     pause_on_combat: bool | None = None,
     flag_heroes_to_waypoint: bool = False,
     log: bool = False,
     multi_account: bool = False,
+    use_npc_model_or_enc_str: int | str | None = None,
 ) -> BehaviorTree:
+    """Move to an NPC and send a manual dialog id.
+
+    ``use_npc_model_or_enc_str`` takes precedence over ``pos``. Model lookup
+    selects the first matching live agent, not the nearest one; target_distance
+    applies only to positional lookup.
+    """
+    if use_npc_model_or_enc_str is not None:
+        return MoveAndDialogByModelID(
+            modelID_or_encStr=use_npc_model_or_enc_str,
+            dialog_id=dialog_id,
+            flag_heroes_to_waypoint=flag_heroes_to_waypoint,
+            log=log,
+            multi_account=multi_account,
+            move_tolerance=move_tolerance,
+            pause_on_combat=pause_on_combat,
+        )
+    if pos is None:
+        raise ValueError("MoveAndDialog requires pos or use_npc_model_or_enc_str.")
     return RoutinesBT.Composite.Sequence(
         Move(
             pos=pos,
@@ -1896,6 +1934,7 @@ def MoveToModelID(
     flag_heroes_to_waypoint: bool = False,
     log: bool = False,
     ignore_destination_obstacles: bool = False,
+    move_tolerance: float = Range.Adjacent.value,
 ) -> BehaviorTree:
     return _movement_with_runtime_pause(
         "MoveToModelID",
@@ -1905,22 +1944,53 @@ def MoveToModelID(
             flag_heroes_to_waypoint=flag_heroes_to_waypoint,
             ignore_destination_obstacles=ignore_destination_obstacles,
             log=log,
+            move_tolerance=move_tolerance,
         ),
         pause_on_combat=pause_on_combat,
     )
     
-def MoveAndAutoDialogByModelID(modelID_or_encStr: int | str, button_number: int = 0, flag_heroes_to_waypoint: bool = False, log: bool = False, multi_account: bool = False) -> BehaviorTree:
+def MoveAndAutoDialogByModelID(
+    modelID_or_encStr: int | str,
+    button_number: int | list[int] = 0,
+    flag_heroes_to_waypoint: bool = False,
+    log: bool = False,
+    multi_account: bool = False,
+    move_tolerance: float = Range.Adjacent.value,
+    pause_on_combat: bool | None = None,
+) -> BehaviorTree:
     return RoutinesBT.Composite.Sequence(
-        MoveToModelID(modelID_or_encStr=modelID_or_encStr, flag_heroes_to_waypoint=flag_heroes_to_waypoint, ignore_destination_obstacles=True, log=log),
+        MoveToModelID(
+            modelID_or_encStr=modelID_or_encStr,
+            pause_on_combat=pause_on_combat,
+            flag_heroes_to_waypoint=flag_heroes_to_waypoint,
+            ignore_destination_obstacles=True,
+            log=log,
+            move_tolerance=move_tolerance,
+        ),
         _wait_until_player_stops_moving(log=log),
         Wait(_POST_MOVEMENT_SETTLE_MS, log=log),
         TargetAgentByModelIDAndAutoDialog(modelID_or_encStr=modelID_or_encStr, buttons=button_number, log=log, multi_account=multi_account),
         name="MoveAndAutoDialogByModelID",
     )
 
-def MoveAndDialogByModelID(modelID_or_encStr: int | str, dialog_id: int | str, flag_heroes_to_waypoint: bool = False, log: bool = False, multi_account: bool = False) -> BehaviorTree:
+def MoveAndDialogByModelID(
+    modelID_or_encStr: int | str,
+    dialog_id: int | str,
+    flag_heroes_to_waypoint: bool = False,
+    log: bool = False,
+    multi_account: bool = False,
+    move_tolerance: float = Range.Adjacent.value,
+    pause_on_combat: bool | None = None,
+) -> BehaviorTree:
     return RoutinesBT.Composite.Sequence(
-        MoveToModelID(modelID_or_encStr=modelID_or_encStr, flag_heroes_to_waypoint=flag_heroes_to_waypoint, ignore_destination_obstacles=True, log=log),
+        MoveToModelID(
+            modelID_or_encStr=modelID_or_encStr,
+            pause_on_combat=pause_on_combat,
+            flag_heroes_to_waypoint=flag_heroes_to_waypoint,
+            ignore_destination_obstacles=True,
+            log=log,
+            move_tolerance=move_tolerance,
+        ),
         _wait_until_player_stops_moving(log=log),
         Wait(_POST_MOVEMENT_SETTLE_MS, log=log),
         TargetAgentByModelIDAndSendDialog(modelID_or_encStr=modelID_or_encStr, dialog_id=dialog_id, log=log, multi_account=multi_account),
