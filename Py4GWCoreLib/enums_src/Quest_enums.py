@@ -1185,7 +1185,7 @@ QUEST_DATA = {
     1178: "Ebon Vanguard Allies",
     1179: "Operation: Crush Spirits",
     1180: "Fighting in a Winter Wonderland",
-    1181: None,
+    1181: "Pogahn Passage (Zaishen quest)",
     1182: "Vanguard Bounty: Blazefiend Griefblade",
     1183: None,
     1184: "Vanguard Bounty: Utini Wupwup",
