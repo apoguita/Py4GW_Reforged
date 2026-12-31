@@ -184,23 +184,39 @@ class Agent:
         return encoded.replace("\\", "\\\\")
     
     @staticmethod
-    def GetAgentIDByName(name:str) -> int:
-        from .AgentArray import AgentArray
+    def GetAgentIDByName(name: str) -> int:
         """
-        Purpose: Retrieve the first agent by matching a partial mask of its name.
-        Args:
-            partial_name (str): The partial name to search for.
-        Returns:
-            int: The AgentID of the matching agent, or 0 if no match is found.
-        """
-        agent_array = AgentArray.GetAgentArray()
+        Return the nearest valid agent whose name contains ``name``.
 
-        for agent_id in agent_array:
-            agent_name = Agent.GetNameByID(agent_id)  # Retrieve the full name of the agent
-            if name.lower() in agent_name.lower():  # Check for partial match (case-insensitive)
-                if Agent.IsValid(agent_id):
-                    return agent_id
-        return 0
+        Matching is case-insensitive and substring-based. Equal distances keep
+        the first matching agent in AgentArray order.
+        """
+        from .AgentArray import AgentArray
+        from .Player import Player
+
+        player_x, player_y = Player.GetXY()
+        best_agent_id = 0
+        best_distance_squared: float | None = None
+
+        for agent_id in AgentArray.GetAgentArray():
+            if not Agent.IsValid(agent_id):
+                continue
+            agent_name = Agent.GetNameByID(agent_id)
+            if name.lower() not in agent_name.lower():
+                continue
+
+            agent_x, agent_y = Agent.GetXY(agent_id)
+            dx = agent_x - player_x
+            dy = agent_y - player_y
+            distance_squared = dx * dx + dy * dy
+            if (
+                best_distance_squared is None
+                or distance_squared < best_distance_squared
+            ):
+                best_distance_squared = distance_squared
+                best_agent_id = agent_id
+
+        return best_agent_id
 
     @staticmethod
     def GetAgentIDByEncString(enc_string: str) -> int:
@@ -1635,8 +1651,6 @@ class Agent:
 Agent.enable()
 
     
-
-
 
 
 
