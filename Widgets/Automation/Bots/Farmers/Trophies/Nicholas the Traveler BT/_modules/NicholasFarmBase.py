@@ -381,6 +381,13 @@ def _with_nicholas_loot_orchestrator(
     )
 
 
+def current_heroai_resurrection_scroll_enabled() -> bool:
+    """Read the account's current HeroAI resurrection-scroll setting."""
+    from Py4GWCoreLib.HeroAI import resurrection_scroll
+
+    return bool(resurrection_scroll.is_enabled())
+
+
 def configure_tree(tree: BottingTree) -> BottingTree:
     """
     Common Nicholas runtime policy.
@@ -391,7 +398,7 @@ def configure_tree(tree: BottingTree) -> BottingTree:
     """
     return tree.Config.ConfigureUpkeep(
         looting_enabled=True,
-        resurrection_scroll=False,
+        resurrection_scroll=current_heroai_resurrection_scroll_enabled(),
         auto_inventory_handler_enabled=False,
         restore_auto_inventory_handler_on_stop=True,
         enable_party_wipe_recovery=False,
@@ -884,7 +891,7 @@ def party_setup_steps(
             multi_account=True,
             account_isolation=False,
             auto_loot=True,
-            resurrection_scroll=False,
+            resurrection_scroll=current_heroai_resurrection_scroll_enabled(),
             reset_hero_ai=True,
         ),
         BT.LeaveParty(),

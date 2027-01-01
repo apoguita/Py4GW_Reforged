@@ -145,6 +145,7 @@ from _modules.NicholasFarmBase import (
     build_execution_steps,
     check_target_item_count,
     configure_tree,
+    current_heroai_resurrection_scroll_enabled,
     reset_exchange_prepare_session,
     reset_prepare_session,
 )
@@ -647,7 +648,7 @@ def _create_tree_for_farm(farm: FarmDefinition) -> BottingTree:
         repeat=True,
         multi_account=True,
         auto_loot=True,
-        auto_resurrection_scroll=False,
+        auto_resurrection_scroll=current_heroai_resurrection_scroll_enabled(),
         isolation_enabled=False,
         pause_on_combat=True,
         configure_fn=configure_tree,
@@ -672,7 +673,7 @@ def _create_exchange_tree_for_farm(farm: FarmDefinition) -> BottingTree:
         multi_account=True,
         # Looting policy belongs to configure_tree, which runs ConfigureUpkeep
         # and would overwrite an auto_loot value passed here on both trees.
-        auto_resurrection_scroll=False,
+        auto_resurrection_scroll=current_heroai_resurrection_scroll_enabled(),
         isolation_enabled=False,
         pause_on_combat=True,
         configure_fn=configure_tree,
