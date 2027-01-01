@@ -144,6 +144,7 @@ from _modules.NicholasFarmBase import (
     build_exchange_steps,
     build_execution_steps,
     check_target_item_count,
+    clear_nicholas_runtime_state,
     configure_tree,
     reset_exchange_prepare_session,
     reset_prepare_session,
@@ -1161,6 +1162,39 @@ def on_enable() -> None:
         return
 
     _loaded_selection = False
+
+
+def on_disable() -> None:
+    """Stop and release the widget's live trees when it is disabled."""
+    global botting_tree, exchange_tree
+    global _tree_farm_key, _exchange_farm_key, _initialized
+
+    trees = (("farm", botting_tree), ("exchange", exchange_tree))
+    for label, tree in trees:
+        if tree is None:
+            continue
+        try:
+            tree.Stop()
+        except Exception as exc:
+            PySystem.Console.Log(
+                MODULE_NAME,
+                f"Could not stop {label} tree on disable: {exc}",
+                PySystem.Console.MessageType.Error,
+            )
+
+    if botting_tree is not None:
+        reset_prepare_session(botting_tree)
+    if exchange_tree is not None:
+        reset_exchange_prepare_session(exchange_tree)
+
+    clear_nicholas_runtime_state()
+    _clear_count_result()
+
+    botting_tree = None
+    exchange_tree = None
+    _tree_farm_key = ""
+    _exchange_farm_key = ""
+    _initialized = False
 
 
 def main() -> None:

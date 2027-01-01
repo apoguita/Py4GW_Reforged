@@ -867,6 +867,11 @@ def reset_exchange_prepare_session(tree: BottingTree) -> None:
     setattr(tree, _PREPARED_EXCHANGE_ATTR, "")
 
 
+def clear_nicholas_runtime_state() -> None:
+    """Forget ephemeral loot orchestration state between widget runs."""
+    _NICHOLAS_LOOT_ORCHESTRATOR_STATE.clear()
+
+
 def party_setup_steps(
     tree: BottingTree,
     target_map_id: int,
