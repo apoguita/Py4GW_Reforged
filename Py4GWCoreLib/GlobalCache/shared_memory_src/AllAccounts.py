@@ -574,16 +574,61 @@ class AllAccounts(Structure):
             return self.AccountData[index]
         return None
     
-    def GetAccountDataFromPartyNumber(self, party_number: int, log : bool = False) -> AccountStruct | None:
-        """Get player data for the account with the given party number."""
+    def _resolve_local_party_slot(self, party_number: int) -> int:
+        """Resolve a live local party player to one visible shared-memory slot."""
+        from ...Map import Map
+        from ...Party import Party
+
+        if party_number < 0 or not Map.IsMapReady() or not Party.IsPartyLoaded():
+            return -1
+
+        players = Party.GetPlayers()
+        if party_number >= len(players):
+            return -1
+
+        login_number = players[party_number].login_number
+        if not login_number:
+            return -1
+        agent_id = Party.Players.GetAgentIDByLoginNumber(login_number)
+        name = Party.Players.GetPlayerNameByLoginNumber(login_number)
+        if not agent_id or not name:
+            return -1
+
+        map_id = Map.GetMapID()
+        region = Map.GetRegion()[0]
+        district = Map.GetDistrict()
+        language = Map.GetLanguage()[0]
+
+        # Party IDs and positions can be shared by unrelated instances or
+        # stale during reconnect. Match the live roster identity and map.
+        match = -1
         all_accounts = self.AccountData
         for i in range(SHMEM_MAX_PLAYERS):
-            player = all_accounts[i]
-            if self._is_visible_account(i) and player.AgentPartyData.PartyPosition == party_number:
-                return player
-            
-        return None
-    
+            account = all_accounts[i]
+            if not account.IsSlotActive or not account.IsAccount:
+                continue
+            agent = account.AgentData
+            if agent.LoginNumber != login_number or agent.AgentID != agent_id or agent.CharacterName != name:
+                continue
+            account_map = agent.Map
+            if (
+                account_map.MapID != map_id
+                or account_map.Region != region
+                or account_map.District != district
+                or account_map.Language != language
+                or not self._is_visible_account(i)
+            ):
+                continue
+            if match != -1:
+                return -1
+            match = i
+        return match
+
+    def GetAccountDataFromPartyNumber(self, party_number: int, log : bool = False) -> AccountStruct | None:
+        """Get visible account data for the given position in the local party."""
+        slot_index = self._resolve_local_party_slot(party_number)
+        return self.AccountData[slot_index] if slot_index != -1 else None
+
     def GetHeroSlotByHeroData(self, hero_data:HeroPartyMember) -> int:
         """Find the index of the hero with the given ID."""
         from ...Party import Party
@@ -788,13 +833,10 @@ class AllAccounts(Structure):
             return None
 
     def GetHeroAIOptionsByPartyNumber(self, party_number: int) -> HeroAIOptionStruct | None:
-        """Get HeroAI options for the account with the given party number."""
-        for i in range(SHMEM_MAX_PLAYERS):
-            player = self.AccountData[i]
-            if self._is_visible_account(i) and player.AgentPartyData.PartyPosition == party_number:
-                return self.HeroAIOptions[i]
-        return None 
-    
+        """Get live HeroAI options for the given position in the local party."""
+        slot_index = self._resolve_local_party_slot(party_number)
+        return self.HeroAIOptions[slot_index] if slot_index != -1 else None
+
     def SetHeroAIOptionsByEmail(self, account_email: str, options: HeroAIOptionStruct):
         """Set HeroAI options for the account with the given email."""
         if not account_email:
