@@ -2573,6 +2573,10 @@ def build_exchange_steps(
             ),
         ]
 
+    nicholas_position = farm.nicholas_position
+    if nicholas_position is None:
+        raise ValueError(f"Nicholas position is missing for {farm.name}.")
+
     steps: list[tuple[str, Callable[[], BehaviorTree]]] = [
         (
             "Disable MerchantRules",
@@ -2751,17 +2755,9 @@ def build_exchange_steps(
                             timeout_ms=60_000,
                         ),
                         BT.Wait(1_500),
-                        BT.TargetNearestAndSendDialog(
-                            farm.nicholas_position,
-                            dialog_id=0x85,
-                            target_distance=Range.Nearby.value,
-                            log=True,
-                            multi_account=True,
-                        ),
-                        BT.Wait(1_500),
-                        BT.TargetNearestAndSendDialog(
-                            farm.nicholas_position,
-                            dialog_id=0x86,
+                        BT.TargetNearestAndAutoDialog(
+                            nicholas_position,
+                            buttons=[0, 0],
                             target_distance=Range.Nearby.value,
                             log=True,
                             multi_account=True,
