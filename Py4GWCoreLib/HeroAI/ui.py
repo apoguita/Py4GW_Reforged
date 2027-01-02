@@ -2246,6 +2246,18 @@ _one_shot_last_end_ms: dict[str, int] = {}
 _one_shot_retry_until_ms: dict[str, int] = {}
 _one_shot_next_try_ms: dict[str, int] = {}
 _ONE_SHOT_RETRY_GAP_MS = 250
+_MANUAL_USE_CONS_ITEM_GAP_MS = 500
+_MANUAL_USE_CONS_STAGE_TIMEOUT_MS = 5000
+_MANUAL_USE_CONS_RETRY_INTERVAL_MS = 100
+_MANUAL_USE_CONS_PARTY_RETRY_MS = 5000
+_manual_use_cons_items: list[tuple[int, int]] = []
+_manual_use_cons_targets: list[str] = []
+_manual_use_cons_pending_targets: list[str] = []
+_manual_use_cons_refs: list[tuple[str, int]] = []
+_manual_use_cons_current: tuple[int, int] | None = None
+_manual_use_cons_phase = "idle"
+_manual_use_cons_next_ms = 0
+_manual_use_cons_deadline_ms = 0
 # Enabled accounts take turns on these events: Powerstone over the old 7-account
 # stagger span, the experience scroll over the old lock wait.
 _POWERSTONE_RETRY_MS = 8000
@@ -2291,6 +2303,167 @@ def _tick_one_shot_runs() -> None:
             _one_shot_retry_until_ms.pop(key, None)
             _one_shot_next_try_ms.pop(key, None)
             _one_shot_last_end_ms[key] = now_ms
+
+
+def _manual_use_cons_queue_active() -> bool:
+    return bool(
+        _manual_use_cons_items
+        or _manual_use_cons_current is not None
+        or _manual_use_cons_phase != "idle"
+    )
+
+
+def _start_manual_use_cons_queue(items: list[tuple[int, int]]) -> None:
+    global _manual_use_cons_items
+    global _manual_use_cons_targets
+    global _manual_use_cons_pending_targets
+    global _manual_use_cons_refs
+    global _manual_use_cons_current
+    global _manual_use_cons_phase
+    global _manual_use_cons_next_ms
+    global _manual_use_cons_deadline_ms
+
+    sender_email = str(Player.GetAccountEmail() or "")
+    if not items or not sender_email:
+        return
+
+    targets: list[str] = []
+    seen: set[str] = set()
+    for account in GLOBAL_CACHE.ShMem.GetAllAccountData() or []:
+        email = str(getattr(account, "AccountEmail", "") or "")
+        if not email or email in seen or not SameMapAsAccount(account):
+            continue
+        seen.add(email)
+        targets.append(email)
+    if not targets:
+        return
+
+    _manual_use_cons_items = list(items)
+    _manual_use_cons_targets = targets
+    _manual_use_cons_pending_targets = []
+    _manual_use_cons_refs = []
+    _manual_use_cons_current = None
+    _manual_use_cons_phase = "idle"
+    _manual_use_cons_next_ms = 0
+    _manual_use_cons_deadline_ms = 0
+
+
+def _manual_pcon_ref_active(
+    receiver_email: str,
+    message_index: int,
+    sender_email: str,
+    params: tuple[float, float, float, float],
+) -> bool:
+    if message_index < 0:
+        return False
+    try:
+        message = GLOBAL_CACHE.ShMem.GetInbox(message_index)
+    except Exception:
+        return False
+    if not bool(getattr(message, "Active", False)):
+        return False
+    if str(getattr(message, "ReceiverEmail", "") or "") != receiver_email:
+        return False
+    if str(getattr(message, "SenderEmail", "") or "") != sender_email:
+        return False
+    if int(getattr(message, "Command", -1)) != int(SharedCommandType.PCon.value):
+        return False
+    try:
+        message_params = tuple(float(message.Params[j]) for j in range(4))
+    except Exception:
+        return False
+    return message_params == params
+
+
+def _tick_manual_use_cons_queue() -> None:
+    global _manual_use_cons_items
+    global _manual_use_cons_pending_targets
+    global _manual_use_cons_refs
+    global _manual_use_cons_current
+    global _manual_use_cons_phase
+    global _manual_use_cons_next_ms
+    global _manual_use_cons_deadline_ms
+
+    if _manual_use_cons_phase == "idle" and not _manual_use_cons_items:
+        return
+
+    now_ms = int(Utils.GetBaseTimestamp())
+    if now_ms < _manual_use_cons_next_ms:
+        return
+
+    sender_email = str(Player.GetAccountEmail() or "")
+    if not sender_email:
+        _manual_use_cons_items = []
+        _manual_use_cons_pending_targets = []
+        _manual_use_cons_refs = []
+        _manual_use_cons_current = None
+        _manual_use_cons_phase = "idle"
+        _manual_use_cons_next_ms = 0
+        _manual_use_cons_deadline_ms = 0
+        return
+
+    if _manual_use_cons_phase == "gap":
+        _manual_use_cons_phase = "idle"
+        _manual_use_cons_current = None
+        _manual_use_cons_refs = []
+        _manual_use_cons_next_ms = 0
+
+    if _manual_use_cons_phase == "idle":
+        if not _manual_use_cons_items:
+            return
+        _manual_use_cons_current = _manual_use_cons_items.pop(0)
+        _manual_use_cons_pending_targets = list(_manual_use_cons_targets)
+        _manual_use_cons_refs = []
+        _manual_use_cons_phase = "send"
+        _manual_use_cons_deadline_ms = now_ms + _MANUAL_USE_CONS_STAGE_TIMEOUT_MS
+
+    if _manual_use_cons_phase == "send":
+        current = _manual_use_cons_current
+        if current is None:
+            _manual_use_cons_phase = "idle"
+            return
+        model_id, effect_id = current
+        params = (float(model_id), float(effect_id), 0.0, 0.0)
+        still_pending: list[str] = []
+        for email in _manual_use_cons_pending_targets:
+            message_index = int(
+                GLOBAL_CACHE.ShMem.SendMessage(
+                    sender_email,
+                    email,
+                    SharedCommandType.PCon,
+                    params,
+                )
+            )
+            if message_index < 0:
+                still_pending.append(email)
+            else:
+                _manual_use_cons_refs.append((email, message_index))
+        _manual_use_cons_pending_targets = still_pending
+        if _manual_use_cons_pending_targets and now_ms < _manual_use_cons_deadline_ms:
+            _manual_use_cons_next_ms = now_ms + _MANUAL_USE_CONS_RETRY_INTERVAL_MS
+            return
+        _manual_use_cons_pending_targets = []
+        _manual_use_cons_phase = "wait"
+        _manual_use_cons_deadline_ms = now_ms + _MANUAL_USE_CONS_STAGE_TIMEOUT_MS
+        return
+
+    if _manual_use_cons_phase == "wait":
+        current = _manual_use_cons_current
+        if current is None:
+            _manual_use_cons_phase = "gap"
+            _manual_use_cons_next_ms = now_ms + _MANUAL_USE_CONS_ITEM_GAP_MS
+            return
+        model_id, effect_id = current
+        params = (float(model_id), float(effect_id), 0.0, 0.0)
+        refs_active = any(
+            _manual_pcon_ref_active(email, message_index, sender_email, params)
+            for email, message_index in _manual_use_cons_refs
+        )
+        if refs_active and now_ms < _manual_use_cons_deadline_ms:
+            return
+        _manual_use_cons_refs = []
+        _manual_use_cons_phase = "gap"
+        _manual_use_cons_next_ms = now_ms + _MANUAL_USE_CONS_ITEM_GAP_MS
 
 
 def _own_upkeep(model_id: int, account_email: str, **options) -> BehaviorTree:
@@ -2422,6 +2595,7 @@ def tick_consumable_upkeep(cached_data: CacheData) -> None:
 
         # Manual one-shots (right-click, Use Cons) run whatever the Auto switch says.
         _tick_one_shot_runs()
+        _tick_manual_use_cons_queue()
 
         if not Routines.Checks.Map.MapValid():
             return
@@ -2674,6 +2848,10 @@ def _use_all_cons(cached_data: CacheData) -> None:
     # Per-account consumables keep the original all-account one-shot behavior.
     # Conset is different: each missing party-wide effect is supplied by exactly
     # one account that actually carries the item, and only while everyone is alive.
+    if _manual_use_cons_queue_active():
+        return
+
+    personal_items: list[tuple[int, int]] = []
     for model_id, (_texture_path, params) in consumables:
         value = int(model_id.value if hasattr(model_id, "value") else model_id)
         if value <= 0 or value == int(ModelID.Dwarven_Ale.value) or value in _EVENT_TRIGGER_MODELS:
@@ -2681,18 +2859,33 @@ def _use_all_cons(cached_data: CacheData) -> None:
 
         if value in _CONSET_AUTO_MODELS:
             if _all_party_members_alive_for_conset():
-                _start_one_shot(f"manual:conset:{value}", lambda value=value: BTConsumables.UseFromCarrier(value))
+                _start_one_shot(
+                    f"manual:conset:{value}",
+                    lambda value=value: BTConsumables.UseFromCarrier(value),
+                    retry_ms=_MANUAL_USE_CONS_PARTY_RETRY_MS,
+                )
             continue
 
         if value == int(ModelID.Four_Leaf_Clover.value):
-            _start_one_shot("manual:party_dp", lambda: BTConsumables.UseFromCarrier(_PARTY_DP_MODELS, target_party_morale=100))
+            _start_one_shot(
+                "manual:party_dp",
+                lambda: BTConsumables.UseFromCarrier(_PARTY_DP_MODELS, target_party_morale=100),
+                retry_ms=_MANUAL_USE_CONS_PARTY_RETRY_MS,
+            )
             continue
 
         if value == int(ModelID.Rainbow_Candy_Cane.value):
-            _start_one_shot("manual:party_morale", lambda: BTConsumables.UseFromCarrier(_PARTY_MORALE_MODELS, target_party_morale=110))
+            _start_one_shot(
+                "manual:party_morale",
+                lambda: BTConsumables.UseFromCarrier(_PARTY_MORALE_MODELS, target_party_morale=110),
+                retry_ms=_MANUAL_USE_CONS_PARTY_RETRY_MS,
+            )
             continue
 
-        BTConsumables.send_consumable_to_accounts(int(params[0]), int(params[1]), include_self=True)
+        personal_items.append((int(params[0]), int(params[1])))
+
+    if personal_items:
+        _start_manual_use_cons_queue(personal_items)
 
 
 # UI-only inventory display cache. Inventory totals do not need to be scanned
