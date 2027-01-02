@@ -2785,8 +2785,11 @@ def UseSkillCombatPrep(index: int, message: SharedMessageStruct):
 
     # --- Paragon Shouts ---
     paragon_skills = [
+        "Make_Your_Time",
         "Theres_Nothing_to_Fear",
         "Stand_Your_Ground",
+        "Save_Yourselves_kurzick",
+        "Save_Yourselves_luxon",
     ]
 
     # --- Ritualist Spirits ---
