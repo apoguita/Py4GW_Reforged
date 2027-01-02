@@ -309,6 +309,13 @@ last_load_error = ''
 stats = SessionStats()
 
 
+def _current_heroai_resurrection_scroll_enabled() -> bool:
+    """Read the account's current HeroAI resurrection-scroll setting."""
+    from Py4GWCoreLib.HeroAI import resurrection_scroll
+
+    return bool(resurrection_scroll.is_enabled())
+
+
 def _parse_model_id_list(raw: str, allowed: Sequence[int]) -> set[int]:
     """Parse a comma-separated model ID string, keeping only known models.
 
@@ -1351,7 +1358,7 @@ def _build_run_preparation(definition: VanquishDefinition) -> BehaviorTree:
             # run working the map with the leader alone.
             multi_account=True,
             auto_loot=auto_loot,
-            resurrection_scroll=False,
+            resurrection_scroll=_current_heroai_resurrection_scroll_enabled(),
         ),
     ]
 
@@ -1691,7 +1698,7 @@ def _configure_upkeep(tree: BottingTree) -> None:
     """
     tree.Config.ConfigureUpkeep(
         looting_enabled=auto_loot,
-        resurrection_scroll=False,
+        resurrection_scroll=_current_heroai_resurrection_scroll_enabled(),
         enable_party_wipe_recovery=True,
         heroai_state_logging=True,
         heroai_state_log_interval_ms=5000,
@@ -1720,6 +1727,7 @@ def ensure_botting_tree() -> BottingTree:
             reset=False,
             multi_account=True,
             auto_loot=auto_loot,
+            auto_resurrection_scroll=_current_heroai_resurrection_scroll_enabled(),
             configure_fn=_configure_upkeep,
         )
         botting_tree.UI.override_draw_help(_draw_help)
