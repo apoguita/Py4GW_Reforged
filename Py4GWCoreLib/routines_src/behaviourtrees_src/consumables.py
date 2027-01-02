@@ -54,7 +54,8 @@ class _CarrierUse:
     ``goal_met_fn(headless_cached_data)`` says whether the goal is reached (True), not yet
     (False), or cannot be evaluated (None, so nothing is spent). ``progress_fn``, when given, returns a value that
     rises when a use lands (party morale); a rise after a request counts as success even
-    before the goal is reached. The lock is keyed on the first model, so one list shares one lock.
+    before the goal is reached, unless ``repeat_until_goal`` starts another carrier pass.
+    The lock is keyed on the first model, so one list shares one lock.
     ``only_emails`` narrows the carriers to that list; None means every party account.
     """
 
@@ -68,6 +69,7 @@ class _CarrierUse:
         only_emails: Sequence[str] | None = None,
         effect_wait_ms: int,
         debug: bool,
+        repeat_until_goal: bool = False,
     ) -> None:
         self._wanted_emails = (
             {str(email or "").strip() for email in only_emails} if only_emails is not None else None
@@ -79,6 +81,7 @@ class _CarrierUse:
         self._progress_fn = progress_fn
         self.effect_wait_ms = max(0, int(effect_wait_ms))
         self.debug = bool(debug)
+        self.repeat_until_goal = bool(repeat_until_goal)
         self._carriers: list[tuple[str, int]] | None = None
         self._index = 0
         self._sent_ms = 0
@@ -153,6 +156,16 @@ class _CarrierUse:
             if self._progress_fn is not None and self._progress_before is not None:
                 progress = self._progress_fn()
                 if progress is not None and int(progress) > int(self._progress_before):
+                    if self.repeat_until_goal:
+                        self._log(
+                            f"use landed from {self._waiting_for}; goal not reached, scanning carriers again"
+                        )
+                        self._waiting_for = ""
+                        self._carriers = None
+                        self._index = 0
+                        self._sent_ms = 0
+                        self._progress_before = None
+                        return BehaviorTree.NodeState.RUNNING
                     return self._finish(BehaviorTree.NodeState.SUCCESS, f"use landed from {self._waiting_for}")
             if now - self._sent_ms < self.effect_wait_ms:
                 return BehaviorTree.NodeState.RUNNING
@@ -1769,6 +1782,7 @@ class BTConsumables:
         use_where: str = "",
         effect_wait_ms: int = 0,
         debug: bool = False,
+        repeat_until_goal: bool = False,
     ) -> BehaviorTree:
         """
         Build a tree that gets one copy of a party-wide consumable used for the whole party.
@@ -1780,6 +1794,8 @@ class BTConsumables:
         The result is the item's effect on the local player (effect ids default to the catalog
         entry of the first model), or, with `target_party_morale`, the lowest party morale
         reaching that target; a morale rise after a request also counts as one use landed.
+        With `repeat_until_goal`, a target-morale rise below the target starts another
+        carrier pass until the target is reached or no carrier can make further progress.
         `only_emails` narrows the carriers to that list; None means every party account.
         `use_where` defaults to the catalog.
 
@@ -1823,6 +1839,7 @@ class BTConsumables:
                 only_emails=only_emails,
                 effect_wait_ms=int(effect_wait_ms or BTConsumables.CARRIER_EFFECT_WAIT_MS),
                 debug=debug,
+                repeat_until_goal=repeat_until_goal,
             )
         else:
             effect_skill_id = (
@@ -1835,6 +1852,7 @@ class BTConsumables:
                 only_emails=only_emails,
                 effect_wait_ms=int(effect_wait_ms or BTConsumables.CARRIER_EFFECT_WAIT_MS),
                 debug=debug,
+                repeat_until_goal=repeat_until_goal,
             )
 
         def _use_from_carrier(node: BehaviorTree.Node) -> BehaviorTree.NodeState:

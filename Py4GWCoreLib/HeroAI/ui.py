@@ -2246,7 +2246,7 @@ _one_shot_last_end_ms: dict[str, int] = {}
 _one_shot_retry_until_ms: dict[str, int] = {}
 _one_shot_next_try_ms: dict[str, int] = {}
 _ONE_SHOT_RETRY_GAP_MS = 250
-_MANUAL_USE_CONS_ITEM_GAP_MS = 500
+_MANUAL_USE_CONS_ITEM_GAP_MS = 100
 _MANUAL_USE_CONS_STAGE_TIMEOUT_MS = 5000
 _MANUAL_USE_CONS_RETRY_INTERVAL_MS = 100
 _MANUAL_USE_CONS_PARTY_RETRY_MS = 5000
@@ -2869,7 +2869,11 @@ def _use_all_cons(cached_data: CacheData) -> None:
         if value == int(ModelID.Four_Leaf_Clover.value):
             _start_one_shot(
                 "manual:party_dp",
-                lambda: BTConsumables.UseFromCarrier(_PARTY_DP_MODELS, target_party_morale=100),
+                lambda: BTConsumables.UseFromCarrier(
+                    _PARTY_DP_MODELS,
+                    target_party_morale=110,
+                    repeat_until_goal=True,
+                ),
                 retry_ms=_MANUAL_USE_CONS_PARTY_RETRY_MS,
             )
             continue
